@@ -32,8 +32,8 @@ modules, and controllers, and one container boots them in the right order.
 ## install
 
 ```bash
-uv add "quadkit[web]"      # core + web + server (what the example uses)
-pip install "quadkit[web]"
+uv add "quadkit[web]==0.0.60"      # core + web + server (what the example uses)
+pip install "quadkit[web]==0.0.60"
 ```
 
 ## 60 seconds, end to end
@@ -63,6 +63,8 @@ Also available by default:
 - → http://localhost:8000/health — liveness probe
 - → http://localhost:8000/docs — generated OpenAPI docs (Swagger UI;
   `/redoc` and `/openapi.json` too)
+
+**Current public release: 0.0.60.** All 25 distributions listed below are published on PyPI.
 
 ## build in the browser
 
@@ -111,6 +113,13 @@ contracts, so you can swap its implementation without touching the call sites:
 | [`quadkit-ai-llm`](https://pypi.org/project/quadkit-ai-llm/) | typed LLM clients and provider bindings |
 | [`quadkit-ai-agents`](https://pypi.org/project/quadkit-ai-agents/) | bounded agent execution and strategies |
 | [`quadkit-ai-mcp`](https://pypi.org/project/quadkit-ai-mcp/) | Model Context Protocol integration |
+| [`quadkit-ai`](https://pypi.org/project/quadkit-ai/) | aggregate AI surface for LLMs, agents, memory, retrieval and governance |
+| [`quadkit-ai-guard`](https://pypi.org/project/quadkit-ai-guard/) | model input/output guardrails and refusal handling |
+| [`quadkit-ai-governance`](https://pypi.org/project/quadkit-ai-governance/) | budget, rate and model policy enforcement with an audit trail |
+| [`quadkit-ai-memory`](https://pypi.org/project/quadkit-ai-memory/) | working, episodic and semantic memory stores |
+| [`quadkit-ai-rag`](https://pypi.org/project/quadkit-ai-rag/) | retrieval-augmented generation and grounded answer assembly |
+| [`quadkit-ai-evaluation`](https://pypi.org/project/quadkit-ai-evaluation/) | offline evaluation runs, graders and checkpointed artifacts |
+| [`quadkit-vector`](https://pypi.org/project/quadkit-vector/) | vector-store adapters and scoped collection access |
 | [`quadkit-workflow`](https://pypi.org/project/quadkit-workflow/) | application workflow and pipeline primitives |
 | [`quadkit-notification`](https://pypi.org/project/quadkit-notification/) | notification delivery and recipient inbox primitives |
 | [`quadkit-testing`](https://pypi.org/project/quadkit-testing/) | test harnesses, fakes, and fixtures (test-time only) |
