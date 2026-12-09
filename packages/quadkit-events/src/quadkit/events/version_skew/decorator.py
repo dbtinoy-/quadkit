@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any, cast
 
 from quadkit.events.version_skew.registry import KnownEventSetRegistry
 
@@ -25,7 +26,7 @@ def known_events(consumer_id: str) -> Callable[[type], type]:
             )
         registry = KnownEventSetRegistry(consumer_id=consumer_id)
         registry.register(list(raw))
-        cls.__known_event_registry__ = registry  # type: ignore[attr-defined]
+        cast("Any", cls).__known_event_registry__ = registry
         return cls
 
     return decorator

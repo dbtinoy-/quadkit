@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts import HealthCheckResult, HealthStatus
 
@@ -34,7 +34,9 @@ class BusSubProvider:
 
         self.command_bus = CommandBusImpl(config=self._config.command_bus)
         self.query_bus = QueryBusImpl(config=self._config.query_bus)
-        self.event_bus = EventBusImpl(config=self._config.event_bus, hooks=self._hooks)  # type: ignore[arg-type]
+        self.event_bus = EventBusImpl(
+            config=cast("Any", self._config.event_bus), hooks=cast("Any", self._hooks)
+        )
 
     async def boot(self) -> None:
         """Start buses that expose a start() method."""
@@ -83,7 +85,7 @@ class BusSubProvider:
                 return
             container.singleton(concrete_cls, instance)
             if container.has(core_cls):
-                container.override(core_cls, instance)  # type: ignore[attr-defined]
+                cast("Any", container).override(core_cls, instance)
             else:
                 container.singleton(core_cls, instance)
 

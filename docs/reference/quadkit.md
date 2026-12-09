@@ -6,8 +6,8 @@ distribution resolves from it; `quadkit-contracts` carries the protocols
 it binds against.
 
 - **Install**: `pip install quadkit` · Python `>= 3.11`
-- **Version** (versioned independently): `0.0.50`
-  → [stability policy](./stability.md)
+- **Version** (source manifest; versioned independently): `0.0.60`
+  → [stability policy](./stability.md); verify the version is published on PyPI before pinning it.
 - **Changelog**: `core/quadkit/CHANGELOG.md` in this repository
 - **Issues**: <https://github.com/dbtinoy-/quadkit/issues>
 

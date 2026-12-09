@@ -14,11 +14,34 @@ if TYPE_CHECKING:
     from quadkit.contracts.data.sql.database import DatabaseProviderProtocol
 
 
-class _ConnectionMixin:
+if TYPE_CHECKING:
+
+    class _ConnectionMixinBase:
+        _explicit_provider_type: Any
+        _infer_provider_type: Any
+        _manual_connections: Any
+        _pipeline: Any
+        _started: Any
+        config: Any
+        connection_pool: Any
+        db_provider: Any
+        get_driver_loader: Any
+        health_check: Any
+        kwargs: Any
+        manager: Any
+        migration_manager: Any
+        name: Any
+        query_logger: Any
+        resilience_handler: Any
+else:
+    _ConnectionMixinBase = object
+
+
+class _ConnectionMixin(_ConnectionMixinBase):
     """Mixin providing connection lifecycle and transaction management for DatabaseService.
 
     All ``self.*`` attribute accesses here are satisfied by ``DatabaseService.__init__``;
-    ``# type: ignore[attr-defined]`` comments suppress mypy errors for attributes that
+    ```` comments suppress mypy errors for attributes that
     are not declared on this mixin but are guaranteed to exist at runtime.
     """
 
@@ -105,10 +128,7 @@ class _ConnectionMixin:
             if self.db_provider and hasattr(self.db_provider, "connect"):
                 await self.db_provider.connect()
 
-        if (
-            self.kwargs.get("connection_retry")  # type: ignore[attr-defined]
-            and self.resilience_handler.retry_config  # type: ignore[attr-defined]
-        ):
+        if self.kwargs.get("connection_retry") and self.resilience_handler.retry_config:
             pipeline = self._ensure_resilience_pipeline()
             if pipeline:
                 await pipeline.execute(_connect)
@@ -118,31 +138,31 @@ class _ConnectionMixin:
             await _connect()
 
         if (
-            self.connection_pool  # type: ignore[attr-defined]
+            self.connection_pool
             and not getattr(
-                self.connection_pool,  # type: ignore[attr-defined]
+                self.connection_pool,
                 "_initialized",
                 False,
             )
-            and hasattr(self.connection_pool, "initialize")  # type: ignore[attr-defined]
+            and hasattr(self.connection_pool, "initialize")
         ):
-            await self.connection_pool.initialize()  # type: ignore[attr-defined]
+            await self.connection_pool.initialize()
 
         if (
-            self.migration_manager  # type: ignore[attr-defined]
+            self.migration_manager
             and not getattr(
-                self.migration_manager,  # type: ignore[attr-defined]
+                self.migration_manager,
                 "_initialized",
                 False,
             )
-            and hasattr(self.migration_manager, "initialize_migration_table")  # type: ignore[attr-defined]
+            and hasattr(self.migration_manager, "initialize_migration_table")
         ):
-            await self.migration_manager.initialize_migration_table()  # type: ignore[attr-defined]
+            await self.migration_manager.initialize_migration_table()
 
-        if self.migration_manager and hasattr(self.migration_manager, "upgrade"):  # type: ignore[attr-defined]
-            await self.migration_manager.upgrade("head")  # type: ignore[attr-defined]
+        if self.migration_manager and hasattr(self.migration_manager, "upgrade"):
+            await self.migration_manager.upgrade("head")
 
-        health = await self.health_check()  # type: ignore[attr-defined]
+        health = await self.health_check()
         if hasattr(health, "status") and health.status == HealthStatus.UNHEALTHY:
             raise RuntimeError(
                 f"Database health check failed: {getattr(health, 'error', 'Unknown error')}",
@@ -159,25 +179,22 @@ class _ConnectionMixin:
         ``self.config.backend.url``; we unwrap it exactly once here, at the
         driver-connection boundary.
         """
-        url = self.config.backend.url.get_secret_value()  # type: ignore[attr-defined]
+        url = self.config.backend.url.get_secret_value()
 
-        provider_type = (
-            self._explicit_provider_type  # type: ignore[attr-defined]
-            or self._infer_provider_type(url)  # type: ignore[attr-defined]
-        )
-        loader = self.get_driver_loader(provider_type)  # type: ignore[attr-defined]
+        provider_type = self._explicit_provider_type or self._infer_provider_type(url)
+        loader = self.get_driver_loader(provider_type)
         if loader is None:
             raise ValueError(f"Unsupported provider type: {provider_type}")
 
         # Clean up kwargs to avoid multiple values for 'url'
-        loader_kwargs = self.kwargs.copy()  # type: ignore[attr-defined]
+        loader_kwargs = self.kwargs.copy()
         loader_kwargs.pop("url", None)
         loader_kwargs.pop("dsn", None)
 
         provider = loader(
             url,
-            connection_pool=self.connection_pool,  # type: ignore[attr-defined]
-            query_logger=self.query_logger,  # type: ignore[attr-defined]
+            connection_pool=self.connection_pool,
+            query_logger=self.query_logger,
             **loader_kwargs,
         )
 
@@ -205,9 +222,7 @@ class _ConnectionMixin:
     def _ensure_resilience_pipeline(self) -> Any:
         """Ensure the resilience pipeline (retry/circuit breaker) is configured."""
         if not self._pipeline:
-            self._pipeline = self.resilience_handler.get_pipeline(  # type: ignore[attr-defined]
-                self.name  # type: ignore[attr-defined]
-            )
+            self._pipeline = self.resilience_handler.get_pipeline(self.name)
         return self._pipeline
 
     @asynccontextmanager
@@ -230,7 +245,7 @@ class _ConnectionMixin:
         """
         if not self.db_provider:
             await self.boot()
-        async with self.manager.transaction(isolation_level):  # type: ignore[attr-defined]
+        async with self.manager.transaction(isolation_level):
             yield
 
     @asynccontextmanager
@@ -240,14 +255,14 @@ class _ConnectionMixin:
         Yields:
             The scoped context dictionary.
         """
-        async with self.manager.scoped_context() as ctx:  # type: ignore[attr-defined]
+        async with self.manager.scoped_context() as ctx:
             yield ctx
 
     def get_current_context(self) -> dict[str, Any] | None:
         """Get the current database context for this request/scope."""
         return cast(
             "dict[str, Any] | None",
-            self.manager.get_current_context(),  # type: ignore[attr-defined]
+            self.manager.get_current_context(),
         )
 
     async def get_scoped_connection(self) -> Any:
@@ -258,7 +273,7 @@ class _ConnectionMixin:
         """
         if not self.db_provider:
             await self.boot()
-        return await self.manager.get_connection()  # type: ignore[attr-defined]
+        return await self.manager.get_connection()
 
     @asynccontextmanager
     async def get_connection(self) -> AsyncGenerator[Any, None]:
@@ -277,10 +292,10 @@ class _ConnectionMixin:
             ...     await conn.execute("SELECT * FROM users")
         """
         # Check if we're inside a scoped context that already has a connection.
-        ctx = self.manager.get_current_context()  # type: ignore[attr-defined]
+        ctx = self.manager.get_current_context()
         if ctx is not None and ctx.get("connection") is not None:
             # Borrow from the scope — the scope's __aexit__ handles cleanup.
-            conn = await self.manager.get_connection()  # type: ignore[attr-defined]
+            conn = await self.manager.get_connection()
             yield conn
             return
 
@@ -312,7 +327,7 @@ class _ConnectionMixin:
                 await conn_cm.__aexit__(None, None, None)
             return
 
-        conn = await self.manager.get_connection()  # type: ignore[attr-defined]
+        conn = await self.manager.get_connection()
         try:
             yield conn
         finally:
@@ -328,7 +343,7 @@ class _ConnectionMixin:
         Returns:
             A UnitOfWork instance.
         """
-        return self.manager.get_unit_of_work()  # type: ignore[attr-defined]
+        return self.manager.get_unit_of_work()
 
     async def begin_transaction(self) -> None:
         """Begin a transaction on the underlying database provider."""
@@ -392,14 +407,14 @@ class _ConnectionMixin:
         Returns:
             The connection URL string.
         """
-        if hasattr(self.config, "backend"):  # type: ignore[attr-defined]
-            raw_url = self.config.backend.url  # type: ignore[attr-defined]
+        if hasattr(self.config, "backend"):
+            raw_url = self.config.backend.url
             return (
                 raw_url.get_secret_value()
                 if hasattr(raw_url, "get_secret_value")
                 else str(raw_url)
             )
-        return str(self.config)  # type: ignore[attr-defined]
+        return str(self.config)
 
     async def acquire(self) -> Any:
         """Acquire a connection from the pool for manual management.
@@ -418,7 +433,7 @@ class _ConnectionMixin:
         """
         if not self.db_provider:
             await self.boot()
-        ctx = self.manager.get_current_context()  # type: ignore[attr-defined]
+        ctx = self.manager.get_current_context()
         pool = getattr(self, "connection_pool", None)
         if ctx is None and pool is not None:
             if not getattr(pool, "_initialized", False) and hasattr(pool, "initialize"):
@@ -429,7 +444,7 @@ class _ConnectionMixin:
             conn = await conn_cm.__aenter__()
             self._manual_connections[id(conn)] = conn_cm
             return conn
-        return await self.manager.get_connection()  # type: ignore[attr-defined]
+        return await self.manager.get_connection()
 
     async def release(self, connection: Any) -> None:
         """Release a connection back to the pool.
@@ -453,9 +468,9 @@ class _ConnectionMixin:
         Returns:
             Number of valid connections remaining after eviction.
         """
-        if self.connection_pool is None:  # type: ignore[attr-defined]
+        if self.connection_pool is None:
             return 0
-        validator = getattr(self.connection_pool, "validate_connections", None)  # type: ignore[attr-defined]
+        validator = getattr(self.connection_pool, "validate_connections", None)
         if validator is None:
             return 0
         return cast("int", await validator())

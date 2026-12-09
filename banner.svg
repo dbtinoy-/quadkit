@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="QuadKit — the AI-friendly Python framework">
   <rect width="1200" height="630" fill="#000000"/>
-  <text x="56" y="63" font-family="'JetBrains Mono',monospace" font-size="15" letter-spacing="4" fill="#9ba1a8">ORIDECON LABS / OPEN-SOURCE FOUNDATION</text>
+  <text x="56" y="63" font-family="'JetBrains Mono',monospace" font-size="15" letter-spacing="4" fill="#9ba1a8">QUADKIT / OPEN-SOURCE FOUNDATION</text>
   <svg x="150" y="175" width="280" height="284" viewBox="-279 -10 561 569" preserveAspectRatio="xMidYMid meet">
 <g transform="translate(-169 0) scale(1) translate(-110 -257)">
     <path fill="#ffffff" d="M110 313V305Q110 257 165 257H385Q442 257 442 315V485.4L416.3 506L387.5 470H380Q360 470 360 450V331Q360 313 342 313H165Z"/>
@@ -13,6 +13,6 @@
   <text x="470" y="326" font-family="Inter,Arial,sans-serif" font-size="54" font-weight="650" fill="#f4f5f6">Python framework.</text>
   <text x="472" y="384" font-family="Inter,Arial,sans-serif" font-size="25" fill="#9ba1a8">Contract-driven Python, ready to build.</text>
   <line x1="56" y1="568" x2="1144" y2="568" stroke="#2a2d31"/>
-  <text x="56" y="600" font-family="'JetBrains Mono',monospace" font-size="12" letter-spacing="3" fill="#6e747b">ORIDECON LABS / QUADKIT</text>
-  <text x="1144" y="600" text-anchor="end" font-family="'JetBrains Mono',monospace" font-size="12" letter-spacing="3" fill="#6e747b">ORIDECON.DEV/QUADKIT</text>
+  <text x="56" y="600" font-family="'JetBrains Mono',monospace" font-size="12" letter-spacing="3" fill="#6e747b">QUADKIT FRAMEWORK</text>
+  <text x="1144" y="600" text-anchor="end" font-family="'JetBrains Mono',monospace" font-size="12" letter-spacing="3" fill="#6e747b">GITHUB.COM/DBTINOY-/QUADKIT</text>
 </svg>

@@ -37,13 +37,13 @@ __path__ = pkgutil.extend_path(__path__, __name__)
 from quadkit.ai.mcp.constants import __version__ as __version__
 
 if TYPE_CHECKING:
-    from quadkit.ai.mcp import MCPModule  # type: ignore[attr-defined]
     from quadkit.ai.mcp.adapters import ToolRegistryAdapter
     from quadkit.ai.mcp.client.core import (
         MCPClient,
         MCPClientTransport,
         SSEClientTransport,
         StdioClientTransport,
+        StreamableHttpClientTransport,
     )
     from quadkit.ai.mcp.client.module import (
         MCPClientModule,
@@ -83,6 +83,7 @@ if TYPE_CHECKING:
         MCPServerStoppedHook,
         MCPToolInvokedHook,
     )
+    from quadkit.ai.mcp.module import MCPModule
     from quadkit.ai.mcp.protocols import (
         MCPPromptHandlerProtocol,
         MCPPromptProviderProtocol,
@@ -175,6 +176,7 @@ _LAZY_IMPORTS: dict[str, str] = {
     "SSETransport": "quadkit.ai.mcp.transport",
     "SSEClientTransport": "quadkit.ai.mcp.client.core",
     "StdioClientTransport": "quadkit.ai.mcp.client.core",
+    "StreamableHttpClientTransport": "quadkit.ai.mcp.client.core",
     "StdioTransport": "quadkit.ai.mcp.transport",
     "ToolHandler": "quadkit.ai.mcp.server.handlers",
     "ToolRegistryAdapter": "quadkit.ai.mcp.adapters",
@@ -253,6 +255,7 @@ __all__ = [
     "ServiceToolProvider",
     "StdioClientTransport",
     "StdioTransport",
+    "StreamableHttpClientTransport",
     "ToolHandler",
     "ToolRegistryAdapter",
     "prompt",

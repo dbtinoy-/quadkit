@@ -6,8 +6,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from quadkit.contracts.data import DatabaseProviderProtocol
 from quadkit.tasks.backends.memory import MemoryTaskQueue
-from quadkit.tasks.config import TaskConfig, TaskWorkerConfig
+from quadkit.tasks.config import (
+    TaskBackendConfig,
+    TaskConfig,
+    TaskWorkerConfig,
+)
 from quadkit.tasks.di.factories import (
     create_memory_task_provider,
     create_provider_from_config,
@@ -119,6 +124,32 @@ class TestTaskProviderBoot:
 
         assert provider.worker_pool is not None
 
+    async def test_scheduler_uses_queue_enqueue_result(self, monkeypatch) -> None:
+        """The boot path passes the queue's Result-returning method to the scheduler."""
+        import asyncio
+
+        from quadkit.result import Err
+        from quadkit.tasks.exceptions import QueueFullError
+        from quadkit.tasks.models.job import JobProtocol
+        from quadkit.tasks.scheduling.scheduler import TaskScheduler
+
+        observed = asyncio.Future()
+
+        async def start(_scheduler, callback):
+            observed.set_result(await callback(JobProtocol(id="job", name="test")))
+
+        monkeypatch.setattr(TaskScheduler, "start_scheduler", start)
+        queue = MemoryTaskQueue()
+        queue.enqueue = AsyncMock(return_value=Err(QueueFullError("full")))
+        provider = TaskProvider(queue=queue, worker_count=1, enable_scheduler=True)
+        await provider.boot(_ContainerStub())
+        try:
+            result = await asyncio.wait_for(observed, timeout=2)
+            assert result.is_err()
+            queue.enqueue.assert_awaited_once()
+        finally:
+            await provider.shutdown()
+
     async def test_boot_registers_handlers_in_pool(self) -> None:
         """Boot registers handlers in worker pool."""
         queue = MemoryTaskQueue()
@@ -143,6 +174,63 @@ class TestTaskProviderBoot:
         await provider.boot(container)
 
         assert provider.scheduler is None
+
+    async def test_postgres_backend_resolves_database_provider_at_boot(self) -> None:
+        """The configured PostgreSQL backend receives the SQL DI provider."""
+        from quadkit.tasks.backends.postgres import PostgresTaskQueue
+
+        database_provider = MagicMock()
+        database_provider.connect = AsyncMock()
+        database_provider.disconnect = AsyncMock()
+        config = TaskConfig(
+            backend=TaskBackendConfig(
+                type="postgres",
+                postgres_dsn="postgresql://synthetic.invalid/tasks",
+            )
+        )
+        provider = TaskProvider(
+            config=config,
+            worker_count=0,
+            enable_scheduler=False,
+        )
+        assert isinstance(provider.queue, PostgresTaskQueue)
+        assert not provider.queue.has_provider
+
+        await provider.boot(
+            _ContainerStub(optional={DatabaseProviderProtocol: database_provider})
+        )
+        try:
+            assert provider.queue.has_provider
+            database_provider.connect.assert_awaited_once()
+        finally:
+            await provider.shutdown()
+        database_provider.disconnect.assert_not_awaited()
+
+    async def test_explicit_postgres_queue_is_connected_after_provider_injection(
+        self,
+    ) -> None:
+        """An explicit provider-less Postgres queue is injected and connected."""
+        from quadkit.tasks.backends.postgres import PostgresTaskQueue
+
+        database_provider = MagicMock()
+        database_provider.connect = AsyncMock()
+        database_provider.disconnect = AsyncMock()
+        queue = PostgresTaskQueue()
+        provider = TaskProvider(
+            queue=queue,
+            worker_count=0,
+            enable_scheduler=False,
+        )
+
+        await provider.boot(
+            _ContainerStub(optional={DatabaseProviderProtocol: database_provider})
+        )
+        try:
+            assert queue.has_provider
+            database_provider.connect.assert_awaited_once()
+        finally:
+            await provider.shutdown()
+        database_provider.disconnect.assert_not_awaited()
 
     async def test_boot_sets_logger_on_provider(self) -> None:
         """Boot resolves and sets logger."""

@@ -78,7 +78,9 @@ class GoogleOAuthService:
             except OAuth2Error:
                 raise
             except (jwt.PyJWTError, ValueError, KeyError) as exc:
-                logger.debug("google_id_token_verification_failed", error=str(exc))
+                logger.debug(
+                    "google_id_token_verification_failed", error_type=type(exc).__name__
+                )
                 raise OAuth2Error("Invalid Google ID token") from exc
 
         return await self.verify_userinfo_token(token)
@@ -114,7 +116,7 @@ class GoogleOAuthService:
         except jwt.PyJWTError as exc:
             logger.warning(
                 "google_id_token_decode_failed",
-                error=str(exc),
+                error_type=type(exc).__name__,
                 kid=kid,
             )
             raise OAuth2Error("Invalid Google ID token") from exc
@@ -225,7 +227,13 @@ class GoogleOAuthService:
             response = await self.http_client.request(method, url, **kwargs)
             return await self._response_json(response)
 
-        import httpx
+        try:
+            import httpx
+        except ImportError as exc:
+            raise ImportError(
+                "httpx is required for GoogleOAuthService without an injected "
+                "http_client. Install it with: pip install httpx"
+            ) from exc
 
         async with httpx.AsyncClient(timeout=10.0) as client:
             httpx_response = await client.request(method, url, **kwargs)

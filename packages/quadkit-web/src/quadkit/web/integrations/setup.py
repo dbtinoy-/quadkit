@@ -58,8 +58,8 @@ async def lifespan(app: Starlette) -> AsyncIterator[None]:
                 res = pool.close()
                 if hasattr(res, "__await__") or inspect.isawaitable(res):
                     await res
-        except Exception:  # noqa: BLE001 — best-effort DB pool cleanup, must not crash shutdown
-            logger.exception("Error closing DB pool")
+        except Exception as exc:  # noqa: BLE001 — best-effort DB pool cleanup, must not crash shutdown
+            logger.error("Error closing DB pool", error_type=type(exc).__name__)
 
     # 2. Cleanup Redis Client
     if hasattr(app.state, "redis_client"):
@@ -69,8 +69,8 @@ async def lifespan(app: Starlette) -> AsyncIterator[None]:
                 res = client.close()
                 if hasattr(res, "__await__") or inspect.isawaitable(res):
                     await res
-        except Exception:  # noqa: BLE001 — best-effort Redis client cleanup, must not crash shutdown
-            logger.exception("Error closing Redis client")
+        except Exception as exc:  # noqa: BLE001 — best-effort Redis client cleanup, must not crash shutdown
+            logger.error("Error closing Redis client", error_type=type(exc).__name__)
 
     await _emit_action(app, "server.stopped", WebServerStoppedHook())
 

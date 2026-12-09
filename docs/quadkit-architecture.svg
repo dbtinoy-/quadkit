@@ -18,7 +18,7 @@
   </defs>
   <rect width="1200" height="760" fill="#050607"/><rect width="1200" height="760" fill="url(#grid)" opacity=".52"/>
 
-  <text x="56" y="66" class="mono muted" font-size="14">ORIDECON LABS / QUADKIT</text>
+  <text x="56" y="66" class="mono muted" font-size="14">QUADKIT FRAMEWORK</text>
   <text x="56" y="126" font-size="38" font-weight="650">Quad — four packages carry the framework.</text>
   <text x="56" y="161" class="muted" font-size="18">The rest is à la carte; every package binds to the same contracts.</text>
   <text x="1144" y="70" text-anchor="end" class="mono faint" font-size="13">ARCHITECTURE / 04</text>
@@ -65,5 +65,5 @@
 
   <line x1="56" y1="726" x2="1144" y2="726" stroke="#292d31"/>
   <text x="56" y="752" class="mono faint" font-size="12">FOUR PACKAGES, ONE FOUNDATION</text>
-  <text x="1144" y="752" text-anchor="end" class="mono faint" font-size="12">ORIDECON LABS</text>
+  <text x="1144" y="752" text-anchor="end" class="mono faint" font-size="12">QUADKIT FRAMEWORK</text>
 </svg>

@@ -81,6 +81,11 @@ class MCPServer:
         self.config = config
         self._name = name or config.server_name
         self._version = version or config.server_version
+        if (
+            sampling_handler is not None
+            and getattr(sampling_handler, "_llm", None) is None
+        ):
+            sampling_handler = None
         self._tool_handler = tool_handler
         self._resource_handler = resource_handler
         self._prompt_handler = prompt_handler

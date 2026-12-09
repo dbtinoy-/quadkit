@@ -67,3 +67,14 @@ class TestConfigManagerSave:
         for field in config.model_dump():
             if field != "model_config":
                 assert getattr(loaded, field) == getattr(config, field)
+
+    def test_load_malformed_file_raises_with_path(self, tmp_config):
+        tmp_config.write_bytes(b"NOT VALID TOML !!!")
+        with pytest.raises(ValueError, match="Malformed CLI config"):
+            ConfigManager.load()
+
+    def test_load_missing_file_returns_defaults(self, tmp_path):
+        missing = tmp_path / "does-not-exist.yaml"
+        with patch.object(ConfigManager, "config_path", missing):
+            loaded = ConfigManager.load()
+        assert isinstance(loaded, CLIConfig)

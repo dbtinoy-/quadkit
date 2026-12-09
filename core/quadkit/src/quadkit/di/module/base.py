@@ -136,20 +136,21 @@ class Module(metaclass=ModuleMeta):
             is_global: When ``True``, exports are visible to all modules.
             scan: Package paths to scan for ``@injectable`` / ``@singleton`` classes.
         """
+        inst: Any = self
         if name is not None:
-            self.name = name  # type: ignore[misc]
+            inst.name = name
         if providers is not None:
-            self.providers = providers  # type: ignore[misc]
+            inst.providers = providers
         if imports is not None:
-            self.imports = imports  # type: ignore[misc]
+            inst.imports = imports
         if exports is not None:
-            self.exports = exports  # type: ignore[misc]
+            inst.exports = exports
         if controllers is not None:
-            self.controllers = controllers  # type: ignore[misc]
+            inst.controllers = controllers
         if is_global:
-            self.is_global = is_global  # type: ignore[misc]
+            inst.is_global = is_global
         if scan is not None:
-            self.scan = scan  # type: ignore[misc]
+            inst.scan = scan
 
     def __call__(self, cls: type[_T]) -> type[_T]:
         """Apply this Module instance as a class decorator.

@@ -27,6 +27,7 @@ class DeliveryMessage:
     subject: str = ""
     body: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    idempotency_key: str | None = None
 
     def __post_init__(self) -> None:
         """Normalize routing fields and isolate the caller's metadata mapping."""
@@ -39,6 +40,14 @@ class DeliveryMessage:
         object.__setattr__(self, "channel", channel)
         object.__setattr__(self, "recipient", recipient)
         object.__setattr__(self, "metadata", dict(self.metadata))
+        key = self.idempotency_key
+        if key is not None:
+            key = key.strip()
+            if not key or len(key) > 512 or "\x00" in key:
+                raise ValueError(
+                    "DeliveryMessage.idempotency_key must be 1..512 chars with no NUL"
+                )
+            object.__setattr__(self, "idempotency_key", key)
 
 
 @dataclass(frozen=True)

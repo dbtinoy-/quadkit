@@ -4,7 +4,6 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from quadkit.di.container import Container
 from quadkit.di.provider import Provider
 from quadkit.di.types import ProviderPriority
 
@@ -20,10 +19,10 @@ class MockProvider(Provider):
         self._started = False
         self._stopped = False
 
-    async def register(self, container: Container) -> None:  # type: ignore[override]
+    async def register(self, container: Any) -> None:
         """No-op register for mock providers."""
 
-    async def boot(self, container: Container) -> None:  # type: ignore[override]
+    async def boot(self, container: Any) -> None:
         self._started = True
 
     async def shutdown(self) -> None:

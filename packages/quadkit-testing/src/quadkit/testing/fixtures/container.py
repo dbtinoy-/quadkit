@@ -140,7 +140,7 @@ class ContainerTestFixture:
                 await self._container.dispose()
             except Exception as e:  # noqa: BLE001
                 logger.debug(
-                    "container_dispose_error", error=str(e)
+                    "container_dispose_error", error_type=type(e).__name__
                 )  # Best-effort teardown — never fail a test on cleanup
 
     # ------------------------------------------------------------------

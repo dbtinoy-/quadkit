@@ -169,7 +169,9 @@ class AuthAdminContributor(BaseAdminContributor):
                 "failed_logins": await container.resolve(FailedLoginsWidgetHandler),
             }
         except Exception as exc:  # noqa: BLE001
-            logger.warning("auth_contributor.handlers_unavailable", error=str(exc))
+            logger.warning(
+                "auth_contributor.handlers_unavailable", error_type=type(exc).__name__
+            )
 
     def get_dashboard_widgets(self) -> Sequence[DashboardWidgetDefinition]:
         """Return the dashboard widget definitions for this contributor."""

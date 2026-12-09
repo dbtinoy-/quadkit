@@ -128,7 +128,7 @@ class OAuth2Manager:
         """
         if not self._available or AsyncOAuth2Client is None:
             raise RuntimeError(
-                "authlib is required for OAuth2 operations; OAuth2Manager is in no-op mode",
+                "authlib is required for OAuth2 operations (OAuth2Manager is in no-op mode). Install it with: pip install quadkit-auth[oauth2]",
             )
         client_kwargs = dict(kwargs)
         if self._http_client is not None:
@@ -166,7 +166,7 @@ class OAuth2Manager:
 
         if not self._available:
             raise RuntimeError(
-                "authlib is required for OAuth2 operations; OAuth2Manager is in no-op mode",
+                "authlib is required for OAuth2 operations (OAuth2Manager is in no-op mode). Install it with: pip install quadkit-auth[oauth2]",
             )
 
         provider = self.providers.get(provider_name)
@@ -233,7 +233,7 @@ class OAuth2Manager:
 
         if not self._available:
             raise RuntimeError(
-                "authlib is required for OAuth2 operations; OAuth2Manager is in no-op mode",
+                "authlib is required for OAuth2 operations (OAuth2Manager is in no-op mode). Install it with: pip install quadkit-auth[oauth2]",
             )
 
         # New-api's generic provider uses form credentials for its explicit
@@ -286,7 +286,7 @@ class OAuth2Manager:
                             error=getattr(e, "error", None),
                         )
                         continue
-                    logger.exception("OAuth2 token exchange failed")
+                    logger.error("OAuth2 token exchange failed")
                     raise ValueError(f"OAuth2 token exchange failed: {e!s}") from e
             finally:
                 await self._close_client(client)
@@ -324,7 +324,7 @@ class OAuth2Manager:
 
         if not self._available:
             raise RuntimeError(
-                "authlib is required for OAuth2 operations; OAuth2Manager is in no-op mode",
+                "authlib is required for OAuth2 operations (OAuth2Manager is in no-op mode). Install it with: pip install quadkit-auth[oauth2]",
             )
 
         client = self._new_client(
@@ -341,7 +341,10 @@ class OAuth2Manager:
             data = await maybe_json if isawaitable(maybe_json) else maybe_json
             return cast("dict[str, Any]", data)
         except Exception as e:  # noqa: BLE001 — provider/HTTP failures become ValueError
-            logger.exception("Failed to get user info from OAuth2 provider")
+            logger.error(
+                "Failed to get user info from OAuth2 provider",
+                error_type=type(e).__name__,
+            )
             raise ValueError(f"Failed to get user info: {e!s}") from e
         finally:
             if response is not None:

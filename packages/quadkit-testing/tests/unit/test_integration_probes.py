@@ -7,10 +7,10 @@ import types
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-from quadkit.testing.integration.probes import ServiceProbe
-
 from _integration_helpers import _AC, _HTTP200, _TCP
+import pytest
+
+from quadkit.testing.integration.probes import ServiceProbe
 
 # ---------------------------------------------------------------------------
 # probes
@@ -82,13 +82,47 @@ async def test_probe_redis(monkeypatch: Any) -> None:
     await tcp.stop()
     assert await ServiceProbe.check_redis(f"redis://127.0.0.1:{closed_port}") is False
 
-    mock_client = MagicMock()
-    mock_client.ping = AsyncMock()
-    mock_client.close = AsyncMock()
-    monkeypatch.setattr(real_redis, "from_url", lambda _url, **_kwargs: mock_client)
-    assert await ServiceProbe.check_redis("redis://fake:6379") is True
-    mock_client.ping.assert_awaited_once()
-    mock_client.close.assert_awaited_once()
+    # redis>=5 renamed close() to aclose(); the probe prefers aclose() and
+    # falls back to close(). Model each driver version explicitly -- a
+    # MagicMock auto-creates both names, so it cannot tell the two apart --
+    # and assert the client is closed either way. A probe that leaks a
+    # connection on every call sits on the integration suite's hot path.
+    class _NewClient:
+        """redis>=5: has aclose(), close() is deprecated."""
+
+        def __init__(self) -> None:
+            self.closed = False
+            self.ping_count = 0
+
+        async def ping(self) -> bool:
+            self.ping_count += 1
+            return True
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    class _OldClient:
+        """redis<5: only close() exists."""
+
+        def __init__(self) -> None:
+            self.closed = False
+            self.ping_count = 0
+
+        async def ping(self) -> bool:
+            self.ping_count += 1
+            return True
+
+        async def close(self) -> None:
+            self.closed = True
+
+    for client in (_NewClient(), _OldClient()):
+        monkeypatch.setattr(real_redis, "from_url", lambda _url, _c=client, **_kw: _c)
+        assert await ServiceProbe.check_redis("redis://fake:6379") is True
+        assert client.ping_count == 1
+        assert client.closed, (
+            f"probe did not close a {type(client).__name__} -- it leaks one "
+            "connection per call"
+        )
 
 
 async def test_probe_postgres(monkeypatch: Any) -> None:

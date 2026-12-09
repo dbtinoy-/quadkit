@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.auth.types import GuardContext
 from quadkit.contracts.web import ResponseFactoryProtocol
+from quadkit.contracts.web.execution_context import ExecutionContextProtocol
 from quadkit.contracts.web.guard import GuardProtocol
 from quadkit.contracts.web.security_metadata import (
     HTTP_BEARER_DOCUMENTATION_ATTRIBUTE,
@@ -59,10 +60,12 @@ class _GuardBase(ABC):
     """Private abstract base for auth guards; provides default handle_rejection."""
 
     @abstractmethod
-    async def can_activate(self, context: GuardContext) -> bool:
+    async def can_activate(self, context: ExecutionContextProtocol) -> bool:
         """Check if the guard allows the request to proceed"""
 
-    async def handle_rejection(self, context: GuardContext) -> ResponseProtocol:
+    async def handle_rejection(
+        self, context: ExecutionContextProtocol
+    ) -> ResponseProtocol:
         """Handle guard rejection by returning appropriate response."""
         try:
             resolver = _get_request_resolver(context.request)
@@ -86,11 +89,15 @@ class _GuardBase(ABC):
 class AuthGuard(_GuardBase):
     """GuardProtocol that requires authentication"""
 
-    async def can_activate(self, context: GuardContext) -> bool:
+    async def can_activate(self, context: ExecutionContextProtocol) -> bool:
         """Check if user is authenticated"""
-        return context.user is not None or context.request_context_user_id is not None
+        user = getattr(context, "user", None)
+        request_user_id = getattr(context, "request_context_user_id", None)
+        return user is not None or request_user_id is not None
 
-    async def handle_rejection(self, context: GuardContext) -> ResponseProtocol:
+    async def handle_rejection(
+        self, context: ExecutionContextProtocol
+    ) -> ResponseProtocol:
         """Return 401 for unauthenticated requests."""
         try:
             resolver = _get_request_resolver(context.request)
@@ -117,11 +124,12 @@ class RoleGuard(_GuardBase):
     def __init__(self, *roles: str) -> None:
         self.required_roles = list(roles)
 
-    async def can_activate(self, context: GuardContext) -> bool:
+    async def can_activate(self, context: ExecutionContextProtocol) -> bool:
         """Check if user has required roles"""
-        if not context.user:
+        user = getattr(context, "user", None)
+        if not user:
             return False
-        return any(context.user.has_role(role) for role in self.required_roles)
+        return any(user.has_role(role) for role in self.required_roles)
 
 
 class PermissionGuard(_GuardBase):
@@ -139,9 +147,10 @@ class PermissionGuard(_GuardBase):
         self.required_permissions = list(permissions)
         self.require_all = require_all
 
-    async def can_activate(self, context: GuardContext) -> bool:
+    async def can_activate(self, context: ExecutionContextProtocol) -> bool:
         """Check if user has required permissions"""
-        if not context.user:
+        user = getattr(context, "user", None)
+        if not user:
             return False
 
         # A PermissionGuard without declared permissions protects nothing;
@@ -167,7 +176,7 @@ class PermissionGuard(_GuardBase):
             def _has(permission: str) -> bool:
                 return bool(
                     auth_provider.has_any_permission(
-                        cast("Any", context.user),
+                        cast("Any", user),
                         [permission],
                     )
                 )
@@ -176,7 +185,7 @@ class PermissionGuard(_GuardBase):
                 return all(_has(p) for p in self.required_permissions)
             return bool(
                 auth_provider.has_any_permission(
-                    cast("Any", context.user),
+                    cast("Any", user),
                     self.required_permissions,
                 ),
             )
@@ -191,10 +200,10 @@ class CompositeGuard(_GuardBase):
     def __init__(self, *guards: GuardProtocol) -> None:
         self.guards = guards
 
-    async def can_activate(self, context: GuardContext) -> bool:
+    async def can_activate(self, context: ExecutionContextProtocol) -> bool:
         """Check if all guards pass"""
         for guard in self.guards:
-            if not await guard.can_activate(context):  # type: ignore[arg-type]
+            if not await guard.can_activate(context):
                 return False
         return True
 
@@ -260,14 +269,14 @@ def use_guards(
 
             # Check all guards
             for guard in guards:
-                if not await guard.can_activate(context):  # type: ignore[arg-type]
-                    return await guard.handle_rejection(context)  # type: ignore[arg-type]
+                if not await guard.can_activate(context):
+                    return await guard.handle_rejection(context)
 
             # All guards passed, proceed
             return await func(*args, **kwargs)
 
         # Store guards on function for introspection
-        wrapper.__guards__ = guards  # type: ignore[attr-defined]
+        setattr(wrapper, "__guards__", guards)  # noqa: B010 — _Wrapped has no such attr for mypy
         if any(
             isinstance(guard, (AuthGuard, AdminGuard, RoleGuard, PermissionGuard))
             for guard in guards
@@ -357,13 +366,13 @@ def require_auth() -> Callable[[Callable[..., Any]], Callable[..., Any]]:
             # @require_auth rejected even authenticated users.
             context = GuardContext(request=request, user=user)
 
-            guard = await GuardFactory.get_guard(AuthGuard, request)  # type: ignore[arg-type]
-            if not await guard.can_activate(context):  # type: ignore[arg-type]
-                return await guard.handle_rejection(context)  # type: ignore[arg-type]
+            guard = await GuardFactory.get_guard(AuthGuard, request)
+            if not await guard.can_activate(context):
+                return await guard.handle_rejection(context)
 
             return await func(*args, **kwargs)
 
-        wrapper.__guard_type__ = AuthGuard  # type: ignore[attr-defined]
+        setattr(wrapper, "__guard_type__", AuthGuard)  # noqa: B010 — _Wrapped has no such attr for mypy
         setattr(wrapper, HTTP_BEARER_DOCUMENTATION_ATTRIBUTE, HttpBearerDocumentation())
         return wrapper
 
@@ -400,13 +409,13 @@ def require_admin() -> Callable[[Callable[..., Any]], Callable[..., Any]]:
             user = getattr(request.state, "user", None)
             context = GuardContext(request=request, user=user)
 
-            guard = await GuardFactory.get_guard(AdminGuard, request)  # type: ignore[arg-type]
-            if not await guard.can_activate(context):  # type: ignore[arg-type]
-                return await guard.handle_rejection(context)  # type: ignore[arg-type]
+            guard = await GuardFactory.get_guard(AdminGuard, request)
+            if not await guard.can_activate(context):
+                return await guard.handle_rejection(context)
 
             return await func(*args, **kwargs)
 
-        wrapper.__guard_type__ = AdminGuard  # type: ignore[attr-defined]
+        setattr(wrapper, "__guard_type__", AdminGuard)  # noqa: B010 — _Wrapped has no such attr for mypy
         setattr(wrapper, HTTP_BEARER_DOCUMENTATION_ATTRIBUTE, HttpBearerDocumentation())
         return wrapper
 
@@ -415,7 +424,7 @@ def require_admin() -> Callable[[Callable[..., Any]], Callable[..., Any]]:
 
 def require_role(*roles: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Decorator requiring specific roles"""
-    return use_guards(RoleGuard(*roles))  # type: ignore[arg-type]
+    return use_guards(RoleGuard(*roles))
 
 
 def require_permission(
@@ -428,7 +437,7 @@ def require_permission(
     ``require_all=False`` to require any one of them.
     """
     return use_guards(
-        PermissionGuard(*permissions, require_all=require_all),  # type: ignore[arg-type]
+        PermissionGuard(*permissions, require_all=require_all),
     )
 
 

@@ -68,7 +68,7 @@ class NotificationsInboxPage:
             try:
                 messages = await self._inbox_service.get_inbox(user_id)
             except Exception as exc:  # noqa: BLE001 — non-fatal page render
-                logger.warning("inbox_page.load_failed", error=str(exc))
+                logger.warning("inbox_page.load_failed", error_type=type(exc).__name__)
                 messages = []
 
         total = len(messages)

@@ -58,19 +58,22 @@ class SQLUserStore:
     ``token_store``, including the ``ValueError`` uniqueness contract of
     :class:`InMemoryUserStore`.
 
-    The store owns its table: :meth:`initialize` creates it (and the
-    unique email/name indexes) when missing, idempotently, and every
-    public method ensures initialization before its first query — there
-    is no migration tool between this store and a working application.
-    The table name is configurable (default ``users``) and validated
-    before any SQL is constructed; every statement uses that one
-    configured identifier.
+    By default :meth:`initialize` creates its table and unique indexes
+    when missing. With ``create_schema=False``, the host owns migrations:
+    initialization performs a read-only projection of required columns,
+    without DDL. This detects missing columns/table and SELECT permission,
+    but does not verify unique constraints, data types or schema version;
+    the host must validate those separately. Every public operation ensures
+    initialization before use. The configurable table name is validated
+    before any SQL is constructed.
     """
 
     def __init__(
         self,
         db_provider: DatabaseProviderProtocol,
         table_name: str = "users",
+        *,
+        create_schema: bool = True,
     ) -> None:
         if not _TABLE_NAME_RE.fullmatch(table_name):
             raise ValueError(
@@ -80,20 +83,21 @@ class SQLUserStore:
             )
         self.db_provider = db_provider
         self.table_name = table_name
+        self._create_schema = create_schema
         self._initialized = False
+        self._reset_columns_checked = False
 
     @property
     def initialized(self) -> bool:
-        """Whether :meth:`initialize` has created/verified the table."""
+        """Whether initialization or the read-only column probe succeeded."""
         return self._initialized
 
     async def initialize(self) -> None:
-        """Create the users table and indexes when missing (idempotent).
+        """Initialize the store, using DDL or a read-only column probe.
 
-        Called by the authentication provider during boot so a broken
-        identity database fails startup honestly instead of the first
-        login; every store method also calls it, so direct use without
-        the provider works too.
+        In externally managed schema mode the host must separately verify
+        migrations, types, uniqueness constraints and write privileges.
+        Every store method also initializes before its first operation.
         """
         await self._ensure_tables()
 
@@ -102,6 +106,17 @@ class SQLUserStore:
         if self._initialized:
             return
         table = f'"{self.table_name}"'
+        if not self._create_schema:
+            result = await self.db_provider.execute_query(
+                "SELECT user_id, email, name, hashed_password, is_admin, "
+                "is_active, is_verified, roles, permissions, previous_passwords, "
+                "profile, created_at, updated_at, last_login_at, login_count, "
+                "password_reset_token, password_reset_expires_at "
+                f"FROM {table} WHERE 1 = 0"
+            )
+            _require_database_success(result)
+            self._initialized = True
+            return
         result = await self.db_provider.execute(
             f"CREATE TABLE IF NOT EXISTS {table} ("
             "user_id TEXT PRIMARY KEY, "
@@ -118,7 +133,13 @@ class SQLUserStore:
             "created_at TEXT, "
             "updated_at TEXT, "
             "last_login_at TEXT, "
-            "login_count INTEGER NOT NULL DEFAULT 0"
+            "login_count INTEGER NOT NULL DEFAULT 0, "
+            # Password-reset state lives on the user row because
+            # ``PasswordResetService`` persists it through ``update_user``; a
+            # store that drops these fields makes every reset link invalid,
+            # and the endpoint still answers 202, so the failure is silent.
+            "password_reset_token TEXT, "
+            "password_reset_expires_at TEXT"
             ")"
         )
         _require_database_success(result)
@@ -133,6 +154,47 @@ class SQLUserStore:
         )
         _require_database_success(result)
         self._initialized = True
+
+    async def _ensure_reset_columns(self) -> None:
+        """Add the password-reset columns to a table created before them.
+
+        Called from :meth:`update_user`, not from initialization: a table made
+        by an earlier release lacks these columns and ``CREATE TABLE IF NOT
+        EXISTS`` leaves it alone, but ``initialize`` must keep issuing exactly
+        the statements it always has. Additive and idempotent — a store that
+        already has the columns issues no DDL at all.
+        """
+        if self._reset_columns_checked:
+            return
+        self._reset_columns_checked = True
+        probe_query = getattr(self.db_provider, "execute_query", None)
+        if not callable(probe_query):
+            # A provider without query support cannot report its schema; the
+            # column list in ``update_user`` is then the contract.
+            return
+        table = f'"{self.table_name}"'
+
+        for column in ("password_reset_token", "password_reset_expires_at"):
+            probe = await self.db_provider.execute_query(
+                f"SELECT {column} FROM {table} WHERE 1 = 0"
+            )
+            if getattr(probe, "is_ok", lambda: False)():
+                continue
+            for ddl in (
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} TEXT",
+                f"ALTER TABLE {table} ADD COLUMN {column} TEXT",
+            ):
+                try:
+                    altered = await self.db_provider.execute(ddl)
+                except Exception as exc:  # noqa: BLE001 — dialect without IF NOT EXISTS
+                    logger.debug(
+                        "reset_column_ddl_unsupported",
+                        column=column,
+                        error_type=type(exc).__name__,
+                    )
+                    continue
+                if getattr(altered, "is_ok", lambda: False)():
+                    break
 
     async def _user_from_row(self, row: Any) -> User:
         """Convert database row to User object"""
@@ -160,6 +222,8 @@ class SQLUserStore:
             updated_at=row.get("updated_at"),
             last_login_at=row.get("last_login_at"),
             login_count=int(row.get("login_count", 0)),
+            password_reset_token=row.get("password_reset_token"),
+            password_reset_expires_at=row.get("password_reset_expires_at"),
         )
 
     def _credentials_from_row(self, row: Any) -> UserCredentials:
@@ -288,6 +352,10 @@ class SQLUserStore:
     async def update_user(self, user: User) -> None:
         """Update non-credential user information."""
         await self._ensure_tables()
+        # ``PasswordResetService`` persists the reset token through this
+        # method; a table written before those columns existed needs them
+        # before the write below names them.
+        await self._ensure_reset_columns()
         payload = {
             "name": user.name,
             "email": user.email,
@@ -302,6 +370,12 @@ class SQLUserStore:
                 else user.last_login_at
             ),
             "login_count": user.login_count,
+            "password_reset_token": user.password_reset_token,
+            "password_reset_expires_at": (
+                user.password_reset_expires_at.isoformat()
+                if isinstance(user.password_reset_expires_at, datetime)
+                else user.password_reset_expires_at
+            ),
             "updated_at": datetime.now(UTC).isoformat(),
         }
 

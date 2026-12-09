@@ -4,13 +4,18 @@ Provides a high-level :class:`MCPClient` that handles the MCP JSON-RPC handshake
 and exposes ``list_tools()``, ``call_tool()``, ``list_resources()``, and
 ``list_prompts()`` against any external MCP server.
 
-Two transport implementations are provided:
+Three transport implementations are provided:
 
 - :class:`StdioClientTransport` — spawns an external process and communicates
   via its stdin/stdout.  Ideal for locally installed MCP tools (e.g. Claude Desktop
   servers, CLI MCP utilities).
-- :class:`SSEClientTransport` — connects to an HTTP+SSE MCP server via POST
-  requests.  Requires the ``aiohttp`` package (``pip install aiohttp``).
+- :class:`SSEClientTransport` — connects to a legacy HTTP+SSE MCP server via POST
+  requests (initial GET to open an event stream, then POST for messages).
+  Requires the ``aiohttp`` package (``pip install quadkit-ai-mcp[http]``).
+- :class:`StreamableHttpClientTransport` — connects to a Streamable HTTP MCP
+  server (MCP spec 2025-03-26). Single POST endpoint, responses are either
+  ``application/json`` or ``text/event-stream``; session id is tracked via
+  ``Mcp-Session-Id`` header. Requires ``aiohttp``.
 
 Example (stdio)::
 
@@ -28,6 +33,14 @@ Example (SSE)::
     transport = SSEClientTransport("http://localhost:8080/mcp")
     async with MCPClient(transport) as client:
         tools = await client.list_tools()
+
+Example (Streamable HTTP)::
+
+    from quadkit.ai.mcp.client.core import MCPClient, StreamableHttpClientTransport
+
+    transport = StreamableHttpClientTransport("http://localhost:8080/mcp")
+    async with MCPClient(transport) as client:
+        tools = await client.list_tools()
 """
 
 from __future__ import annotations
@@ -40,6 +53,7 @@ from quadkit.ai.mcp.client._transports import (
     MCPClientTransport,
     SSEClientTransport,
     StdioClientTransport,
+    StreamableHttpClientTransport,
 )
 from quadkit.ai.mcp.exceptions import (
     MCPInitializationError,
@@ -48,6 +62,7 @@ from quadkit.ai.mcp.exceptions import (
     MCPToolCallError,
     MCPTransportError,
 )
+from quadkit.ai.mcp.types import MCPToolResult
 from quadkit.logging import (
     get_logger,
 )
@@ -64,6 +79,7 @@ __all__ = [
     "MCPClientTransport",
     "SSEClientTransport",
     "StdioClientTransport",
+    "StreamableHttpClientTransport",
 ]
 
 
@@ -201,7 +217,16 @@ class MCPClient:
                 message="MCP server returned a tool error",
                 tool_name=name,
             )
-        return response.get("result")
+        result = response.get("result")
+        # The adapter contract is MCPToolResult; JSON gives us a dict —
+        # convert here or every real (unmocked) tool call AttributeErrors
+        # on ``result.is_error``.
+        if isinstance(result, dict):
+            return MCPToolResult(
+                content=list(result.get("content") or []),
+                is_error=bool(result.get("isError", result.get("is_error", False))),
+            )
+        return result
 
     async def list_resources(self) -> list[dict[str, Any]]:
         """Return the list of resources exposed by the server.

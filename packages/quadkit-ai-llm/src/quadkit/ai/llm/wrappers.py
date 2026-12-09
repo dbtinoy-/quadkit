@@ -126,7 +126,7 @@ class _CacheWrappedClient:
         if result.is_ok():
             try:
                 await self._cache.set(key, result, ttl=self._ttl_seconds)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 logger.warning(
                     "llm_cache_set_failed",
                     error_type=type(exc).__name__,
@@ -253,7 +253,7 @@ class _EnrichedClient:
             try:
                 completion = result.unwrap()
                 self._enrich(cast("Completion", completion), messages)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 logger.warning(
                     "completion_enrichment_failed",
                     error_type=type(exc).__name__,

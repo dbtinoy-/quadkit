@@ -77,7 +77,7 @@ class TestDeferredRetryMailer:
         assert result.is_ok()
         assert result.unwrap() == "delivery-id-1"
         mock_store.complete_attempt.assert_awaited_once_with(
-            "delivery-id-1", 1, outcome="failed", error="Connection reset"
+            "delivery-id-1", 1, outcome="failed", error="RuntimeError"
         )
         mock_store.schedule_retry.assert_awaited_once_with("delivery-id-1", 60.0)
         mock_store.mark_delivered.assert_not_awaited()
@@ -103,7 +103,7 @@ class TestDeferredRetryMailer:
         assert isinstance(result.unwrap_err(), PermanentDeliveryFailure)
         assert result.unwrap_err().delivery_id == "delivery-id-1"
         mock_store.mark_failed.assert_awaited_once_with(
-            "delivery-id-1", reason="permanent"
+            "delivery-id-1", reason="RuntimeError"
         )
         mock_store.schedule_retry.assert_not_awaited()
 
@@ -119,6 +119,6 @@ class TestDeferredRetryMailer:
 
         assert result.is_ok()
         mock_store.complete_attempt.assert_awaited_once_with(
-            "delivery-id-1", 1, outcome="failed", error="OSError: socket closed"
+            "delivery-id-1", 1, outcome="failed", error="OSError"
         )
         mock_store.schedule_retry.assert_awaited_once_with("delivery-id-1", 60.0)

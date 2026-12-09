@@ -20,8 +20,8 @@ or subscribe to events via decorators.
 
 ```bash
 uv add quadkit-events
-# Optional extras
-uv add "quadkit-events[postgres,sqlite,mongo]"
+# Optional extras (backends, brokers, CLI, encryption)
+uv add "quadkit-events[postgres,sqlite,mongo,rabbitmq,kafka,azure,cli,encryption]"
 ```
 
 ## Quick Start
@@ -103,11 +103,12 @@ EventsModule.configure(config)
 `EventWebSocketEndpoint` streams every event published to a
 `StreamDispatcher` to connected WebSocket clients in real time.
 
-> **Security:** the endpoint does **not** authenticate connections by
-> default. With no `authorize` callback, any client that can reach the
-> endpoint receives a live, unauthenticated stream of **all** dispatched
-> events — potentially business-sensitive or PII-bearing. Always pass an
-> `authorize` callback in production:
+> **Security:** the endpoint streams **all** dispatched events to every
+> connected client, which may include business-sensitive or PII-bearing data.
+> It therefore **refuses to start** without an authorization decision: pass an
+> `authorize` callback, or opt in explicitly with
+> `allow_unauthenticated=True` for a local-dev or test endpoint that untrusted
+> networks cannot reach. Constructing it with neither raises `ValueError`.
 
 ```python
 from quadkit.events.streaming import EventWebSocketEndpoint, StreamDispatcher
@@ -129,13 +130,106 @@ handshake is accepted.
 
 ## Key Features
 
-- **CommandBus** — Typed async command dispatch with middleware
-- **EventBus** — In-process pub/sub with dead-letter handling
+- **Command bus** (`CommandBusImpl`, typed by `CommandBusProtocol`) — Typed async command dispatch with middleware
+- **Event bus** (`EventBusImpl`, typed by `EventBusProtocol`) — In-process pub/sub with dead-letter handling
 - **EventStore** — Append-only store (PostgreSQL, SQLite, MongoDB, in-memory)
 - **Saga** — Long-running process orchestration with compensating transactions
 - **Projection** — Read-model rebuilding from event streams
 - **Outbox** — Reliable event delivery via transactional outbox pattern
 - **Schema migration** — Versioned event schema evolution
+
+## PostgreSQL event cursor and guarded publication
+
+PostgreSQL `global_sequence` is allocated before transaction commit. A later
+sequence can commit and be checkpointed while an earlier transaction is still
+open; the earlier event can then be missed. PostgreSQL cursor consumers reject
+this known-unsafe sequence by default. Unsafe opt-ins accept possible data loss;
+existing checkpoints require independent reconciliation. Direct iterators and
+custom wrappers may bypass the guards. MongoDB has a separate allocation gap.
+
+The opt-in `GuardedPostgresEventPublication` is a bounded building block, **not**
+a replacement for those guards or a standalone delivery service. After installing
+and auditing fresh publication and fenced-checkpoint schemas, provide the same
+feed configuration and a dedicated primary connection:
+
+```python
+from quadkit.events.stores.postgres import GuardedPostgresEventPublication
+
+# config is the same events_table, feed_table, counter_table, checkpoint_table,
+# metadata_table and persisted nonzero feed_id used for checkpoint installation.
+publication = GuardedPostgresEventPublication(dedicated_connection, **config)
+count = await publication.publish_batch(limit=100)
+page = await publication.read_batch(after_position=0, limit=100)
+report = await publication.audit()
+```
+
+Before every operation it locks and checks the configured feed/checkpoint
+relations, feed UUID and relation OIDs, primary status, current schema, RLS
+flags and expected retention triggers. Publish uses the existing post-commit
+algorithm; guarded reads/audits use a repeatable-read snapshot. A late source
+commit can receive a later publication position; publication order is not source
+commit order. The class can be passed to `PostgresPublishedEventStore`, whose
+unsafe-cursor guard stays enabled. The older `PostgresEventPublication` methods
+remain unguarded; `GuardedPostgresEventPublisher` guards publishing only.
+
+The opt-in `FencedPublicationWorker` composes a guarded publisher and a fenced
+consumer on two dedicated connections. It publishes and transactionally processes
+bounded batches until cooperatively stopped. Existing checkpoints are required
+by default; creation at zero must be explicitly enabled. The host must verify
+both connections reach the same physical database, provide the handler and stop
+signal, manage connections, and reconcile unknown outcomes before restart. The
+worker neither fences external effects nor automatically retries errors. Stop is
+cooperative and can block on in-flight work. See the events guide in the source
+repository for setup, shutdown, recovery and deployment constraints.
+
+```python
+import asyncio
+from uuid import uuid4
+from quadkit.events.stores.postgres import (
+    FencedPublicationConsumer,
+    FencedPublicationWorker,
+    GuardedPostgresEventPublisher,
+)
+
+
+async def apply(connection, event):
+    await connection.execute(
+        "INSERT INTO processed_events (position) VALUES ($1)",
+        event["publication_position"],
+    )
+
+
+stop = asyncio.Event()  # Host sets this to stop after the current operation.
+worker = FencedPublicationWorker(
+    GuardedPostgresEventPublisher(publisher_connection, **config),
+    FencedPublicationConsumer(consumer_connection, **config),
+    "inventory-projection",
+    uuid4(),
+    apply,
+    create_if_missing=False,  # Requires a previously provisioned checkpoint.
+)
+report = await worker.run(stop)
+```
+
+Only writes through the handler's supplied connection are coupled to its
+checkpoint transaction. Claims, publishes, processing and releases can commit
+before an error or cancellation is observed. Fence old work, replace uncertain
+connections, and independently reconcile feed, checkpoint and effects before
+restart. The worker does not renew during a blocked operation; configure
+operation timeouts and shutdown deadlines.
+
+These checks do **not** verify physical database identity, role privileges,
+writer behavior, retained history or failover. Table owners, function
+replacement, privileged SQL, trigger/replication changes and restores can bypass
+them. Never share the dedicated connection or assume exactly-once external effects.
+
+The required `ROW EXCLUSIVE` source/feed/counter locks demand write privileges:
+for example, granting source INSERT lets the publisher also insert source rows.
+Review role separation and its security tradeoff, lock ordering and timeouts.
+Failures or cancellation may follow commit; inspect/reconcile the feed before
+retrying, and replace the connection after cancellation. Safely cut over only
+after fencing old writers/consumers and reconciling prior effects and history;
+no checkpoint migration or hosted/failover proof is supplied.
 
 ## Use-case generator source references
 
@@ -177,7 +271,18 @@ async with Application.boot(modules=[EventsModule.stub()]) as app:
 | `src/quadkit/events/module.py` | EventsModule definition |
 | `src/quadkit/events/config.py` | EventsConfig and all config sub-models |
 | `src/quadkit/events/di/provider.py` | EventsProvider wiring |
-| `src/quadkit/events/buses/` | CommandBus, EventBus, QueryBus implementations |
+| `src/quadkit/events/buses/` | `CommandBusImpl`, `EventBusImpl`, `QueryBusImpl` implementations |
+
+### Root export convention
+
+Depend on the contracts Protocols (`EventBusProtocol`,
+`CommandBusProtocol`, `QueryBusProtocol`) for typing and DI tokens. The
+runnable in-process buses are `EventBusImpl`, `CommandBusImpl`, and
+`QueryBusImpl`, importable from the root or from
+`quadkit.events.buses.<command|event|query>`. (Wave 4 clean break: the old
+root short names `EventBus` / `CommandBus` / `QueryBus` were aliases of the
+Protocols — same object, misleading name — and were removed. Use the
+`*Protocol` names.)
 | `src/quadkit/events/stores/` | Event store implementations (memory, postgres, etc.) |
 
 ## Standalone related snapshot assignments

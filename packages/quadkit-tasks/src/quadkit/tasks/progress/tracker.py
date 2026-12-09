@@ -29,7 +29,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, Mapping
-from typing import Any
+from copy import deepcopy
+from typing import Any, cast
 
 from quadkit.contracts.infra.tasks.progress import (
     ProgressSnapshot,
@@ -49,8 +50,18 @@ _CLOSE: Any = object()
 _QueueItem = ProgressSnapshot | object
 
 
+def _validate_task_id(task_id: str) -> None:
+    if not isinstance(task_id, str) or not task_id:
+        raise ValueError("task_id must be a nonempty string")
+
+
+def _validate_message(message: str) -> None:
+    if not isinstance(message, str):
+        raise TypeError("progress message must be a string")
+
+
 class InMemoryProgressTracker:
-    """Thread-safe, in-memory :class:`ProgressTrackerProtocol` implementation.
+    """Single-event-loop, in-memory :class:`ProgressTrackerProtocol` implementation.
 
     Maintains the latest :class:`ProgressSnapshot` for each tracked task and
     fans out every state change to all active subscribers via
@@ -61,7 +72,8 @@ class InMemoryProgressTracker:
     automatically.  Subscribers that call :meth:`subscribe` after the task has
     already finished receive the terminal snapshot once and then stop.
 
-    All public methods are safe to call concurrently from multiple coroutines.
+    Public methods support concurrent coroutines on one event loop; the tracker
+    and its queues are not thread-safe or distributed.
     """
 
     def __init__(self) -> None:
@@ -89,6 +101,15 @@ class InMemoryProgressTracker:
             total: Total units to process (0 means unknown).
             message: Optional human-readable status line.
         """
+        _validate_task_id(task_id)
+        _validate_message(message)
+        if (
+            type(current) is not int
+            or current < 0
+            or type(total) is not int
+            or total < 0
+        ):
+            raise ValueError("current and total must be nonnegative integers")
         snapshot = ProgressSnapshot(
             task_id=task_id,
             current=current,
@@ -117,6 +138,10 @@ class InMemoryProgressTracker:
             result: Optional human-readable completion message.
             metadata: Optional JSON-safe terminal UI hints.
         """
+        _validate_task_id(task_id)
+        _validate_message(result)
+        if metadata is not None and not isinstance(metadata, Mapping):
+            raise ValueError("metadata must be a mapping or None")
         existing = self._snapshots.get(task_id)
         total = existing.total if existing is not None else 0
         snapshot = ProgressSnapshot(
@@ -125,7 +150,7 @@ class InMemoryProgressTracker:
             total=total,
             status=ProgressStatus.COMPLETE,
             message=result,
-            metadata=dict(metadata or {}),
+            metadata=deepcopy(dict(metadata or {})),
         )
         await self._broadcast(task_id, snapshot, close=True)
         logger.debug("tasks.progress.complete")
@@ -143,6 +168,10 @@ class InMemoryProgressTracker:
             error: Failure text; private details are reduced to a generic safe message.
             metadata: Optional JSON-safe terminal UI hints.
         """
+        _validate_task_id(task_id)
+        _validate_message(error)
+        if metadata is not None and not isinstance(metadata, Mapping):
+            raise ValueError("metadata must be a mapping or None")
         existing = self._snapshots.get(task_id)
         snapshot = ProgressSnapshot(
             task_id=task_id,
@@ -150,7 +179,7 @@ class InMemoryProgressTracker:
             total=existing.total if existing is not None else 0,
             status=ProgressStatus.FAILED,
             error=safe_failure_message(error),
-            metadata=dict(metadata or {}),
+            metadata=deepcopy(dict(metadata or {})),
         )
         await self._broadcast(task_id, snapshot, close=True)
         logger.debug("tasks.progress.fail", error_present=bool(error))
@@ -165,7 +194,8 @@ class InMemoryProgressTracker:
             The most recent :class:`ProgressSnapshot`, or ``None`` if the task
             has not been seen by this tracker.
         """
-        return self._snapshots.get(task_id)
+        _validate_task_id(task_id)
+        return deepcopy(self._snapshots.get(task_id))
 
     def subscribe(self, task_id: str) -> AsyncGenerator[ProgressSnapshot, None]:
         """Subscribe to live progress updates for a task.
@@ -181,6 +211,7 @@ class InMemoryProgressTracker:
         Returns:
             An async generator of :class:`ProgressSnapshot` objects.
         """
+        _validate_task_id(task_id)
         return self._iter_snapshots(task_id)
 
     # ------------------------------------------------------------------
@@ -195,12 +226,22 @@ class InMemoryProgressTracker:
         close: bool,
     ) -> None:
         """Store snapshot and push it (plus an optional sentinel) to all queues."""
-        self._snapshots[task_id] = snapshot
+        existing = self._snapshots.get(task_id)
+        if existing is not None and existing.status in (
+            ProgressStatus.COMPLETE,
+            ProgressStatus.FAILED,
+        ):
+            raise ValueError("Task progress is already terminal")
         queues = self._subscribers.get(task_id, [])
-        for queue in queues:
-            await queue.put(snapshot)
+        # Prepare independent copies before mutating any state. Unbounded queues
+        # accept put_nowait, so no coroutine can observe a partial fan-out.
+        stored = deepcopy(snapshot)
+        deliveries = [(queue, deepcopy(snapshot)) for queue in queues]
+        self._snapshots[task_id] = stored
+        for queue, delivery in deliveries:
+            queue.put_nowait(delivery)
             if close:
-                await queue.put(_CLOSE)
+                queue.put_nowait(_CLOSE)
 
     async def _iter_snapshots(
         self,
@@ -214,7 +255,7 @@ class InMemoryProgressTracker:
             ProgressStatus.COMPLETE,
             ProgressStatus.FAILED,
         ):
-            yield existing
+            yield deepcopy(existing)
             return
 
         queue: asyncio.Queue[_QueueItem] = asyncio.Queue()
@@ -227,7 +268,7 @@ class InMemoryProgressTracker:
                     break
                 # item is always a ProgressSnapshot here; the only non-snapshot
                 # value placed on the queue is the _CLOSE sentinel.
-                yield item  # type: ignore[misc]
+                yield cast("ProgressSnapshot", item)
         finally:
             # Always clean up the subscriber entry to prevent memory leaks,
             # even if the consumer breaks out of the loop early.

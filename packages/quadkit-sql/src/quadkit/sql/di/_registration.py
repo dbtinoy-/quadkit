@@ -197,7 +197,9 @@ class _DatabaseRegistrationMixin:
         container.singleton(MigrationRunnerProtocol, _migration_runner_factory)
 
         # Scoped unit-of-work
-        container.scoped(UnitOfWorkProtocol, self._db_provider.get_unit_of_work)  # type: ignore[type-abstract]
+        container.scoped(
+            cast("Any", UnitOfWorkProtocol), self._db_provider.get_unit_of_work
+        )
 
         self._register_shared_stores(container, self._db_provider)
 
@@ -206,7 +208,14 @@ class _DatabaseRegistrationMixin:
             from quadkit.sql.migrations.api import AlembicManager
 
             # Unwrap SecretStr only at the driver call site — never store plain URL
-            raw_url = config.backend.url if hasattr(config, "backend") else config.url  # type: ignore[attr-defined]
+            backend = getattr(config, "backend", None)
+            raw_url = (
+                getattr(backend, "url", None)
+                if backend is not None
+                else getattr(config, "url", None)
+            )
+            if raw_url is None:
+                raise ValueError("Migration URL is not configured")
             migration_url = (
                 raw_url.get_secret_value()
                 if hasattr(raw_url, "get_secret_value")
@@ -280,7 +289,7 @@ class _DatabaseRegistrationMixin:
             # Named protocol bindings — each backend resolves via Annotated[T, Named(entry.name)]
             _svc = db_svc  # capture per-iteration for closure correctness
             container.scoped(
-                UnitOfWorkProtocol,  # type: ignore[type-abstract]
+                cast("Any", UnitOfWorkProtocol),
                 _svc.get_unit_of_work,
                 name=f"{entry.name}:uow",
             )
@@ -327,7 +336,7 @@ class _DatabaseRegistrationMixin:
                 ),
             )
 
-        container.scoped(UnitOfWorkProtocol, primary_svc.get_unit_of_work)  # type: ignore[type-abstract]
+        container.scoped(cast("Any", UnitOfWorkProtocol), primary_svc.get_unit_of_work)
 
         container.singleton(
             ConnectionPoolProtocol,

@@ -206,7 +206,6 @@ class LifecycleManager:
                 logger.exception(
                     "provider.boot.failed",
                     error_type=type(e).__name__,
-                    error=str(e),
                     boot_order=self._boot_order,
                 )
                 for name in reversed(self._boot_order):
@@ -221,7 +220,7 @@ class LifecycleManager:
                         logger.warning(
                             "provider.rollback.failed",
                             provider=name,
-                            error=str(shutdown_error),
+                            error_type=type(shutdown_error).__name__,
                         )
                 self._boot_order.clear()
                 raise
@@ -279,7 +278,6 @@ class LifecycleManager:
                             "provider.shutdown.error",
                             provider=p.name,
                             error_type=type(exc).__name__,
-                            error=str(exc),
                         )
                         nonlocal first_error
                         if first_error is None:
@@ -444,7 +442,6 @@ class LifecycleManager:
                     "provider.boot.non_required_failed",
                     provider=provider.name,
                     error_type=type(exc).__name__,
-                    error=str(exc),
                 )
                 return
             raise

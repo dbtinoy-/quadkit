@@ -306,7 +306,7 @@ class AbstractWebSocketHandler(ABC):
                 max_connections=self.max_connections,
                 current=len(self._connections),
             )
-            await websocket.close(code=1008, reason="connection_limit_exceeded")  # type: ignore[call-arg]
+            await websocket.close(code=1008, reason="connection_limit_exceeded")
             return
 
         # Per-user connection cap
@@ -322,14 +322,14 @@ class AbstractWebSocketHandler(ABC):
                     )
                     await websocket.close(
                         code=1008, reason="user_connection_limit_exceeded"
-                    )  # type: ignore[call-arg]
+                    )
                     return
 
         try:
             # Register connection before on_connect so broadcast includes it
             await self.add(websocket)
             if user_id is not None:
-                connection_uuid = self._connection_id_manager.get_or_create(websocket)  # type: ignore[arg-type]
+                connection_uuid = self._connection_id_manager.get_or_create(websocket)
                 self._user_connections.setdefault(user_id, set()).add(connection_uuid)
 
             # Call on_connect - user must call accept()
@@ -344,7 +344,7 @@ class AbstractWebSocketHandler(ABC):
                     # Enforce per-connection rate limit if configured
                     if self._rate_limiter is not None:
                         connection_uuid = self._connection_id_manager.get_or_create(
-                            websocket  # type: ignore[arg-type]
+                            websocket
                         )
                         if not await self._rate_limiter.check(connection_uuid):
                             await self.send_error(websocket, "rate_limit_exceeded")
@@ -373,16 +373,14 @@ class AbstractWebSocketHandler(ABC):
         finally:
             await self.remove(websocket)
             # Clean up per-user tracking
+            tracked_id = self._connection_id_manager.get(websocket)
             if user_id is not None and user_id in self._user_connections:
-                connection_uuid = self._connection_id_manager.get(websocket)  # type: ignore[arg-type,assignment]
-                if connection_uuid is not None:
-                    self._user_connections[user_id].discard(connection_uuid)
+                if tracked_id is not None:
+                    self._user_connections[user_id].discard(tracked_id)
                 if not self._user_connections[user_id]:
                     del self._user_connections[user_id]
-            if self._rate_limiter is not None:
-                connection_uuid = self._connection_id_manager.get(websocket)  # type: ignore[arg-type,assignment]
-                if connection_uuid is not None:
-                    await self._rate_limiter.remove(connection_uuid)
+            if self._rate_limiter is not None and tracked_id is not None:
+                await self._rate_limiter.remove(tracked_id)
             try:
                 await self.on_disconnect(websocket)
             except Exception as exc:  # noqa: BLE001 — disconnect is best-effort; must not mask the connection error

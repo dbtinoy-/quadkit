@@ -61,7 +61,10 @@ class _FakeSqlProvider:
         self.calls.append(("execute", sql))
         if "INSERT" in sql.upper() and self.insert_error is not None:
             raise self.insert_error
-        return SimpleNamespace(rows=[], success=True)
+        from quadkit.contracts.data.sql.database import QueryResult
+
+        rows = [{"locked": None}] if "pg_advisory_xact_lock" in sql else []
+        return QueryResult(rows=rows, row_count=1, execution_time=0.0, success=True)
 
     async def execute_query(self, sql: str, params: Any = None) -> Any:
         self.calls.append(("query", sql))
@@ -77,7 +80,14 @@ class _FakeSqlProvider:
                 ],
                 success=True,
             )
-        return SimpleNamespace(rows=[{"version": self.version}], success=True)
+        from quadkit.contracts.data.sql.database import QueryResult
+
+        return QueryResult(
+            rows=[{"version": self.version}],
+            row_count=1,
+            execution_time=0.0,
+            success=True,
+        )
 
 
 class TestPostgresAdvisoryLock:
@@ -226,12 +236,14 @@ class _FakeCollection:
         # Counters collection only: always serve an incremented counter.
         return {"_id": "global_sequence", "value": 1}
 
-    async def create_index(self, keys: Any, unique: bool = False) -> None:
-        pass
+    async def create_index(self, keys: Any, unique: bool = False) -> str:
+        return "index"
 
     async def delete_many(self, query: Any) -> Any:
         self.deleted_filters.append(query)
-        return SimpleNamespace(matched_count=self.delete_many_result)
+        from quadkit.contracts.data.nosql.nosql import DocumentResult
+
+        return DocumentResult(matched_count=self.delete_many_result)
 
 
 class _FakeSession:
@@ -372,4 +384,219 @@ async def test_postgres_outbox_rejects_failed_provider_results(failure: str) -> 
     )
     with pytest.raises(EventStoreError):
         await OutboxEventStore(inner).append("stream-1", [make_domain_event()])
+    assert provider.in_transaction == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["event", "outbox"])
+@pytest.mark.parametrize("invalid", [None, 0, -1, 2, True, 1.0, "bad_success"])
+async def test_postgres_outbox_rejects_malformed_insert_ack(target, invalid) -> None:
+    from quadkit.contracts.data.sql.database import QueryResult
+    from quadkit.events.exceptions import EventStoreError
+    from quadkit.events.stores import (
+        OutboxEventStore,
+        PostgresEventStore,
+        PostgresEventStoreConfig,
+    )
+
+    class InvalidProvider(_FakeSqlProvider):
+        async def execute(self, sql: str, params: Any = None) -> Any:
+            result = await super().execute(sql, params)
+            is_target = (target == "event" and 'INSERT INTO "events"' in sql) or (
+                target == "outbox" and 'INSERT INTO "event_outbox"' in sql
+            )
+            if not is_target:
+                return result
+            if invalid is None:
+                return None
+            if invalid == "bad_success":
+                return QueryResult([], 1, 0.0, 1)
+            return QueryResult([], invalid, 0.0, True)
+
+    provider = InvalidProvider()
+    inner = PostgresEventStore(
+        PostgresEventStoreConfig(dsn="postgresql://test"), provider
+    )
+    with pytest.raises(EventStoreError, match="Could not write"):
+        await OutboxEventStore(inner).append("stream", [make_domain_event()])
+    assert provider.in_transaction == 0
+    if target == "event":
+        assert not any('INSERT INTO "event_outbox"' in sql for _, sql in provider.calls)
+
+
+@pytest.mark.asyncio
+async def test_postgres_health_failure_returns_redacted_result() -> None:
+    from quadkit.contracts.core import HealthStatus
+    from quadkit.events.stores import PostgresEventStore, PostgresEventStoreConfig
+
+    class UnhealthyProvider(_FakeSqlProvider):
+        async def is_connected(self) -> bool:
+            raise RuntimeError("sensitive connection data")
+
+    store = PostgresEventStore(PostgresEventStoreConfig(), UnhealthyProvider())
+    result = await store.health_check()
+    assert result.status is HealthStatus.UNHEALTHY
+    assert result.error == "RuntimeError"
+    assert "sensitive" not in str(result.to_dict())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation", ["read", "empty_append", "outbox_empty", "append", "outbox"]
+)
+@pytest.mark.parametrize(
+    "malformation",
+    [
+        "missing_result",
+        "fake_result",
+        "failure",
+        "truthy_success",
+        "empty",
+        "not_list",
+        "two_rows",
+        "count_bool",
+        "count_mismatch",
+        "bad_row",
+        "missing_version",
+        "negative",
+        "boolean",
+        "string",
+        "float",
+        "none",
+    ],
+)
+async def test_postgres_stream_version_fails_closed(operation, malformation):
+    from quadkit.contracts.data.sql.database import QueryResult
+    from quadkit.events.exceptions import EventStoreError
+    from quadkit.events.stores import (
+        OutboxEventStore,
+        PostgresEventStore,
+        PostgresEventStoreConfig,
+    )
+
+    class BadReadProvider(_FakeSqlProvider):
+        async def execute_query(self, sql: str, params: Any = None) -> Any:
+            result = await super().execute_query(sql, params)
+            if "MAX(stream_version)" not in sql:
+                return result
+            rows, count, success = [{"version": 2}], 1, True
+            if malformation == "missing_result":
+                return None
+            if malformation == "fake_result":
+                return SimpleNamespace(rows=rows, row_count=1, success=True)
+            if malformation == "failure":
+                success = False
+            elif malformation == "truthy_success":
+                success = 1
+            elif malformation == "empty":
+                rows, count = [], 0
+            elif malformation == "not_list":
+                rows = ({"version": 2},)
+            elif malformation == "two_rows":
+                rows, count = rows * 2, 2
+            elif malformation == "count_bool":
+                count = True
+            elif malformation == "count_mismatch":
+                count = 0
+            elif malformation == "bad_row":
+                rows = ["private row"]
+            elif malformation == "missing_version":
+                rows = [{}]
+            elif malformation in {"negative", "boolean", "string", "float", "none"}:
+                value = {
+                    "negative": -1,
+                    "boolean": True,
+                    "string": "2",
+                    "float": 2.0,
+                    "none": None,
+                }[malformation]
+                rows = [{"version": value}]
+            return QueryResult(rows, count, 0.0, success, "private details")
+
+    provider = BadReadProvider()
+    store = PostgresEventStore(PostgresEventStoreConfig(), provider)
+
+    async def perform() -> Any:
+        if operation == "read":
+            return await store.get_stream_version("stream")
+        if operation == "empty_append":
+            return await store.append("stream", [])
+        if operation == "outbox_empty":
+            return await OutboxEventStore(store).append("stream", [])
+        if operation == "append":
+            return await store.append("stream", [make_domain_event()])
+        return await OutboxEventStore(store).append("stream", [make_domain_event()])
+
+    with pytest.raises(
+        EventStoreError, match="Could not read event stream version"
+    ) as error:
+        await perform()
+    assert "private" not in str(error.value)
+    assert not any("INSERT" in sql.upper() for _, sql in provider.calls)
+    assert provider.in_transaction == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize(
+    "malformation",
+    [
+        "missing_result",
+        "fake_result",
+        "failure",
+        "truthy_success",
+        "empty",
+        "count_bool",
+        "count_mismatch",
+        "bad_row",
+        "missing_lock",
+        "bad_lock",
+    ],
+)
+async def test_postgres_lock_result_fails_closed_before_version_read(
+    wrapped, malformation
+):
+    from quadkit.contracts.data.sql.database import QueryResult
+    from quadkit.events.exceptions import EventStoreError
+    from quadkit.events.stores import (
+        OutboxEventStore,
+        PostgresEventStore,
+        PostgresEventStoreConfig,
+    )
+
+    class BadLockProvider(_FakeSqlProvider):
+        async def execute(self, sql: str, params: Any = None) -> Any:
+            result = await super().execute(sql, params)
+            if "pg_advisory_xact_lock" not in sql:
+                return result
+            rows, count, success = [{"locked": None}], 1, True
+            if malformation == "missing_result":
+                return None
+            if malformation == "fake_result":
+                return SimpleNamespace(rows=rows, row_count=1, success=True)
+            if malformation == "failure":
+                success = False
+            elif malformation == "truthy_success":
+                success = 1
+            elif malformation == "empty":
+                rows, count = [], 0
+            elif malformation == "count_bool":
+                count = True
+            elif malformation == "count_mismatch":
+                count = 0
+            elif malformation == "bad_row":
+                rows = ["private row"]
+            elif malformation == "missing_lock":
+                rows = [{}]
+            elif malformation == "bad_lock":
+                rows = [{"locked": False}]
+            return QueryResult(rows, count, 0.0, success, "private details")
+
+    provider = BadLockProvider()
+    store = PostgresEventStore(PostgresEventStoreConfig(), provider)
+    target = OutboxEventStore(store) if wrapped else store
+    with pytest.raises(EventStoreError, match="Could not lock event stream") as error:
+        await target.append("stream", [make_domain_event()])
+    assert "private" not in str(error.value)
+    assert len(provider.calls) == 1
     assert provider.in_transaction == 0

@@ -42,7 +42,7 @@ class OllamaClient(AbstractLLMClient):
     - Full data privacy
 
     Example:
-        >>> from the optional provider module import ClientConfig
+        >>> from quadkit.ai import ClientConfig
         >>> config = ClientConfig(
         ...     provider="ollama",
         ...     model="llama3:8b",
@@ -196,7 +196,7 @@ class OllamaClient(AbstractLLMClient):
                 )
             )
 
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("Ollama completion failed") from None
 
     async def _do_stream_chat(
@@ -273,7 +273,7 @@ class OllamaClient(AbstractLLMClient):
                         )
                         index += 1
 
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("Ollama streaming failed") from None
 
     async def _do_chat(

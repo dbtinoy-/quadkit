@@ -13,7 +13,8 @@ Agent orchestration package for the Quadkit Framework. Provides agent base class
 ## Install
 
 ```bash
-uv add quadkit-ai-agents
+uv add "quadkit-ai-agents[llm]"   # + quadkit-ai-llm, which provides the LLM client
+uv add quadkit-ai-agents             # bring your own LLMClientProtocol
 ```
 
 ## Quick Start

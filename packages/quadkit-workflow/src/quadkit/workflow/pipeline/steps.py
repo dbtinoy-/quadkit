@@ -69,7 +69,7 @@ class FunctionStep(PipelineStep):
             if inspect.iscoroutinefunction(self.func):
                 value: Result[Any, Exception] = await self.func(context)
                 return value
-            return self.func(context)  # type: ignore[return-value]
+            return cast("Result[Any, Exception]", self.func(context))
 
         try:
             if self.timeout is not None:
@@ -282,89 +282,98 @@ class ParallelStep(PipelineStep):
             async def execute_step(step: PipelineStep) -> Result[Any, Exception]:
                 return await step.execute(context)
 
-            tasks = [asyncio.create_task(execute_step(step)) for step in self.steps]
-
-            if not tasks:
-                return Ok([])
-
-            if self.fail_fast:
-                done, pending = await asyncio.wait(
-                    tasks,
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-
-                any_failed = False
-                for task in done:
-                    res: Result[Any, Exception] | Exception
+            tasks: list[asyncio.Task[Result[Any, Exception]]] = []
+            try:
+                for step in tuple(self.steps):
+                    coro = execute_step(step)
                     try:
-                        res = task.result()
-                    except Exception as exc:  # noqa: BLE001 — step raised, didn't Err
-                        res = exc
-                    if isinstance(res, Exception) or (
-                        isinstance(res, Result) and res.is_err()
-                    ):
-                        any_failed = True
-                        break
+                        tasks.append(asyncio.create_task(coro))
+                    except BaseException:  # noqa: BLE001 — the coroutine never started; closing it keeps asyncio from warning
+                        coro.close()
+                        raise
 
-                if any_failed:
-                    for task in pending:
+                if self.fail_fast and tasks:
+                    pending = set(tasks)
+                    while pending:
+                        done, pending = await asyncio.wait(
+                            pending, return_when=asyncio.FIRST_COMPLETED
+                        )
+                        failure = False
+                        for task in done:
+                            if task.cancelled():
+                                failure = True
+                                break
+                            exc = task.exception()
+                            if exc is not None:
+                                failure = True
+                                break
+                            result = task.result()
+                            if not isinstance(result, Result) or result.is_err():
+                                failure = True
+                                break
+                        if failure:
+                            for task in pending:
+                                if not task.cancelling():
+                                    task.cancel()
+                            break
+
+                # Shield collection so parent cancellation does not repeatedly
+                # cancel children while they are finalizing.
+                results = await asyncio.shield(
+                    asyncio.gather(*tasks, return_exceptions=True)
+                )
+            finally:
+                for task in tasks:
+                    if not task.done() and not task.cancelling():
                         task.cancel()
-                    results = await asyncio.gather(*tasks, return_exceptions=True)
-                else:
-                    results = await asyncio.gather(*tasks, return_exceptions=True)
-            else:
-                results = await asyncio.gather(*tasks, return_exceptions=True)
+                joined = asyncio.gather(*tasks, return_exceptions=True)
+                interrupted = False
+                while not joined.done():
+                    try:
+                        await asyncio.shield(joined)
+                    except asyncio.CancelledError:
+                        interrupted = True
+                joined.result()
+                if interrupted:
+                    raise asyncio.CancelledError
 
             successful_results: list[Any] = []
-            errors: list[Exception] = []
-
-            for result in results:
-                if isinstance(result, Exception):
+            for outcome in results:
+                if isinstance(outcome, BaseException):
                     _logger().warning(
                         "pipeline_parallel_step_failed",
-                        error_type=safe_error_type(result),
+                        error_type=safe_error_type(outcome),
                     )
-                    errors.append(
-                        Exception(
-                            f"Parallel pipeline step failed ({safe_error_type(result)})."
+                    return Err(
+                        PipelineExecutionError(
+                            "parallel", Exception("Parallel pipeline execution failed.")
                         )
                     )
-                    if self.fail_fast:
-                        break
-                else:
-                    res = cast("Result[Any, Exception]", result)
-                    if res.is_err():
-                        errors.append(
-                            Exception(
-                                "Parallel pipeline step failed "
-                                f"({safe_error_type(res.unwrap_err())})."
-                            )
+                if not isinstance(outcome, Result) or outcome.is_err():
+                    return Err(
+                        PipelineExecutionError(
+                            "parallel", Exception("Parallel pipeline execution failed.")
                         )
-                        if self.fail_fast:
-                            break
-                    else:
-                        successful_results.append(res.unwrap())
-
-            if errors:
-                return Err(
-                    PipelineExecutionError(
-                        "parallel",
-                        Exception("Parallel pipeline execution failed."),
                     )
-                )
+                successful_results.append(outcome.unwrap())
 
             return Ok(successful_results)
 
-        if self.timeout is not None:
-            try:
+        try:
+            if self.timeout is not None:
                 return await asyncio.wait_for(_inner(), timeout=self.timeout)
-            except TimeoutError as exc:
-                _logger().warning(
-                    "pipeline_parallel_timeout",
-                    error_type=safe_error_type(exc),
-                )
-                return Err(Exception("Parallel pipeline execution timed out."))
-        return await _inner()
+            return await _inner()
+        except TimeoutError as exc:
+            _logger().warning(
+                "pipeline_parallel_timeout",
+                error_type=safe_error_type(exc),
+            )
+            return Err(Exception("Parallel pipeline execution timed out."))
+        except Exception as exc:  # noqa: BLE001 — parallel setup and result boundary
+            _logger().warning(
+                "pipeline_parallel_step_failed", error_type=safe_error_type(exc)
+            )
+            return Err(Exception("Parallel pipeline execution failed."))
 
 
 __all__ = [

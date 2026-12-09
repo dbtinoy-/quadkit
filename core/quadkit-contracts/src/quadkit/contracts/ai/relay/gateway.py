@@ -53,6 +53,15 @@ class RelayChannel:
     the gateway loader still has to supply one — that check belongs to the
     loader and to the transport that would otherwise build a garbage URL,
     not to a routing model that must also describe adaptor-backed rows.
+
+    ``declared_models_only`` forbids the two "close enough" tiers: a channel
+    so marked competes only for a model it names, never as a catch-all and
+    never through ``allow_unlisted_fallback``. It is for channels whose
+    answer is *not* interchangeable with another provider's — a fixture or
+    stub adaptor that invents a response in process. An ordinary channel's
+    catalogue is a hint about reachability; a fixture's catalogue is the only
+    thing it can honestly answer, so a request for anything else must fail
+    rather than be answered by it.
     """
 
     name: str
@@ -70,6 +79,7 @@ class RelayChannel:
     groups: frozenset[str] = frozenset()
     public: bool = False
     cost_multiplier: float | None = None
+    declared_models_only: bool = False
 
     def __post_init__(self) -> None:
         """Validate the channel configuration."""

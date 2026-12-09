@@ -8,8 +8,9 @@ provider-injected API (``PostgresTaskQueue(provider=...)``). Skipped when
 from __future__ import annotations
 
 import asyncio
-import os
 from collections.abc import AsyncIterator
+import os
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -26,40 +27,36 @@ from quadkit.tasks.backends.postgres import (  # noqa: E402
 from quadkit.tasks.models.job import JobProtocol  # noqa: E402
 
 TEST_DSN = os.environ.get("TEST_POSTGRES_DSN")
-TABLE = "qk_tasks_test_queue"
 
 
 @pytest_asyncio.fixture
 async def pg_queue() -> AsyncIterator[PostgresTaskQueue]:
+    """Provide an isolated queue table against the optional PostgreSQL DSN."""
     if not TEST_DSN:
         pytest.skip("TEST_POSTGRES_DSN not set; skipping Postgres integration tests")
     pytest.importorskip("asyncpg")
-    from quadkit.sql.providers.postgres_provider import PostgresProvider
+    pytest.importorskip("quadkit.sql.providers.database_service")
+    from quadkit.sql.providers.database_service import DatabaseService
 
-    provider = PostgresProvider(TEST_DSN)
-    await provider.connect()
+    provider = DatabaseService(url=TEST_DSN)
+    await provider.boot()
 
-    # Start from a clean slate (the queue auto-creates the table).
-    async with provider.scoped_context():
-        conn = await provider.get_scoped_connection()
-        await conn.execute(f"DROP TABLE IF EXISTS {TABLE}")  # noqa: S608
-
+    # Each test owns a fresh table, including across concurrent pytest runs.
+    table = f"qk_tasks_test_{uuid4().hex}"
     queue = PostgresTaskQueue(
-        config=PostgresTaskConfig(dsn=TEST_DSN, table=TABLE),
+        config=PostgresTaskConfig(dsn=TEST_DSN, table=table),
         provider=provider,
     )
     try:
         yield queue
     finally:
-        async with provider.scoped_context():
-            conn = await provider.get_scoped_connection()
-            await conn.execute(f"DROP TABLE IF EXISTS {TABLE}")  # noqa: S608
-        await provider.disconnect()
+        await provider.execute(f'DROP TABLE IF EXISTS "{table}"')  # noqa: S608 — generated identifier
+        await provider.shutdown()
 
 
 def _job(kwargs: dict[str, object] | None = None) -> JobProtocol:
     """Build a JobProtocol for enqueueing."""
-    return JobProtocol(name="test_task", kwargs=kwargs or {})
+    return JobProtocol(id="", name="test_task", kwargs=kwargs or {})
 
 
 async def test_enqueue_dequeue_ack_roundtrip(pg_queue: PostgresTaskQueue) -> None:
@@ -76,6 +73,90 @@ async def test_enqueue_dequeue_ack_roundtrip(pg_queue: PostgresTaskQueue) -> Non
 
     await pg_queue.ack(job_id)
     assert await pg_queue.get_task_count() == 0
+
+
+async def test_provider_returns_queue_assigned_id(pg_queue: PostgresTaskQueue) -> None:
+    """The producer ID is the same ID PostgreSQL later dequeues and acknowledges."""
+    from quadkit.tasks.di.provider import TaskProvider
+
+    original = JobProtocol(id="caller-id", name="test_task")
+    provider = TaskProvider(queue=pg_queue, enable_scheduler=False)
+    accepted_id = await provider.enqueue_job(original)
+    assert accepted_id != original.id
+    dequeued = await pg_queue.dequeue()
+    assert dequeued is not None
+    assert dequeued.id == accepted_id
+    await pg_queue.ack(accepted_id)
+
+
+async def test_decorated_receipt_uses_queue_assigned_id(
+    pg_queue: PostgresTaskQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A decorated producer receipt identifies the actual queued PostgreSQL job."""
+    from quadkit.tasks import task
+    import quadkit.tasks.decorators as decorators_module
+
+    monkeypatch.setattr(decorators_module, "_REGISTERED_TASKS", {})
+
+    @task(name="assigned-id-probe")
+    async def probe(value: str) -> str:
+        return value
+
+    receipt = await probe.apply_async(pg_queue, value="hello")
+    dequeued = await pg_queue.dequeue()
+    assert dequeued is not None
+    assert receipt.id == dequeued.id
+    assert dequeued.kwargs == {"value": "hello"}
+    await pg_queue.ack(receipt.id)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+async def test_worker_settles_real_postgres_delivery(
+    pg_queue: PostgresTaskQueue, fail: bool
+) -> None:
+    """Worker completion and persisted failure routing both precede queue ack."""
+    from quadkit.tasks.dlq.persistent import PersistentDeadLetterQueue
+    from quadkit.tasks.execution.worker import TaskWorker, TaskWorkerServices
+
+    dlq = PersistentDeadLetterQueue()
+    acknowledged = asyncio.Event()
+    original_ack = pg_queue.ack
+
+    async def ack(job_id: str) -> None:
+        await original_ack(job_id)
+        acknowledged.set()
+
+    pg_queue.ack = ack
+
+    async def handler() -> None:
+        if fail:
+            raise ValueError("private failure")
+
+    result = await pg_queue.enqueue(
+        JobProtocol(
+            id="source-id", name="work", correlation_id="corr", causation_id="cause"
+        )
+    )
+    job_id = result.unwrap()
+    worker = TaskWorker(
+        "worker",
+        pg_queue,
+        {"work": handler},
+        services=TaskWorkerServices(dead_letter_queue=dlq),
+    )
+    await worker.start()
+    try:
+        await asyncio.wait_for(acknowledged.wait(), timeout=5)
+        assert await pg_queue.get_task_status(job_id) is None
+        record = await dlq.get(job_id)
+        assert (record is not None) is fail
+        if record is not None:
+            assert (record.job.correlation_id, record.job.causation_id) == (
+                "corr",
+                "cause",
+            )
+    finally:
+        await worker.stop()
 
 
 async def test_visibility_timeout_requeues_task(pg_queue: PostgresTaskQueue) -> None:
@@ -98,7 +179,9 @@ async def test_visibility_timeout_requeues_task(pg_queue: PostgresTaskQueue) -> 
     await pg_queue.ack(item.id)
 
 
-async def test_nack_with_delay_respects_available_at(pg_queue: PostgresTaskQueue) -> None:
+async def test_nack_with_delay_respects_available_at(
+    pg_queue: PostgresTaskQueue,
+) -> None:
     """nack() delays the task's availability; it is not dequeued in the meantime."""
     job = _job(kwargs={"task": "delay_me"})
     assert (await pg_queue.enqueue(job)).is_ok()
@@ -154,7 +237,52 @@ async def test_max_attempts_moves_task_to_failed(pg_queue: PostgresTaskQueue) ->
     assert await pg_queue.dequeue() is None
 
 
-async def test_concurrent_dequeue_returns_unique_tasks(pg_queue: PostgresTaskQueue) -> None:
+async def test_locked_oldest_task_is_skipped_by_independent_claimants(
+    pg_queue: PostgresTaskQueue,
+) -> None:
+    """A held row lock cannot make two independent providers claim one task."""
+    import asyncpg
+
+    from quadkit.sql.providers.database_service import DatabaseService
+
+    first_id = await pg_queue._enqueue(_job(kwargs={"task": "first"}).to_dict())
+    second_id = await pg_queue._enqueue(_job(kwargs={"task": "second"}).to_dict())
+    await pg_queue._execute(
+        f"UPDATE {pg_queue._table} SET enqueued_at = NOW() - INTERVAL '1 minute' "
+        "WHERE id = $1",
+        [first_id],
+    )
+
+    second_provider = DatabaseService(url=TEST_DSN)
+    await second_provider.boot()
+    second_queue = PostgresTaskQueue(
+        config=PostgresTaskConfig(table=pg_queue.config.table), provider=second_provider
+    )
+    connection = await asyncpg.connect(TEST_DSN)
+    try:
+        async with connection.transaction():
+            locked = await connection.fetchrow(
+                f"SELECT id FROM {pg_queue._table} WHERE id = $1 FOR UPDATE", first_id
+            )
+            assert locked is not None
+            assert locked["id"] == first_id
+
+            other_claim = await second_queue.dequeue()
+            assert other_claim is not None
+            assert other_claim.id == second_id
+            assert await pg_queue.dequeue() is None
+
+        released_claim = await pg_queue.dequeue()
+        assert released_claim is not None
+        assert released_claim.id == first_id
+    finally:
+        await connection.close()
+        await second_queue.close()
+
+
+async def test_concurrent_dequeue_returns_unique_tasks(
+    pg_queue: PostgresTaskQueue,
+) -> None:
     """Concurrent dequeues never hand the same task to two workers."""
     ids = []
     for i in range(5):
@@ -169,3 +297,40 @@ async def test_concurrent_dequeue_returns_unique_tasks(pg_queue: PostgresTaskQue
         assert r.id not in ids
         ids.append(r.id)
     assert len(ids) <= 5
+
+
+async def test_idempotent_submitter_returns_queue_assigned_id(
+    pg_queue: PostgresTaskQueue,
+) -> None:
+    """The submitter records the ID PostgreSQL assigns, not its input job ID."""
+    from typing import Any
+
+    from quadkit.tasks.execution.manager import (
+        IdempotencyManager,
+        IdempotentTaskManager,
+    )
+
+    class Store:
+        def __init__(self) -> None:
+            self.records: dict[str, Any] = {}
+
+        async def get(self, key: str) -> Any:
+            return self.records.get(key)
+
+        async def set(self, key: str, value: Any, ttl: float | None = None) -> None:
+            self.records[key] = value
+
+        async def delete(self, key: str) -> None:
+            self.records.pop(key, None)
+
+        async def acquire(self, key: str, ttl: int) -> bool:
+            raise NotImplementedError
+
+    manager = IdempotentTaskManager(pg_queue, IdempotencyManager(Store()))
+    submitted = await manager.submit_task("test_task", {"n": 1}, "key")
+    duplicate = await manager.submit_task("test_task", {"n": 1}, "key")
+    job = await pg_queue.dequeue()
+    assert job is not None
+    assert submitted.task_id == duplicate.task_id == job.id
+    assert job.idempotency_key is None
+    await pg_queue.ack(job.id)

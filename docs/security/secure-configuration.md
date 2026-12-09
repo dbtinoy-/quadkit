@@ -53,12 +53,15 @@ extensions. See [error handling](../guides/error-handling.md).
 
 ## Supply chain
 
-- **Pin the 0.x line.** Exact pins (`quadkit-web==0.0.50`) or tight
-  ranges (`>=0.0.50,<0.1.0`) until `1.0`; review release notes on each
+The example version below targets this source tree; verify availability on
+PyPI before installing or pinning it.
+
+- **Pin the 0.x line.** Exact pins (`quadkit-web==0.0.60`) or tight
+  ranges (`>=0.0.60,<0.1.0`) until `1.0`; review release notes on each
   upgrade. See [stability](../reference/stability.md).
-- The 18 public distributions are the whole public surface; optional
-  extras pull only generic ecosystem dependencies (Starlette, pydantic,
-  Granian/Uvicorn/Hypercorn, pytest, ...).
+- The 25 source-candidate distributions are the intended public-use set.
+  Check publication and review each distribution's dependencies and extras
+  before installation; membership alone does not prove availability.
 
 If you find a gap in any of the above, report it privately — see
 [vulnerability reporting](./vulnerability-reporting.md).

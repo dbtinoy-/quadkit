@@ -151,8 +151,12 @@ class ToolAccessDeniedError(ToolError):
 class MaxIterationsExceededError(StrategyError):
     """Agent exceeded maximum reasoning iterations.
 
-    Raised when the agent reaches max_iterations without
-    producing a final response.
+    Signal type for iteration exhaustion — not raised by any strategy.
+    Strategies report a spent budget as ``Ok`` with
+    ``metadata["max_iterations_reached"] is True`` (see "Loop bounds" in
+    SECURITY.md). Raise this from consumer-side guardrails that need
+    exception control flow, e.g. an executor wrapper translating the
+    flag for non-``Result`` call sites.
     """
 
     _code: str = "QK_ERR_AGT_009"

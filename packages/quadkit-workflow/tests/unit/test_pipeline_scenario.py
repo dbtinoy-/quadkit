@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 
-from quadkit import serialization as json
 from quadkit.contracts.exceptions import PipelineExecutionError
 from quadkit.primitives.pipeline import PipelineContext, StepStatus
 from quadkit.result import Err, Ok, Result
@@ -262,42 +261,46 @@ class _FakeCacheStore:
         self.data[key] = value
         return Ok(None)
 
-    async def delete(self, key: str) -> Result[None, Exception]:
+    async def delete(self, key: str) -> Result[bool, Exception]:
         self.deleted.append(key)
-        self.data.pop(key, None)
-        return Ok(None)
+        return Ok(self.data.pop(key, None) is not None)
 
 
 async def test_pipeline_checkpoint_persist_and_clear() -> None:
     store = _FakeCacheStore()
     pipeline = Pipeline("ck", [_ok_step("a", 1)], checkpoint_store=store)
-    result = await pipeline.execute()
+    result = await pipeline.execute(checkpoint_id="op", checkpoint_version="v1")
 
     assert result.is_ok()
-    key = "pipeline:checkpoint:ck"
-    assert key in store.deleted  # cleared after success
-    assert key not in store.data
+    assert len(store.deleted) == 1
+    assert store.deleted[0].startswith("quadkit:workflow:pipeline:checkpoint:v2:")
+    assert store.data == {}
 
 
 async def test_pipeline_checkpoint_resume_skips_completed() -> None:
     store = _FakeCacheStore()
-    store.data["pipeline:checkpoint:ck"] = json.dumps_str({"a": 42})
-
     ran: list[str] = []
+    fail_second = True
 
     async def track_a(context: PipelineContext) -> Result[Any, Exception]:
         ran.append("a")
-        return Ok(1)
+        return Ok(42)
+
+    async def track_b(context: PipelineContext) -> Result[Any, Exception]:
+        return Err(ValueError("retry")) if fail_second else Ok(2)
 
     pipeline = Pipeline(
         "ck",
-        [FunctionStep("a", track_a), _ok_step("b", 2, deps=["a"])],
+        [FunctionStep("a", track_a), FunctionStep("b", track_b, ["a"])],
         checkpoint_store=store,
     )
-    result = await pipeline.execute()
-
+    assert (
+        await pipeline.execute(checkpoint_id="op", checkpoint_version="v1")
+    ).is_err()
+    fail_second = False
+    result = await pipeline.execute(checkpoint_id="op", checkpoint_version="v1")
     context = result.unwrap()
-    assert ran == []  # a restored from checkpoint
+    assert ran == ["a"]
     assert context.get_step_result("a") == 42
     assert context.get_step_result("b") == 2
     step_results = context.get_metadata("step_results")
@@ -306,18 +309,20 @@ async def test_pipeline_checkpoint_resume_skips_completed() -> None:
     assert a_result.skipped_reason == "Resumed from checkpoint"
 
 
-async def test_pipeline_checkpoint_errors_are_best_effort() -> None:
-    # get failure -> warning, pipeline still runs
+async def test_pipeline_checkpoint_errors_fail_closed() -> None:
     store = _FakeCacheStore()
     store.fail_get = True
     pipeline = Pipeline("ck", [_ok_step("a", 1)], checkpoint_store=store)
-    assert (await pipeline.execute()).is_ok()
+    assert (
+        await pipeline.execute(checkpoint_id="op", checkpoint_version="v1")
+    ).is_err()
 
-    # set failure -> warning, pipeline still succeeds
     store2 = _FakeCacheStore()
     store2.fail_set = True
     pipeline2 = Pipeline("ck2", [_ok_step("a", 1)], checkpoint_store=store2)
-    assert (await pipeline2.execute()).is_ok()
+    assert (
+        await pipeline2.execute(checkpoint_id="op", checkpoint_version="v1")
+    ).is_err()
 
 
 # --------------------------------------------------------------------------

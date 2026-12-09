@@ -12,11 +12,34 @@ and the cache is size-bounded, evicting least-recently-used entries once
 from __future__ import annotations
 
 from collections import OrderedDict
+import math
+import sys
 from typing import Any
 
 from quadkit.primitives import clock as ambient_clock
 
 MAX_IDEMPOTENCY_CACHE_SIZE = 10_000
+
+
+def _validate_ttl(ttl: float) -> float:
+    if type(ttl) not in (int, float):
+        raise ValueError("ttl must be a positive finite number")
+    try:
+        if not math.isfinite(ttl) or ttl <= 0:
+            raise ValueError("ttl must be a positive finite number")
+        return float(ttl)
+    except OverflowError:
+        raise ValueError("ttl must be a positive finite number") from None
+
+
+def _now() -> float:
+    value = ambient_clock.timestamp()
+    try:
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise RuntimeError("Invalid idempotency cache clock")
+        return float(value)
+    except OverflowError:
+        raise RuntimeError("Invalid idempotency cache clock") from None
 
 
 class IdempotencyCache:
@@ -37,7 +60,9 @@ class IdempotencyCache:
         default_ttl: float = 3600.0,
         max_size: int = MAX_IDEMPOTENCY_CACHE_SIZE,
     ) -> None:
-        self.default_ttl = default_ttl
+        self.default_ttl = _validate_ttl(default_ttl)
+        if type(max_size) is not int or not 0 < max_size <= sys.maxsize:
+            raise ValueError("max_size must be a positive integer")
         self.max_size = max_size
         self._entries: OrderedDict[str, tuple[float, Any]] = OrderedDict()
 
@@ -61,7 +86,7 @@ class IdempotencyCache:
         if entry is None:
             return default
         expires_at, value = entry
-        if ambient_clock.timestamp() > expires_at:
+        if _now() >= expires_at:
             del self._entries[key]
             return default
         self._entries.move_to_end(key)
@@ -80,15 +105,17 @@ class IdempotencyCache:
             value: Value to cache (any picklable-free Python object).
             ttl: Time-to-live in seconds; ``None`` uses ``default_ttl``.
         """
-        expires_at = ambient_clock.timestamp() + (
-            ttl if ttl is not None else self.default_ttl
-        )
+        effective_ttl = _validate_ttl(ttl if ttl is not None else self.default_ttl)
+        now = _now()
+        expires_at = now + effective_ttl
+        if not math.isfinite(expires_at) or expires_at <= now:
+            raise ValueError("ttl produces an invalid deadline")
         if key in self._entries:
             self._entries[key] = (expires_at, value)
             self._entries.move_to_end(key)
             return
         if len(self._entries) >= self.max_size:
-            self._evict_expired()
+            self._evict_expired(now)
             if len(self._entries) >= self.max_size:
                 self._entries.popitem(last=False)
         self._entries[key] = (expires_at, value)
@@ -97,11 +124,10 @@ class IdempotencyCache:
         """Remove all entries from the cache."""
         self._entries.clear()
 
-    def _evict_expired(self) -> None:
-        """Delete every expired entry in place."""
-        now = ambient_clock.timestamp()
+    def _evict_expired(self, now: float) -> None:
+        """Delete entries expired at the write's clock reading."""
         expired = [
-            k for k, (expires_at, _) in self._entries.items() if now > expires_at
+            k for k, (expires_at, _) in self._entries.items() if now >= expires_at
         ]
         for key in expired:
             del self._entries[key]

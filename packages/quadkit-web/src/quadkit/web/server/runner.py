@@ -145,7 +145,7 @@ def _resolve_backend(app: Any) -> str:
                     "backend instead"
                 ),
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 — logging must not break backend selection
             pass
 
     for name in _PREFERRED_BACKENDS:
@@ -465,7 +465,7 @@ def _resolve_web_settings(
             int(web.server.workers),
             bool(web.server.reload),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 — unreadable config falls back to the documented defaults rather than refusing to boot
         return host or "127.0.0.1", int(port or 8000), workers, reload_
 
 

@@ -6,6 +6,7 @@ of the Quadkit infrastructure.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -24,6 +25,7 @@ from quadkit.ai.agents.executor.streaming import astream as _astream
 from quadkit.ai.agents.observability import AgentMetrics, AgentTracer
 from quadkit.contracts.ai.agents import (
     AgentError,
+    AgentEvent,
     AgentExecutorProtocol,
     AgentProtocol,
     AgentResponse,
@@ -240,6 +242,7 @@ class AgentExecutorImpl(AgentExecutorProtocol):
             tools,
             guard_pipeline,
             kwargs,
+            user_id=user_id,
         )
         if result.is_err():
             return result
@@ -292,14 +295,14 @@ class AgentExecutorImpl(AgentExecutorProtocol):
 
         return Ok(response)
 
-    async def astream(
+    def astream(
         self,
         agent: AgentProtocol,
         message: str,
         session_id: str | None = None,
         user_id: str | None = None,
         **kwargs: Any,
-    ):
+    ) -> AsyncIterator[AgentEvent]:
         """Stream agent execution events.
 
         Yields AgentEvent objects as the agent executes, enabling
@@ -315,37 +318,28 @@ class AgentExecutorImpl(AgentExecutorProtocol):
         Yields:
             AgentEvent objects with type, data, and run_id.
         """
-        async for event in _astream(
+        return _astream(
             self,
             agent,
             message,
             session_id,
             user_id,
             **kwargs,
-        ):
-            yield event
+        )
 
     async def _publish_event(
         self,
         event_type: str,
         data: dict[str, Any],
     ) -> None:
-        """Publish an agent domain event if EventBusProtocol is available."""
-        if not self._event_bus:
-            return
+        """Observation seam for agent lifecycle events.
 
-        try:
-            from quadkit.ai.agents import events as agent_events
-
-            event_cls = getattr(agent_events, event_type, None)
-            if event_cls:
-                event_obj = event_cls(**data)
-                await self._event_bus.publish(event_obj)
-        except (ImportError, AttributeError):
-            pass
-        except Exception as exc:  # noqa: BLE001 — event publishing is best-effort
-            logger.debug(
-                "event_publish_failed",
-                event_type=event_type,
-                error_type=type(exc).__name__,
-            )
+        Wave 4: intentionally a no-op — no typed agent events ship. The former
+        ``AgentRunCompletedEvent`` / ``ToolExecutionCompletedEvent`` were dead
+        (nothing published them; every call site named classes that never
+        existed, so the old ``getattr`` lookup always missed) and were removed
+        per the clean-break policy. Tests in this package and ``quadkit-ai``
+        monkeypatch this method as the publish observation point; keep the
+        ``(event_type, data)`` signature until typed events are designed.
+        """
+        return

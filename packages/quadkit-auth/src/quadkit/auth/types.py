@@ -47,7 +47,11 @@ class UserStatus(StrEnum):
 
 @dataclass(init=False)
 class GuardContext(DomainModel):
-    """Context passed to authorization guards."""
+    """Context passed to authorization guards.
+
+    Also satisfies the minimal ExecutionContextProtocol shape used by
+    contract GuardProtocol (request/handler/controller_class/method_name/route_metadata).
+    """
 
     user: User | None = Field(default=None, description="Authenticated user")
     request: Any | None = Field(default=None, description="Raw request object")
@@ -60,6 +64,19 @@ class GuardContext(DomainModel):
     path: str | None = Field(default=None, description="Request path")
     headers: dict[str, str] = Field(default_factory=dict, description="Request headers")
     params: dict[str, Any] = Field(default_factory=dict, description="Route parameters")
+    handler: Any = Field(
+        default=None, description="Handler function (ExecutionContextProtocol compat)"
+    )
+    controller_class: type | None = Field(
+        default=None, description="Controller class (ExecutionContextProtocol compat)"
+    )
+    method_name: str | None = Field(
+        default=None, description="Method name (ExecutionContextProtocol compat)"
+    )
+    route_metadata: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Route metadata (ExecutionContextProtocol compat)",
+    )
 
 
 @dataclass(init=False)

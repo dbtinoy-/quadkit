@@ -4,8 +4,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from quadkit.result import Ok
 from quadkit.tasks.execution.worker import TaskWorker
-from quadkit.tasks.models.job import JobProtocol
+from quadkit.tasks.models.job import JobProtocol, JobResult
 
 
 @pytest.mark.asyncio
@@ -31,64 +32,14 @@ async def test_run_handler_supports_sync_handlers():
 
 
 @pytest.mark.asyncio
-async def test_send_to_dlq_uses_enqueue_dlq_when_available():
-    """Queues with DLQ support use their dedicated dead-letter path."""
-    # Arrange
+async def test_worker_defaults_to_in_memory_dlq_not_main_queue():
+    """Failed jobs are stored separately instead of recursively re-enqueued."""
     queue = AsyncMock()
-    queue.enqueue_dlq = AsyncMock()
     worker = TaskWorker("worker-1", queue, handler_registry={})
-
-    job = JobProtocol(
-        id="job-1",
-        name="fail",
-        args=(),
-        kwargs={},
-        priority=0,
-        max_retries=0,
-        status="failed",
-        created_at=0,
-        retry_count=3,
-        last_error="boom",
-    )
-
-    # Act
-    await worker._send_to_dlq(job)
-
-    # Assert
-    assert queue.enqueue_dlq.await_count == 1
-    called_job = queue.enqueue_dlq.await_args.args[0]
-    assert isinstance(called_job, JobProtocol)
-
-
-@pytest.mark.asyncio
-async def test_send_to_dlq_falls_back_to_enqueue_when_no_dlq_method():
-    """Queues without DLQ helpers fall back to the standard enqueue method."""
-    # Arrange
-    # Create a queue mock that only exposes 'enqueue' (no 'enqueue_dlq')
-    queue = AsyncMock(spec=["enqueue"])
-    queue.enqueue = AsyncMock()
-    worker = TaskWorker("worker-1", queue, handler_registry={})
-
-    job = JobProtocol(
-        id="job-2",
-        name="fail2",
-        args=(),
-        kwargs={},
-        priority=0,
-        max_retries=0,
-        status="failed",
-        created_at=0,
-        retry_count=2,
-        last_error="boom2",
-    )
-
-    # Act
-    await worker._send_to_dlq(job)
-
-    # Assert
-    assert queue.enqueue.await_count == 1
-    called_job = queue.enqueue.await_args.args[0]
-    assert isinstance(called_job, JobProtocol)
+    job = JobProtocol(id="job-1", name="fail", status="failed")
+    await worker._send_to_dlq(job, "Task failed (ValueError)")
+    assert worker.dlq.get(job.id) is not None
+    queue.enqueue.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -139,7 +90,13 @@ async def test_work_loop_executes_dequeued_job_protocol_directly():
     worker = TaskWorker("worker-1", queue=queue, handler_registry={})
     worker.logger = MagicMock()
     worker.running = True
-    worker._execute_job = AsyncMock()
+    from quadkit.result import Ok
+
+    worker._execute_job = AsyncMock(return_value=Ok(None))
+    # The merged settlement checks the acknowledgement's return value: a
+    # non-None result means the broker's answer is unknown. An AsyncMock's
+    # default return is another Mock, so it must be pinned to None here.
+    queue.ack.return_value = None
 
     async def dequeue_side_effect():
         nonlocal dequeue_calls
@@ -159,4 +116,5 @@ async def test_work_loop_executes_dequeued_job_protocol_directly():
 
     assert dequeue_calls == 2
     worker._execute_job.assert_awaited_once_with(job)
+    queue.ack.assert_awaited_once_with(job.id)
     worker.logger.exception.assert_not_called()

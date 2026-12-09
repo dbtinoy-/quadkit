@@ -5,7 +5,7 @@ Encapsulate serializer creation so the provider is smaller and easier to test.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from quadkit.cache.serialization.json import JSONSerializer
 from quadkit.logging import get_logger
@@ -19,14 +19,14 @@ if TYPE_CHECKING:
 def create_serializers() -> dict[str, CacheSerializerProtocol]:
     """Return available serializer instances keyed by name."""
     serializers: dict[str, CacheSerializerProtocol] = {
-        "json": JSONSerializer(),  # type: ignore[dict-item]
+        "json": cast("CacheSerializerProtocol", JSONSerializer()),
     }
 
     # Optional MessagePack support when dependency is installed.
     try:
         from quadkit.cache.serialization.msgpack import MsgPackSerializer
 
-        serializers["msgpack"] = MsgPackSerializer()  # type: ignore[assignment]
+        serializers["msgpack"] = cast("CacheSerializerProtocol", MsgPackSerializer())
     except ImportError:
         logger.warning(
             "msgpack_not_installed",

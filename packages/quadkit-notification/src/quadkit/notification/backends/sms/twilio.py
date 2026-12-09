@@ -67,7 +67,13 @@ class TwilioSMS:
             aiohttp.ClientError: For network connectivity issues.
             OSError: For low-level socket/infrastructure errors.
         """
-        import aiohttp
+        try:
+            import aiohttp
+        except ImportError as exc:
+            raise ImportError(
+                "aiohttp is required for TwilioSMS. "
+                "Install with: pip install quadkit-notification[twilio]"
+            ) from exc
 
         url = f"{TWILIO_API_BASE}/Accounts/{self._account_sid}/Messages.json"
         headers = {
@@ -96,7 +102,7 @@ class TwilioSMS:
                     logger.warning(
                         "twilio_non_json_response",
                         status=resp.status,
-                        error=str(exc),
+                        error_type=type(exc).__name__,
                     )
                     return Err(
                         TwilioNotificationError(
@@ -111,7 +117,7 @@ class TwilioSMS:
                         channel="sms",
                         provider_reference=body.get("sid"),
                     )
-                    logger.info("twilio_sent", to=message.to, sid=body.get("sid"))
+                    logger.info("twilio_sent", sid=body.get("sid"))
                     return Ok(receipt)
 
                 # Handle error response
@@ -121,7 +127,6 @@ class TwilioSMS:
                     "twilio_send_failed",
                     status=resp.status,
                     code=twilio_code,
-                    message=error_msg,
                 )
                 return Err(TwilioNotificationError(error_msg, twilio_code=twilio_code))
 
@@ -134,9 +139,11 @@ class TwilioSMS:
         Returns:
             :class:`~quadkit.contracts.core.HealthCheckResult`.
         """
-        import aiohttp
-
+        # Inside the try: a missing optional transport must report
+        # UNHEALTHY, never raise out of a health check.
         try:
+            import aiohttp
+
             url = f"{TWILIO_API_BASE}/Accounts/{self._account_sid}.json"
             async with aiohttp.ClientSession() as session:
                 async with session.get(

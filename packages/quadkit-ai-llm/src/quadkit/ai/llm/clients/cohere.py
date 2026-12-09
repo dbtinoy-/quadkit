@@ -282,7 +282,7 @@ class CohereClient(AbstractLLMClient):
         except aiohttp.ClientResponseError:
             # Keep transport response details out of the public error.
             raise AIError("Cohere stream setup failed") from None
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("Cohere stream setup failed") from None
 
         try:
@@ -325,7 +325,7 @@ class CohereClient(AbstractLLMClient):
                             "stream_chunk_parse_failed", error_type=safe_error_type(e)
                         )
                         continue
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("Cohere streaming failed") from None
 
     async def embed(
@@ -379,7 +379,7 @@ class CohereClient(AbstractLLMClient):
             data = response.json
 
             return cast("list[list[float]]", data["embeddings"])
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("Cohere provider request failed") from None
 
     async def rerank(
@@ -434,7 +434,7 @@ class CohereClient(AbstractLLMClient):
             data = response.json
 
             return cast("list[dict[str, Any]]", data.get("results", []))
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("Cohere provider request failed") from None
 
     def _handle_error_as_result(self, error: Exception) -> Result[Any, LLMError]:

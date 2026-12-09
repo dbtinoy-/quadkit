@@ -114,7 +114,7 @@ class DefaultMiddlewareStack:
         if not has_scope_mw and self._container is not None:
             middlewares.insert(
                 0,
-                DIScopeMiddleware(cast("ASGIApp", None), self._container),  # type: ignore[arg-type]
+                DIScopeMiddleware(cast("ASGIApp", None), cast("Any", self._container)),
             )
             logger.debug("default_middleware_stack.added_di_scope")
 

@@ -102,7 +102,7 @@ class TestRedisCacheBackend:
     @pytest.mark.asyncio
     async def test_delete_success(self):
         """Test successful cache delete"""
-        self.mock_store.delete.return_value = None
+        self.mock_store.delete.return_value = True
 
         result = await self.backend.delete("test_key")
 
@@ -125,18 +125,18 @@ class TestRedisCacheBackend:
     @pytest.mark.asyncio
     async def test_exists_true(self):
         """Test key exists"""
-        self.mock_store.get.return_value = "test_value"
+        self.mock_store.exists.return_value = True
 
         result = await self.backend.exists("test_key")
 
         assert result.is_ok()
         assert result.unwrap() is True
-        self.mock_store.get.assert_called_once_with("test:test_key")
+        self.mock_store.exists.assert_called_once_with("test:test_key")
 
     @pytest.mark.asyncio
     async def test_exists_false(self):
         """Test key does not exist"""
-        self.mock_store.get.return_value = None
+        self.mock_store.exists.return_value = False
 
         result = await self.backend.exists("test_key")
 
@@ -146,7 +146,7 @@ class TestRedisCacheBackend:
     @pytest.mark.asyncio
     async def test_exists_error(self):
         """Test exists with error"""
-        self.mock_store.get.side_effect = ValueError("Store error")
+        self.mock_store.exists.side_effect = ValueError("Store error")
 
         result = await self.backend.exists("test_key")
 
@@ -164,7 +164,7 @@ class TestRedisCacheBackend:
     @pytest.mark.asyncio
     async def test_get_many_success(self):
         """Test get many values"""
-        self.mock_store.get_bulk.return_value = {
+        self.mock_store.get_many.return_value = {
             "test:key1": "value1",
             "test:key2": "value2",
         }
@@ -173,14 +173,14 @@ class TestRedisCacheBackend:
 
         assert result.is_ok()
         assert result.unwrap() == {"key1": "value1", "key2": "value2"}
-        self.mock_store.get_bulk.assert_called_once_with(["test:key1", "test:key2"])
+        self.mock_store.get_many.assert_called_once_with(["test:key1", "test:key2"])
         assert self.backend._metrics.hits == 2
         assert self.backend._metrics.misses == 0
 
     @pytest.mark.asyncio
     async def test_get_many_partial(self):
         """Test get many with partial results"""
-        self.mock_store.get_bulk.return_value = {"test:key1": "value1"}
+        self.mock_store.get_many.return_value = {"test:key1": "value1"}
 
         result = await self.backend.get_many(["key1", "key2"])
 
@@ -192,7 +192,7 @@ class TestRedisCacheBackend:
     @pytest.mark.asyncio
     async def test_get_many_error(self):
         """Test get many with error"""
-        self.mock_store.get_bulk.side_effect = ValueError("Store error")
+        self.mock_store.get_many.side_effect = ValueError("Store error")
 
         result = await self.backend.get_many(["key1", "key2"])
 
@@ -242,7 +242,7 @@ class TestRedisCacheBackend:
     @pytest.mark.asyncio
     async def test_delete_many_success(self):
         """Test delete many values (falls back to sequential — no pipeline on mock)"""
-        self.mock_store.delete.return_value = None
+        self.mock_store.delete.return_value = True
         keys = ["key1", "key2"]
 
         result = await self.backend.delete_many(keys)
@@ -296,7 +296,7 @@ class TestRedisCacheBackend:
 
         assert result.status.value == "unhealthy"
         assert result.details["backend"] == "redis"
-        assert "Store error" in result.error
+        assert result.error == "ValueError"
         assert result.details["metrics"] == await self.backend._metrics.to_dict()
 
     def test_initialization_default_config(self):
@@ -381,7 +381,7 @@ class TestRedisCacheBackendHooks:
 
         store = AsyncMock()
         store.get.return_value = "test_value"
-        store.delete.return_value = None
+        store.delete.return_value = True
         backend = RedisCacheBackend(
             store=store,
             config=CacheOperationConfig(default_ttl=300, key_prefix="test"),

@@ -13,36 +13,6 @@ from quadkit.contracts.domain.events import DomainEvent
 
 
 @dataclass(frozen=True, init=False)
-class UserAuthenticated(DomainEvent):
-    """Emitted when a user successfully authenticates.
-
-    Attributes:
-        user_id: ID of the authenticated user.
-        method: Authentication method used (e.g. ``"password"``).
-        ip: Remote IP address of the request, if available.
-    """
-
-    user_id: str
-    method: str
-    ip: str | None = None
-
-
-@dataclass(frozen=True, init=False)
-class AuthenticationFailed(DomainEvent):
-    """Emitted when an authentication attempt fails.
-
-    Attributes:
-        email: Email that was used in the failed attempt.
-        reason: Human-readable reason for the failure.
-        ip: Remote IP address of the request, if available.
-    """
-
-    email: str
-    reason: str
-    ip: str | None = None
-
-
-@dataclass(frozen=True, init=False)
 class UserRegistered(DomainEvent):
     """Emitted when a new user account is created.
 
@@ -63,32 +33,6 @@ class PasswordChanged(DomainEvent):
         user_id: ID of the user whose password was changed.
     """
 
-    user_id: str
-
-
-@dataclass(frozen=True, init=False)
-class SessionCreated(DomainEvent):
-    """Emitted when a new session/token is issued.
-
-    Attributes:
-        session_id: Identifier for the new session.
-        user_id: ID of the user who owns the session.
-    """
-
-    session_id: str
-    user_id: str
-
-
-@dataclass(frozen=True, init=False)
-class SessionRevoked(DomainEvent):
-    """Emitted when a session/token is invalidated.
-
-    Attributes:
-        session_id: Identifier of the revoked session.
-        user_id: ID of the user who owned the session.
-    """
-
-    session_id: str
     user_id: str
 
 
@@ -136,42 +80,10 @@ class UserLockedOut(DomainEvent):
     email: str
 
 
-@dataclass(frozen=True, init=False)
-class UserLoggedOut(DomainEvent):
-    """Emitted when a user explicitly logs out.
-
-    Attributes:
-        user_id: ID of the user who logged out.
-    """
-
-    user_id: str
-
-
-@dataclass(frozen=True, init=False)
-class TokenRevoked(DomainEvent):
-    """Emitted when a specific token is revoked.
-
-    Attributes:
-        token_id: JTI or opaque identifier of the revoked token.
-        user_id: ID of the user who owned the token.
-        reason: Human-readable reason for revocation.
-    """
-
-    token_id: str
-    user_id: str
-    reason: str
-
-
 __all__ = [
-    "AuthenticationFailed",
     "PasswordChanged",
-    "SessionCreated",
-    "SessionRevoked",
-    "TokenRevoked",
-    "UserAuthenticated",
     "UserLockedOut",
     "UserLoggedIn",
-    "UserLoggedOut",
     "UserLoginFailed",
     "UserRegistered",
 ]

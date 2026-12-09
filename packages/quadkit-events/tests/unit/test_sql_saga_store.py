@@ -18,7 +18,9 @@ from quadkit.events.sagas.types import (
 )
 
 
-def _make_query_result(rows: list[dict] | None = None, row_count: int = 0) -> QueryResult:
+def _make_query_result(
+    rows: list[dict] | None = None, row_count: int = 0
+) -> QueryResult:
     rows = rows or []
     return QueryResult(
         rows=rows,
@@ -49,6 +51,8 @@ def _make_saga_row(
         "updated_at": updated_at,
         "completed_at": completed_at,
         "error": error,
+        "runner_kind": None,
+        "definition_version": None,
     }
 
 
@@ -57,6 +61,7 @@ class TestSqlSagaStore:
     def mock_db(self) -> MagicMock:
         db = MagicMock(spec=DatabaseProviderProtocol)
         db.execute_query = AsyncMock(return_value=_make_query_result())
+        db.execute = AsyncMock(return_value=_make_query_result(row_count=1))
         return db
 
     @pytest.fixture
@@ -80,16 +85,26 @@ class TestSqlSagaStore:
     # ------------------------------------------------------------------
 
     @pytest.mark.asyncio
-    async def test_initialize_creates_table(self, store: SqlSagaStore, mock_db: MagicMock) -> None:
+    async def test_initialize_creates_table(
+        self, store: SqlSagaStore, mock_db: MagicMock
+    ) -> None:
+        mock_db.execute_query.return_value = _make_query_result(
+            rows=[{"name": "runner_kind"}, {"name": "definition_version"}]
+        )
         await store.initialize()
-        assert mock_db.execute_query.await_count >= 1
-        calls = [str(call) for call in mock_db.execute_query.call_args_list]
+        assert mock_db.execute.await_count >= 1
+        calls = [str(call) for call in mock_db.execute.call_args_list]
         assert any("CREATE TABLE" in c for c in calls)
 
     @pytest.mark.asyncio
-    async def test_initialize_creates_indexes(self, store: SqlSagaStore, mock_db: MagicMock) -> None:
+    async def test_initialize_creates_indexes(
+        self, store: SqlSagaStore, mock_db: MagicMock
+    ) -> None:
+        mock_db.execute_query.return_value = _make_query_result(
+            rows=[{"name": "runner_kind"}, {"name": "definition_version"}]
+        )
         await store.initialize()
-        calls = [str(call) for call in mock_db.execute_query.call_args_list]
+        calls = [str(call) for call in mock_db.execute.call_args_list]
         assert any("CREATE INDEX" in c for c in calls)
 
     # ------------------------------------------------------------------
@@ -100,13 +115,11 @@ class TestSqlSagaStore:
     async def test_save_inserts_new_record(
         self, store: SqlSagaStore, mock_db: MagicMock, saga_record: SagaRecord
     ) -> None:
-        # load returns nothing → INSERT path
         mock_db.execute_query = AsyncMock(return_value=_make_query_result())
         await store.save(saga_record)
 
-        calls = mock_db.execute_query.call_args_list
-        sqls = [call.args[0] for call in calls]
-        assert any("INSERT INTO saga_records" in s for s in sqls)
+        mock_db.execute_query.assert_not_awaited()
+        assert "INSERT INTO saga_records" in mock_db.execute.await_args.args[0]
 
     # ------------------------------------------------------------------
     # save — update
@@ -116,20 +129,11 @@ class TestSqlSagaStore:
     async def test_save_updates_existing_record(
         self, store: SqlSagaStore, mock_db: MagicMock, saga_record: SagaRecord
     ) -> None:
-        row = _make_saga_row()
-        # First call (inside load) returns a row; second call executes UPDATE
-        mock_db.execute_query = AsyncMock(
-            side_effect=[
-                _make_query_result(rows=[row]),  # load
-                _make_query_result(),             # UPDATE
-            ]
-        )
         saga_record.status = SagaStatus.RUNNING
         await store.save(saga_record)
 
-        calls = mock_db.execute_query.call_args_list
-        sqls = [call.args[0] for call in calls]
-        assert any("UPDATE saga_records" in s for s in sqls)
+        mock_db.execute_query.assert_not_awaited()
+        assert "ON CONFLICT (saga_id) DO UPDATE" in mock_db.execute.await_args.args[0]
 
     # ------------------------------------------------------------------
     # load
@@ -175,9 +179,7 @@ class TestSqlSagaStore:
     async def test_load_parses_completed_at(
         self, store: SqlSagaStore, mock_db: MagicMock
     ) -> None:
-        row = _make_saga_row(
-            status="completed", completed_at="2024-06-15T12:00:00"
-        )
+        row = _make_saga_row(status="completed", completed_at="2024-06-15T12:00:00")
         mock_db.execute_query = AsyncMock(return_value=_make_query_result(rows=[row]))
 
         result = await store.load("saga-1")
@@ -224,9 +226,7 @@ class TestSqlSagaStore:
     async def test_delete_returns_true_when_deleted(
         self, store: SqlSagaStore, mock_db: MagicMock
     ) -> None:
-        mock_db.execute_query = AsyncMock(
-            return_value=_make_query_result(row_count=1)
-        )
+        mock_db.execute = AsyncMock(return_value=_make_query_result(row_count=1))
 
         result = await store.delete("saga-1")
 
@@ -236,9 +236,7 @@ class TestSqlSagaStore:
     async def test_delete_returns_false_when_missing(
         self, store: SqlSagaStore, mock_db: MagicMock
     ) -> None:
-        mock_db.execute_query = AsyncMock(
-            return_value=_make_query_result(row_count=0)
-        )
+        mock_db.execute = AsyncMock(return_value=_make_query_result(row_count=0))
 
         result = await store.delete("nonexistent")
 

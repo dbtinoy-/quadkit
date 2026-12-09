@@ -123,7 +123,7 @@ class ConnectionPool:
                 limit_per_host=self.max_connections_per_host,
                 ttl_dns_cache=self.ttl_dns_cache,
                 force_close=self.force_close,
-                ssl=None if self.verify_ssl else False,  # type: ignore[arg-type]
+                ssl=None if self.verify_ssl else False,  # type: ignore[arg-type]  # the runtime accepts this value; the annotation is narrower than reality
                 resolver=self._pinned_resolver,
             )
             timeout = aiohttp.ClientTimeout(total=self.timeout)
@@ -192,12 +192,14 @@ class ConnectionPool:
 
         async def _ping(url: str) -> None:
             try:
-                async with self._session.head(url, allow_redirects=False) as _:  # type: ignore[union-attr]
+                async with self._session.head(url, allow_redirects=False) as _:  # type: ignore[union-attr]  # attribute exists on the concrete type, not the union member
                     pass
                 logger.debug("connection_pool.warm_up.success", url=url)
             except Exception as exc:  # noqa: BLE001 — best-effort ping; every failure type is logged, not raised
                 logger.warning(
-                    "connection_pool.warm_up.failed", url=url, error=str(exc)
+                    "connection_pool.warm_up.failed",
+                    url=url,
+                    error_type=type(exc).__name__,
                 )
 
         await asyncio.gather(*(_ping(u) for u in urls), return_exceptions=True)

@@ -88,6 +88,34 @@ async def test_validate_key_rejects_expired_key(manager) -> None:
 
 
 @pytest.mark.asyncio
+async def test_create_key_explicit_expiry_wins_over_days(manager) -> None:
+    """An explicit expires_at lands on the record and validates verbatim."""
+    fixed = datetime.now(UTC) + timedelta(days=7, hours=3)
+
+    raw_key, created = await manager.create_key(
+        "user-9", "capped", expires_days=365, expires_at=fixed
+    )
+
+    assert created.expires_at == fixed
+    validated = await manager.validate_key(raw_key)
+    assert validated is not None
+    assert validated.expires_at == fixed
+
+
+@pytest.mark.asyncio
+async def test_create_key_past_explicit_expiry_fails_closed(manager) -> None:
+    """A past explicit expiry issues a key that is already rejected."""
+    raw_key, created = await manager.create_key(
+        "user-9",
+        "spent",
+        expires_at=datetime.now(UTC) - timedelta(seconds=1),
+    )
+
+    assert created.expires_at is not None
+    assert await manager.validate_key(raw_key) is None
+
+
+@pytest.mark.asyncio
 async def test_validate_key_rejects_unknown_key(manager) -> None:
     """Unknown keys return None without error."""
     await manager.create_key("user-3", "key", expires_days=30)

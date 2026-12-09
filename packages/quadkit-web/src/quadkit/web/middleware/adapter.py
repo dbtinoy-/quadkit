@@ -180,7 +180,7 @@ class _SimpleASGIMiddlewareAdapter:
         try:
             await cast("Any", self.middleware)(scope, call_next)
         except Exception as e:  # noqa: BLE001 — ASGI middleware adapter must capture any middleware error to record it before re-raising
-            result["error"] = str(e)
+            result["error"] = type(e).__name__
             raise
 
     async def _run_inner(self, handler: Any) -> None:

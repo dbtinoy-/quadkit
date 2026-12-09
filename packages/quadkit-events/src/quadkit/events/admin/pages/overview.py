@@ -33,7 +33,7 @@ class EventsOverviewPage:
             try:
                 subscribers = getattr(self._event_bus, "_subscribers", {})
                 subscriber_count = len(subscribers)
-            except Exception:
+            except Exception:  # noqa: BLE001 — a best-effort count shows N/A rather than failing the overview
                 subscriber_count = "N/A"
 
             try:
@@ -42,12 +42,12 @@ class EventsOverviewPage:
                 # private bus state is intentionally not inspected here.
                 dispatch_errors = getattr(self._event_bus, "dispatch_errors", ())
                 error_count = len(dispatch_errors)
-            except Exception:
+            except Exception:  # noqa: BLE001 — a best-effort count shows N/A rather than failing the overview
                 error_count = "N/A"
 
             try:
                 in_flight = getattr(self._event_bus, "_in_flight", 0)
-            except Exception:
+            except Exception:  # noqa: BLE001 — a best-effort count shows N/A rather than failing the overview
                 in_flight = "N/A"
 
             try:
@@ -56,7 +56,7 @@ class EventsOverviewPage:
                     get_count = getattr(dl_store, "get_count", None)
                     if get_count is not None:
                         dead_letter_count = await get_count()
-            except Exception:
+            except Exception:  # noqa: BLE001 — a best-effort count shows N/A rather than failing the overview
                 dead_letter_count = "N/A"
 
         return PageContent(

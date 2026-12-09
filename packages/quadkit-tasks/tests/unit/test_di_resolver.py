@@ -14,7 +14,9 @@ class _FakeContainer:
         self.services = services or {}
         self.resolved: list[type] = []
 
-    async def resolve(self, service_type: type) -> Any:
+    async def resolve(
+        self, service_type: type, *, bypass_visibility: bool = False
+    ) -> Any:
         self.resolved.append(service_type)
         if service_type in self.services:
             return self.services[service_type]
@@ -293,7 +295,9 @@ class TestResolverIsQuietInSteadyState:
         sentinel = "PRIVATE_CONTAINER_ERROR_SENTINEL /srv/private/tenant-42"
 
         class _FailingContainer:
-            async def resolve(self, service_type: type) -> Any:
+            async def resolve(
+                self, service_type: type, *, bypass_visibility: bool = False
+            ) -> Any:
                 assert service_type is _Repo
                 raise LookupError(sentinel)
 
@@ -357,3 +361,36 @@ class TestAnnotatedNamedAndLockManagerBindings:
         resolved_concrete = await container.resolve(LockManager)
         assert isinstance(resolved_concrete, LockManager)
         assert resolved_proto is resolved_concrete
+
+
+class TestVisibilityBypassedForHandlerInjection:
+    """Runtime handler injection resolves past the DI visibility gate.
+
+    The worker pool's coroutines are spawned while the owning task module is
+    booting and inherit that module's DI context, so a strict visibility check
+    rejects every app service the handler asks for even though the worker root
+    composed them.
+    """
+
+    @pytest.mark.asyncio
+    async def test_service_resolved_when_visibility_would_reject(self) -> None:
+        from quadkit.contracts.exceptions.provider import ModuleVisibilityError
+        from quadkit.tasks.execution._di_resolver import resolve_handler_dependencies
+
+        class _VisibilityGuardContainer:
+            async def resolve(
+                self, service_type: type, *, bypass_visibility: bool = False
+            ) -> Any:
+                if not bypass_visibility:
+                    raise ModuleVisibilityError(
+                        "provided by another module but not exported"
+                    )
+                return _Repo()
+
+        async def handler(repo: _Repo) -> None:
+            pass
+
+        _, kwargs = await resolve_handler_dependencies(
+            handler, (), {}, _VisibilityGuardContainer()
+        )
+        assert isinstance(kwargs["repo"], _Repo)

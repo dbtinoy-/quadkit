@@ -269,7 +269,7 @@ class _HTTPStreamingMixin:
             >>> async with HTTPClient.session_context() as client:
             ...     response = await client.get("https://api.example.com")
         """
-        client = cls(  # type: ignore[call-arg]
+        client = cls(  # type: ignore[call-arg]  # caller supplies what the signature cannot see
             config=config,
             retry_policy=retry_policy,
             circuit_breaker=circuit_breaker,
@@ -277,6 +277,6 @@ class _HTTPStreamingMixin:
         )
         await client.start()
         try:
-            yield client  # type: ignore[misc]
+            yield client  # type: ignore[misc]  # shape mypy cannot express for this construct
         finally:
             await client.stop()

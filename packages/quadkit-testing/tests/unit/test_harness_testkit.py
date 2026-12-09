@@ -130,11 +130,11 @@ async def test_tb_decorator_boots_and_injects_bed() -> None:
     instance = TestFlow()
     await instance.test_boots()
     instance.test_sync_not_wrapped()
-    instance.helper_not_test(None)  # untouched coroutine — call directly
+    await instance.helper_not_test(None)  # untouched coroutine — no testbed injection
 
     assert seen["running"] is True
     assert seen["sync"] is True
-    assert not seen.get("helper")
+    assert seen["helper"] is True
     assert TestFlow.__testbed_factory__  # metadata recorded
 
 

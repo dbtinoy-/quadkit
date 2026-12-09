@@ -32,12 +32,12 @@ def handle_errors(func: F) -> F:
             out = OutputManager()
             out.cli_error(e)
             raise typer.Exit(1) from e
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — exception boundary: classify and raise a typed error
             out = OutputManager()
             out.error(str(e), hint="Run with --debug for full traceback")
             raise typer.Exit(1) from e
 
-    return wrapper  # type: ignore[return-value]
+    return wrapper  # type: ignore[return-value]  # decorator returns a wrapper of the wrapped signature
 
 
 __all__ = ["handle_errors"]

@@ -152,20 +152,20 @@ def _stdlib_type_namespace(module_style: bool) -> dict[str, Any]:
     Returns:
         A mapping of annotation names to their runtime objects.
     """
-    import datetime as _dt
+    import datetime as dt
     from decimal import Decimal
     from pathlib import Path
     from uuid import UUID
 
     names: dict[str, Any] = {
-        "date": _dt.date,
-        "time": _dt.time,
-        "timedelta": _dt.timedelta,
+        "date": dt.date,
+        "time": dt.time,
+        "timedelta": dt.timedelta,
         "UUID": UUID,
         "Decimal": Decimal,
         "Path": Path,
     }
-    names["datetime"] = _dt if module_style else _dt.datetime
+    names["datetime"] = dt if module_style else dt.datetime
     return names
 
 

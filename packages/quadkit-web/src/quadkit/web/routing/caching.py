@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import hashlib
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from starlette.requests import Request
 
@@ -119,8 +119,8 @@ def cache_control(
                 result.headers["Cache-Control"] = header_value
             return result
 
-        wrapper.__http_cache_control__ = header_value  # type: ignore[attr-defined]
-        return wrapper  # type: ignore[return-value]
+        setattr(wrapper, _CACHE_CONTROL_ATTR, header_value)
+        return cast("F", wrapper)
 
     return decorator
 
@@ -177,8 +177,8 @@ def etag(fn: F) -> F:
 
         return result
 
-    wrapper.__http_etag__ = True  # type: ignore[attr-defined]
-    return wrapper  # type: ignore[return-value]
+    setattr(wrapper, _ETAG_ATTR, True)
+    return cast("F", wrapper)
 
 
 def _find_request(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Request | None:

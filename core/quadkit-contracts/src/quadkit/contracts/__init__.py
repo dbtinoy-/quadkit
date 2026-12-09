@@ -119,7 +119,10 @@ if TYPE_CHECKING:
     )
     from quadkit.contracts.core.idempotency import (
         IdempotencyMiddlewareProtocol,
+        IdempotencyRecordStoreProtocol,
+        IdempotencyRequestContext,
         IdempotencyStoreProtocol,
+        OwnedIdempotencyStoreProtocol,
     )
     from quadkit.contracts.core.lock import (
         AsyncLockProtocol,
@@ -417,9 +420,21 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
         "quadkit.contracts.core.idempotency",
         "IdempotencyMiddlewareProtocol",
     ),
+    "IdempotencyRecordStoreProtocol": (
+        "quadkit.contracts.core.idempotency",
+        "IdempotencyRecordStoreProtocol",
+    ),
+    "IdempotencyRequestContext": (
+        "quadkit.contracts.core.idempotency",
+        "IdempotencyRequestContext",
+    ),
     "IdempotencyStoreProtocol": (
         "quadkit.contracts.core.idempotency",
         "IdempotencyStoreProtocol",
+    ),
+    "OwnedIdempotencyStoreProtocol": (
+        "quadkit.contracts.core.idempotency",
+        "OwnedIdempotencyStoreProtocol",
     ),
     # lock
     "AsyncLockProtocol": ("quadkit.contracts.core.lock", "AsyncLockProtocol"),

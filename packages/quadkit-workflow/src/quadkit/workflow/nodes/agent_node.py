@@ -48,7 +48,15 @@ class AgentNode(AbstractWorkflowNode):
         message = str(state.get(self._input_key, ""))
 
         if self._executor is not None:
-            result = await self._executor.execute(self._agent, message)
+            # `run` is the published AgentExecutorProtocol (quadkit-ai-agents);
+            # `execute` is the original seam name this node was written
+            # against. Support both so a generated engine built around the
+            # protocol and an executor that still carries the old name meet.
+            execute_fn = getattr(self._executor, "execute", None)
+            if execute_fn is not None:
+                result = await execute_fn(self._agent, message)
+            else:
+                result = await self._executor.run(agent=self._agent, message=message)
             if result.is_ok():
                 response = result.unwrap()
                 text = getattr(response, "message", str(response))

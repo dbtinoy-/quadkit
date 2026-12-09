@@ -6,7 +6,7 @@ collectively determine whether a request may proceed.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.exceptions.middleware import MiddlewareGuardError
 from quadkit.logging import get_logger, safe_error_type
@@ -99,7 +99,7 @@ class GuardChainImpl:
         """
         for guard in self._guards:
             try:
-                if not await guard.can_activate(context):  # type: ignore[arg-type]
+                if not await guard.can_activate(cast("Any", context)):
                     logger.warning(
                         "guard_denied",
                         guard_type=type(guard).__name__,
@@ -133,7 +133,7 @@ class GuardChainImpl:
         """
         for guard in self._guards:
             try:
-                if not await guard.can_activate(context):  # type: ignore[arg-type]
+                if not await guard.can_activate(cast("Any", context)):
                     logger.warning(
                         "guard_rejected",
                         guard_type=type(guard).__name__,

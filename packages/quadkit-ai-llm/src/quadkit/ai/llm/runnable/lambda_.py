@@ -41,7 +41,7 @@ class RunnableLambda:
             if asyncio.iscoroutinefunction(self.func):
                 raise TypeError("Use ainvoke for async functions")
             return self.func(input)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             error_type = type(e).__name__
             logger.warning("runnable_lambda_error", error_type=error_type)
             return Err(
@@ -64,7 +64,7 @@ class RunnableLambda:
             if asyncio.iscoroutinefunction(self.func):
                 return await self.func(input)
             return self.func(input)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             error_type = type(e).__name__
             logger.warning("runnable_lambda_error", error_type=error_type)
             return Err(

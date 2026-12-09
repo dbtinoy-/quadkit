@@ -10,7 +10,7 @@ from dataclasses import MISSING
 from dataclasses import fields as dataclass_fields
 from datetime import date, datetime, time
 import types
-from typing import Any, Union, get_type_hints
+from typing import Any, Union, cast, get_type_hints
 from uuid import UUID
 
 from quadkit.serialization import dumps_str, loads
@@ -275,7 +275,7 @@ class DomainDataMapper(DataMapper[TEntity, dict[str, Any]]):
 
         # Convert entity to dict using dataclass approach
         entity_dict: dict[str, Any] = {}
-        for f in dataclass_fields(entity):  # type: ignore[arg-type]
+        for f in dataclass_fields(cast("Any", entity)):
             value = getattr(entity, f.name, None)
             entity_dict[f.name] = value
 

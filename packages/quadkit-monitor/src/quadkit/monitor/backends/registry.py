@@ -110,7 +110,7 @@ class MonitorBackendRegistryManager(_CoreBackendRegistry):
             registry.register(key=key, value=value)
         return registry
 
-    def register(  # type: ignore[override]
+    def register(  # type: ignore[override]  # intentional: supports legacy single-arg form
         self,
         registry: MonitorBackendRegistry | None = None,
         *,

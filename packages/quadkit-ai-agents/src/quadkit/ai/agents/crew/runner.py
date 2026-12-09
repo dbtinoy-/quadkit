@@ -103,7 +103,7 @@ class CrewRunner:
 
                 logger.info("crew_task_completed")
 
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 error_type = type(exc).__name__
                 logger.error(
                     "crew_task_failed",
@@ -168,7 +168,7 @@ class CrewRunner:
                     )
                 )
 
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 error_type = type(exc).__name__
                 logger.error(
                     "crew_task_failed",

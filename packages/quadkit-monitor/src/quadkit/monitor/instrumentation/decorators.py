@@ -19,7 +19,7 @@ import asyncio
 from collections.abc import Callable
 import functools
 import time
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from quadkit.monitor.services.core import ObservabilityService
 
@@ -67,7 +67,7 @@ def traced(
                 with obs.trace(name) as span:
                     try:
                         result = await fn(*args, **kwargs)
-                    except Exception as exc:  # instrumentation must not interfere with decorated fn exceptions
+                    except Exception as exc:  # instrumentation must not interfere with decorated fn exceptions  # noqa: BLE001 — records the exception on the span, then re-raises it
                         span.set_attribute("error", True)
                         span.add_event(
                             "exception",
@@ -76,7 +76,7 @@ def traced(
                         raise
                     return result
 
-            return async_wrapper  # type: ignore[return-value]
+            return cast("F", async_wrapper)
 
         @functools.wraps(fn)
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -84,7 +84,7 @@ def traced(
             with obs.trace(name) as span:
                 try:
                     result = fn(*args, **kwargs)
-                except Exception as exc:  # instrumentation must not interfere with decorated fn exceptions
+                except Exception as exc:  # instrumentation must not interfere with decorated fn exceptions  # noqa: BLE001 — records the exception on the span, then re-raises it
                     span.set_attribute("error", True)
                     span.add_event(
                         "exception",
@@ -93,7 +93,7 @@ def traced(
                     raise
                 return result
 
-        return sync_wrapper  # type: ignore[return-value]
+        return cast("F", sync_wrapper)
 
     return decorator
 
@@ -128,7 +128,7 @@ def metered(
                     elapsed = time.perf_counter() - start
                     obs.histogram(name).record(elapsed)
 
-            return async_wrapper  # type: ignore[return-value]
+            return cast("F", async_wrapper)
 
         @functools.wraps(fn)
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -140,7 +140,7 @@ def metered(
                 elapsed = time.perf_counter() - start
                 obs.histogram(name).record(elapsed)
 
-        return sync_wrapper  # type: ignore[return-value]
+        return cast("F", sync_wrapper)
 
     return decorator
 

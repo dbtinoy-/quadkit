@@ -62,6 +62,7 @@ class S3Driver(_S3UploadMixin, AbstractDriver):
         multipart_threshold: int = DEFAULT_MULTIPART_THRESHOLD,
         multipart_chunk_size: int = DEFAULT_MULTIPART_CHUNK_SIZE,
         encryption: EncryptionConfig | None = None,
+        service_config: Any | None = None,
     ):
         """Initialize S3 driver.
 
@@ -85,6 +86,17 @@ class S3Driver(_S3UploadMixin, AbstractDriver):
                 "S3 driver requires aiobotocore. Install with: pip install quadkit-storage[aws]",
             )
 
+        if (
+            type(multipart_threshold) is not int
+            or not 0 < multipart_threshold <= 5 * 1024**3
+        ):
+            raise ValueError("multipart_threshold must be between 1 byte and 5 GiB")
+        if (
+            type(multipart_chunk_size) is not int
+            or not 5 * 1024**2 <= multipart_chunk_size <= 5 * 1024**3
+        ):
+            raise ValueError("multipart_chunk_size must be between 5 MiB and 5 GiB")
+
         self.bucket = bucket
         self.region = region
         self.access_key = access_key
@@ -94,6 +106,10 @@ class S3Driver(_S3UploadMixin, AbstractDriver):
         self.multipart_threshold = multipart_threshold
         self.multipart_chunk_size = multipart_chunk_size
         self.encryption = encryption or EncryptionConfig()
+        # Upload policy (size limit, allowed MIME types) from
+        # ``StorageConfig.service``. ``None`` when the driver is constructed
+        # directly, which skips enforcement rather than inventing a policy.
+        self.service_config = service_config
 
         # Store session and parameters for lazy client creation.
         # aiobotocore 2.x returns an async context manager from create_client,
@@ -144,8 +160,15 @@ class S3Driver(_S3UploadMixin, AbstractDriver):
         # AES256 (SSE-S3) — no key ID required
         return {"ServerSideEncryption": "AES256"}
 
-    async def _get_file_size(self, data: Uploadable) -> int:
-        """Get the total size of uploadable data"""
+    async def _get_file_size(self, data: Uploadable) -> int | None:
+        """Get the total size of uploadable data, or ``None`` when unknowable.
+
+        ``None`` is returned for streams whose length cannot be determined in
+        advance. It used to be reported as ``multipart_threshold + 1``, a
+        sentinel that meant "assume large" -- fine for choosing an upload
+        strategy, wrong for a size limit, which would then reject every
+        unknown-length stream regardless of how small it actually was.
+        """
         if isinstance(data, bytes):
             return len(data)
         if isinstance(data, str):
@@ -153,17 +176,25 @@ class S3Driver(_S3UploadMixin, AbstractDriver):
         if hasattr(data, "read"):  # BinaryIO
             # For file-like objects, try to get size
             if hasattr(data, "seek") and hasattr(data, "tell"):
-                current_pos = data.tell()
-                data.seek(0, os.SEEK_END)
-                size = data.tell()
+                try:
+                    current_pos = data.tell()
+                except (OSError, ValueError):
+                    return None
+                try:
+                    data.seek(0, os.SEEK_END)
+                    size = data.tell()
+                except (OSError, ValueError):
+                    # Restore even after failed seeks before treating it as an
+                    # unknown-size stream; a failed restore must propagate.
+                    data.seek(current_pos)
+                    return self.multipart_threshold + 1
                 data.seek(current_pos)
-                return size
-            # Can't determine size, assume large file
-            return self.multipart_threshold + 1
+                return max(size - current_pos, 0)
+            # Can't determine size; the caller picks the strategy.
+            return None
         if hasattr(data, "__aiter__"):  # AsyncIterator
-            # For async iterators, we can't know size ahead of time
-            # Assume large file to be safe
-            return self.multipart_threshold + 1
+            # For async iterators the length is not known until they are drained.
+            return None
         raise ValueError(f"Unsupported data type: {type(data)}")
 
     async def download(self, path: str) -> bytes:
@@ -281,6 +312,7 @@ class S3Driver(_S3UploadMixin, AbstractDriver):
         self, path: str, chunk_size: int = 8192
     ) -> AsyncGenerator[bytes, None]:
         """Stream file content from S3"""
+        self._validate_chunk_size(chunk_size)
         key = self._normalize_path(path)
 
         try:
@@ -453,7 +485,7 @@ class S3Driver(_S3UploadMixin, AbstractDriver):
         start_time = time.time()
         try:
             # Try to head the bucket to check connectivity and permissions
-            await (await self._get_client()).head_bucket(Bucket=self.bucket)  # type: ignore[attr-defined]
+            await (await self._get_client()).head_bucket(Bucket=self.bucket)  # type: ignore[attr-defined]  # reaching a private attribute the runtime has but the stubs omit
             latency_ms = (time.time() - start_time) * 1000
             return HealthCheckResult(
                 component="storage.s3",
@@ -467,19 +499,22 @@ class S3Driver(_S3UploadMixin, AbstractDriver):
             )
         except botocore.exceptions.ClientError as e:
             latency_ms = (time.time() - start_time) * 1000
-            logger.exception("S3 health check failed")
+            logger.error("S3 health check failed", error_type=type(e).__name__)
             return HealthCheckResult(
                 component="storage.s3",
                 status=HealthStatus.UNHEALTHY,
-                error=str(e),
+                error=type(e).__name__,
                 details={
                     "bucket": self.bucket,
                 },
                 duration_ms=latency_ms,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             latency_ms = (time.time() - start_time) * 1000
-            logger.exception("S3 health check failed with unexpected error")
+            logger.error(
+                "S3 health check failed with unexpected error",
+                error_type=type(e).__name__,
+            )
             return HealthCheckResult(
                 component="storage.s3",
                 status=HealthStatus.UNHEALTHY,

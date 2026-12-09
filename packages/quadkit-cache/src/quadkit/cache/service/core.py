@@ -124,21 +124,31 @@ class CacheService(PipelineMixin, InvalidationMixin, PatternsMixin):
                     await self._protection.close()
                 else:
                     self._protection.close()
-        except Exception as e:
-            logger.error("cache_close_failed", error=str(e), exc_info=True)
+        except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
+            logger.error("cache_close_failed", error_type=type(e).__name__)
         finally:
             self._protection = None
 
-    def _get_namespaced_key(self, key: str, request_scoped: bool = False) -> str:
-        """
-        Get a namespaced key with optional request scoping.
+    def _apply_request_scope(self, key: str, request_scoped: bool = False) -> str:
+        """Add the current request id to a key, when request scoping is asked for.
+
+        This is the *request* layer only. The ``key_prefix`` that isolates one
+        application or tenant from another is applied by the backend, via
+        ``config.make_key()``, one layer down. The two are deliberately
+        separate: the service must not know whether it is talking to Redis, a
+        memcached cluster or an in-process dict, and every backend has to apply
+        the prefix identically for namespacing to hold.
+
+        The method was previously called ``_get_namespaced_key``, which read as
+        if it did the prefixing; it never touched ``config.key_prefix``.
 
         Args:
             key: Original cache key
             request_scoped: If True, scope to current request (rarely needed)
 
         Returns:
-            Namespaced key
+            The key, with a ``req:<id>:`` scope in front when request scoping
+            applies and a request id is available.
         """
         if request_scoped:
             request_id = self._ctx.get(REQUEST_ID) if self._ctx is not None else None
@@ -172,10 +182,15 @@ class CacheService(PipelineMixin, InvalidationMixin, PatternsMixin):
 
     @staticmethod
     def _result_to_bool(value: Any) -> bool:
-        """Convert a backend outcome (Result or raw bool) to a plain bool."""
-        if hasattr(value, "is_ok"):
-            return bool(value.is_ok())
-        return bool(value)
+        """Convert a backend outcome to a plain bool.
+
+        Every backend answers with ``Result`` because
+        ``CacheBackendProtocol`` requires it, so the unwrap is unconditional.
+        The ``hasattr(value, "is_ok")`` fallback that used to live here
+        existed only for the memcached backend, which returned bare values; it
+        now returns ``Result`` like the others.
+        """
+        return bool(value.is_ok())
 
     async def get(
         self,
@@ -196,21 +211,19 @@ class CacheService(PipelineMixin, InvalidationMixin, PatternsMixin):
             Cached value or default
         """
         try:
-            namespaced_key = self._get_namespaced_key(key, request_scoped)
+            namespaced_key = self._apply_request_scope(key, request_scoped)
             backend_instance = self._get_backend(backend)
             value = cast("Any", await backend_instance.get(namespaced_key))
 
-            # Backend implementations (e.g. RedisCacheBackend) return
-            # Result[T | None, CacheError] rather than a raw value.
-            # Unwrap so consumers always receive the plain Python value.
-            if hasattr(value, "is_ok"):
-                if value.is_ok():
-                    value = value.unwrap()
-                else:
-                    # Backend signalled an error via Result — treat as miss.
-                    async with self._metrics_lock:
-                        self._metrics["errors"] += 1
-                    return default
+            # Every backend returns Result[T | None, CacheError]; unwrap so
+            # consumers always receive the plain Python value.
+            if value.is_ok():
+                value = value.unwrap()
+            else:
+                # Backend signalled an error via Result — treat as a miss.
+                async with self._metrics_lock:
+                    self._metrics["errors"] += 1
+                return default
 
             if value is not None:
                 async with self._metrics_lock:
@@ -250,7 +263,7 @@ class CacheService(PipelineMixin, InvalidationMixin, PatternsMixin):
             True if successful, False otherwise
         """
         try:
-            namespaced_key = self._get_namespaced_key(key)
+            namespaced_key = self._apply_request_scope(key)
             backend_instance = self._get_backend(backend)
 
             # Add jitter to TTL to prevent cache stampede
@@ -283,12 +296,10 @@ class CacheService(PipelineMixin, InvalidationMixin, PatternsMixin):
             True if successful, False otherwise
         """
         try:
-            namespaced_key = self._get_namespaced_key(key)
+            namespaced_key = self._apply_request_scope(key)
             backend_instance = self._get_backend(backend)
             result = await backend_instance.delete(namespaced_key)
-            if hasattr(result, "is_ok"):
-                return result.unwrap_or(False) if result.is_ok() else False
-            return bool(result)
+            return bool(result.unwrap_or(False)) if result.is_ok() else False
 
         except _BACKEND_ERRORS as e:
             logger.warning("Cache delete failed for key '%s': %s", key, e)
@@ -343,12 +354,10 @@ class CacheService(PipelineMixin, InvalidationMixin, PatternsMixin):
             True if key exists, False otherwise
         """
         try:
-            namespaced_key = self._get_namespaced_key(key)
+            namespaced_key = self._apply_request_scope(key)
             backend_instance = self._get_backend(backend)
             result = await backend_instance.exists(namespaced_key)
-            if hasattr(result, "is_ok"):
-                return result.unwrap_or(False) if result.is_ok() else False
-            return bool(result)
+            return bool(result.unwrap_or(False)) if result.is_ok() else False
 
         except _BACKEND_ERRORS as e:
             logger.warning("Cache exists check failed for key '%s': %s", key, e)
@@ -478,7 +487,7 @@ class CacheService(PipelineMixin, InvalidationMixin, PatternsMixin):
         try:
             raw = get_stats() or {}
         except Exception:  # noqa: BLE001 — reporting never raises
-            logger.warning("cache.backend_stats_unavailable", exc_info=True)
+            logger.warning("cache.backend_stats_unavailable")
             return empty
         return {key: int(raw.get(key, 0) or 0) for key in empty}
 
@@ -519,7 +528,7 @@ class CacheService(PipelineMixin, InvalidationMixin, PatternsMixin):
         try:
             if isinstance(raw, dict):
                 return type_(**raw)
-            return type_(raw)  # type: ignore[call-arg]
+            return cast("Any", type_)(raw)
         except (TypeError, ValueError) as exc:
             logger.warning(
                 "Cache get_typed: cannot coerce value for key %r to %s: %s",

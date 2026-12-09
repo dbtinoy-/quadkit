@@ -100,7 +100,7 @@ class Result(Generic[T, E]):
     def from_exception(
         cls,
         exc: Exception,
-        ok_type: type[T] = type(None),  # type: ignore[assignment]
+        ok_type: type[T] = type(None),  # type: ignore[assignment]  # runtime-swappable slot whose static type is fixed
     ) -> Result[T, Exception]:
         """Wrap a caught exception into an Err result."""
         return Err(exc)

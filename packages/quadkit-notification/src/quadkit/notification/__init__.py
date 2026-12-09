@@ -46,14 +46,6 @@ from quadkit.notification.delivery.stores import (
     SqlDeliveryStore,
 )
 from quadkit.notification.delivery.worker import flush_retries
-from quadkit.notification.events import (
-    EmailBouncedEvent,
-    EmailSentEvent,
-    InboxMessageCreatedEvent,
-    InboxMessageReadEvent,
-    NotificationFailedEvent,
-    NotificationSentEvent,
-)
 from quadkit.notification.exceptions import (
     APNsNotificationError,
     FCMNotificationError,
@@ -97,17 +89,13 @@ __all__ = [
     "DeliveryRecord",
     "DeliveryStatus",
     "DeliveryStoreProtocol",
-    "EmailBouncedEvent",
-    "EmailSentEvent",
     "FCMDriverConfig",
     "FCMNotificationError",
     "InMemoryInboxStore",
     "InboxConfig",
     "InboxError",
     "InboxMessage",
-    "InboxMessageCreatedEvent",
     "InboxMessageNotFoundError",
-    "InboxMessageReadEvent",
     "InboxModule",
     "InboxPermissionError",
     "InboxService",
@@ -124,10 +112,8 @@ __all__ = [
     "NotificationConfig",
     "NotificationDeliveryDispatcher",
     "NotificationError",
-    "NotificationFailedEvent",
     "NotificationFailedHook",
     "NotificationModule",
-    "NotificationSentEvent",
     "NotificationSentHook",
     "PushChannelProtocol",
     "PushMessage",

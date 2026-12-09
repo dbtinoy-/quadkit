@@ -195,11 +195,14 @@ class AsyncEnginePool:
             async with self._engine.connect() as connection:
                 await connection.execute(text("SELECT 1"))
         except Exception as exc:  # noqa: BLE001 — health probes never raise
-            logger.warning("sql.engine_pool_unhealthy", pool=self._name, error=str(exc))
+            error_type = type(exc).__name__
+            logger.warning(
+                "sql.engine_pool_unhealthy", pool=self._name, error_type=error_type
+            )
             return HealthCheckResult(
                 component=f"pool:{self._name}",
                 status=HealthStatus.UNHEALTHY,
-                message=str(exc),
+                message=f"Health check failed ({error_type})",
             )
         return HealthCheckResult(
             component=f"pool:{self._name}",
@@ -242,7 +245,9 @@ class AsyncEnginePool:
                 keep.append(await self._engine.connect())
         except Exception as exc:  # noqa: BLE001 — warming is best effort
             logger.debug(
-                "sql.engine_pool_warm_incomplete", pool=self._name, error=str(exc)
+                "sql.engine_pool_warm_incomplete",
+                pool=self._name,
+                error_type=type(exc).__name__,
             )
         finally:
             for connection in keep:
@@ -260,7 +265,11 @@ class AsyncEnginePool:
             async with self._engine.connect() as connection:
                 await connection.execute(text("SELECT 1"))
         except Exception as exc:  # noqa: BLE001 — validation reports, never raises
-            logger.warning("sql.engine_pool_invalid", pool=self._name, error=str(exc))
+            logger.warning(
+                "sql.engine_pool_invalid",
+                pool=self._name,
+                error_type=type(exc).__name__,
+            )
             return 0
         return 1
 
@@ -285,7 +294,9 @@ class AsyncEnginePool:
             event.listen(sync_engine, "checkout", _on_checkout)
             event.listen(sync_engine, "checkin", _on_checkin)
         except Exception as exc:  # noqa: BLE001 — counters are advisory
-            logger.debug("sql.engine_pool_events_unavailable", error=str(exc))
+            logger.debug(
+                "sql.engine_pool_events_unavailable", error_type=type(exc).__name__
+            )
             return
         self._listeners_installed = True
 

@@ -68,7 +68,7 @@ class YAMLFormatter(OutputFormatter):
         try:
             import yaml
 
-            return yaml.dump(data, sort_keys=False, default_flow_style=False)
+            return str(yaml.dump(data, sort_keys=False, default_flow_style=False))
         except ImportError:
             return json.dumps(data, indent=2, default=str).decode("utf-8")
 

@@ -10,6 +10,7 @@ from quadkit.contracts.core import HealthCheckResult, HealthStatus
 from quadkit.contracts.mailer import MessageDeliveryReceipt
 from quadkit.contracts.notification.types import PushMessage
 from quadkit.logging import get_logger
+from quadkit.notification._redact import clip
 from quadkit.notification.exceptions import WebPushNotificationError
 from quadkit.result import Err, Ok, Result
 
@@ -19,13 +20,17 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 try:
-    from pywebpush import WebPushException, webpush  # type: ignore[import-untyped]
+    from pywebpush import (  # type: ignore[import-untyped]  # third-party package ships no type information
+        WebPushException,
+        webpush,
+    )
 except ImportError:
     WebPushException = Exception
 
     def webpush(*args: object, **kwargs: object) -> None:
         raise ImportError(
-            "pywebpush is not installed. Install quadkit-notification[web-push]."
+            "pywebpush is required for WebPushChannel. "
+            "Install with: pip install quadkit-notification[web-push]"
         )
 
 
@@ -131,13 +136,17 @@ class WebPushChannel:
             return Ok(receipt)
 
         except WebPushException as exc:
+            if isinstance(exc, ImportError):
+                # The pywebpush fallback stub: a missing extra is a
+                # configuration error, never a delivery failure.
+                raise
             status_code = getattr(exc, "status_code", None)
             response_body = getattr(exc, "response_body", None)
             logger.warning(
                 "webpush_send_failed",
                 endpoint_prefix=endpoint[:48],
                 status_code=status_code,
-                response=response_body,
+                response=clip(response_body),
             )
 
             if status_code in (410, 404):
@@ -191,7 +200,9 @@ class WebPushChannel:
             )
         try:
             from cryptography.hazmat.primitives.asymmetric import ec
-            from py_vapid import Vapid  # type: ignore[import-untyped]
+            from py_vapid import (  # type: ignore[import-untyped]  # third-party package ships no type information
+                Vapid,
+            )
 
             raw_key = self._vapid_private_key.strip()
             v = (

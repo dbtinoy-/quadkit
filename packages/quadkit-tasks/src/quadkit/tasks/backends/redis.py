@@ -11,59 +11,53 @@ Each task is stored in a sorted set with score::
 
 where ``sequence`` is obtained via ``INCR {queue}:seq`` on every enqueue.
 
-- Lower score -> ZPOPMIN returns the task first -> higher priority dequeued first.
-- Within the same priority, a lower sequence (earlier enqueue) yields a lower score
-  -> FIFO tiebreaking within the same priority level.
+- Lower score -> selected first -> higher priority dequeued first.
+- Within the same priority, a lower sequence gives FIFO ordering.
 
-``_PRIORITY_SCALE`` is large enough (10**12) to separate any two adjacent priority
-levels regardless of how large the sequence counter grows in practice.
+Priorities are limited to 0–255 and the sequence is capped below 10**12 to
+preserve score precision and ordering. Enqueue, dequeue, and requeue use Redis
+scripts; they require EVAL permissions and same-slot keys in Redis Cluster.
 """
 
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.infra.tasks import TaskQueueProtocol
-from quadkit.result import Ok, Result
+from quadkit.result import Err, Ok, Result
 from quadkit.serialization import dumps, loads
-from quadkit.tasks.exceptions import TaskError
+from quadkit.tasks.backends._redis_scripts import DEQUEUE, ENQUEUE, REQUEUE
+from quadkit.tasks.constants import DEFAULT_MAX_PAYLOAD_BYTES
+from quadkit.tasks.exceptions import DuplicateTaskError, TaskError, TaskValidationError
 from quadkit.tasks.hooks import TaskEnqueuedHook
 from quadkit.tasks.models.job import JobProtocol
+from quadkit.tasks.payload import validate_payload_size
 
 if TYPE_CHECKING:
     from quadkit.contracts.core import HookRegistryProtocol
 
 # Optional Redis dependency
+redis: Any = None
 try:
     import redis.asyncio as redis
 
     HAS_REDIS = True
 except ImportError:
     HAS_REDIS = False
-    redis = None  # type: ignore[assignment]
-
-# Multiplier that separates every pair of adjacent priority levels in the ZSET
-# score.  Because score = -(priority * _PRIORITY_SCALE) + seq, a task at
-# priority P will always have a lower score than one at priority P-1 as long as
-# seq < _PRIORITY_SCALE, i.e. fewer than 10**12 enqueues per queue lifetime.
-# Float64 represents integers exactly up to 2**53 (~9e15), so the formula
-# is exact for any priority 0-255 and sequence up to ~8.75e15.
-_PRIORITY_SCALE: int = 1_000_000_000_000
 
 
 class RedisTaskQueue(TaskQueueProtocol):
     """Redis-based task queue implementation
 
-    Uses Redis sorted sets for priority-based ordering and hashes
-    for task data storage. Supports distributed workers and provides
-    persistence across restarts.
+    Uses a sorted set for priority ordering and hashes for pending and
+    processing data. Enqueue, dequeue, and requeue use isolated scripts; Redis
+    persistence and recovery depend on deployment configuration.
 
     Characteristics:
-    - Storage: Redis sorted sets for priority, hashes for data
-    - Features: Distributed, persistent, atomic operations
-    - Use Case: Production deployments, multi-instance scaling
-    - Dependencies: redis>=4.6.0
+    - Storage: Redis sorted set and hashes
+    - Processing entries are not automatically recovered
+    - Use Case: Redis-backed queues with coordinated recovery
+    - Dependencies: redis>=4.6.0 and Redis EVAL permission
 
     Storage Structure:
     - Sorted Set: {queue_name} - task IDs with priority as score
@@ -78,10 +72,17 @@ class RedisTaskQueue(TaskQueueProtocol):
         ```
     """
 
+    # Class-level default so an instance created without ``__init__`` (tests
+    # use ``__new__`` to inject a fake, and unpickling skips it entirely) still
+    # has a bound. ``__init__`` sets it from the constructor argument.
+    max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES
+
     def __init__(
         self,
         redis_url: str = "redis://localhost:6379",
         queue_name: str = "tasks",
+        *,
+        max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES,
     ):
         """Initialize Redis task queue
 
@@ -102,6 +103,7 @@ class RedisTaskQueue(TaskQueueProtocol):
         self.queue_name = queue_name
         self.redis: redis.Redis | None = None
         self._hooks: HookRegistryProtocol | None = None
+        self.max_payload_bytes = max_payload_bytes
 
     def set_hook_registry(self, hooks: HookRegistryProtocol | None) -> None:
         """Attach an optional hook registry after provider boot wiring."""
@@ -130,165 +132,108 @@ class RedisTaskQueue(TaskQueueProtocol):
         assert self.redis is not None  # noqa: S101  # assigned just above when absent
         return self.redis
 
-    async def enqueue(self, task: JobProtocol) -> Result[str, TaskError]:  # type: ignore[override]
-        """Add a task to the queue, returning Ok(task_id) or Err(TaskError) on failure.
+    def _keys(self) -> tuple[str, str, str, str]:
+        """Keys used by each script; cluster deployments must share a hash slot."""
+        return (
+            self.queue_name,
+            f"{self.queue_name}:tasks",
+            f"{self.queue_name}:processing",
+            f"{self.queue_name}:seq",
+        )
 
-        Uses sorted set for priority ordering and hash for data storage.
-        The ZSET score encodes both priority and insertion order::
+    @staticmethod
+    def _priority(value: Any) -> bool:
+        return (
+            isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 255
+        )
 
-            score = -(priority * _PRIORITY_SCALE) + sequence
+    async def enqueue(self, task: JobProtocol) -> Result[str, TaskError]:  # type: ignore[override]  # protocol Result variance
+        """Atomically accept a unique ID and its payload, or reject it.
 
-        This guarantees higher-priority tasks have a lower score (ZPOPMIN
-        returns them first) and equal-priority tasks are ordered FIFO.
-
-        Args:
-            task: Task to enqueue
-
-        Returns:
-            Ok containing the enqueued task id, or Err containing a TaskError.
+        Priority is an integer from 0 to 255. The sequence has a finite range;
+        an exhausted or corrupted sequence fails closed, rather than misordering.
         """
-        redis_conn = await self._get_redis()
-        task_data: Any = dumps(task.to_dict())
-        if isinstance(task_data, bytes):
-            task_data_str = task_data.decode()
-        else:
-            task_data_str = task_data
-
-        # Obtain a monotonically increasing sequence number for FIFO tiebreaking.
-        # INCR is atomic in Redis, so this is safe across distributed workers.
-        incr_res = cast("Any", redis_conn).incr(f"{self.queue_name}:seq")
-        seq: int = int(await incr_res if asyncio.iscoroutine(incr_res) else incr_res)
-
-        # Composite score: negate priority so ZPOPMIN returns highest-priority
-        # tasks first; add sequence so equal-priority tasks are FIFO.
-        score = -(task.priority * _PRIORITY_SCALE) + seq
-
-        # Atomic operations: add to sorted set and store data
-        async with redis_conn.pipeline(transaction=True) as pipe:
-            await cast("Any", pipe.zadd(self.queue_name, {task.id: score}, nx=True))
-            await cast(
-                "Any",
-                pipe.hset(f"{self.queue_name}:tasks", task.id, task_data_str),
+        task_id = task.id
+        if not isinstance(task_id, str) or not task_id.strip():
+            return Err(TaskValidationError("Task ID must be a nonempty string"))
+        if not self._priority(task.priority):
+            return Err(
+                TaskValidationError("Task priority must be an integer from 0 to 255")
             )
-            await cast("Any", pipe.execute())
+        task_name = task.name
+        priority = task.priority
+        try:
+            validate_payload_size(task, self.max_payload_bytes)
+        except TaskValidationError as error:
+            return Err(error)
+        data = dumps(task.to_dict())
+        conn = await self._get_redis()
+        result = await cast("Any", conn).eval(
+            ENQUEUE, 4, *self._keys(), task_id, data, priority
+        )
+        if type(result) is not int or result not in (0, 1):
+            raise RuntimeError("Invalid task queue enqueue acknowledgement")
+        if result == 0:
+            return Err(DuplicateTaskError("Task ID is already queued or in flight"))
         await self._emit_action(
             "task.queued",
-            TaskEnqueuedHook(task_name=task.name, queue_name=self.queue_name),
+            TaskEnqueuedHook(task_name=task_name, queue_name=self.queue_name),
         )
-        return Ok(task.id)
+        return Ok(task_id)
 
     async def dequeue(self) -> JobProtocol | None:
-        """Remove and return the next task from the queue
+        """Atomically move one pending record to the processing hash.
 
-        Uses ZPOPMIN for atomic removal of highest priority task.
-
-        Returns:
-            Next task or None if queue is empty
+        A malformed payload remains in processing for operator investigation.
+        The queue does not automatically recover abandoned processing records.
         """
-        redis_conn = await self._get_redis()
-
-        # Get the highest priority task (lowest score due to negative priority)
-        res = cast("Any", redis_conn).zpopmin(self.queue_name, count=1)
-        if asyncio.iscoroutine(res):
-            result = await res
-        else:
-            result = res
-        if not result:
+        conn = await self._get_redis()
+        result = await cast("Any", conn).eval(DEQUEUE, 4, *self._keys())
+        if result is None:
             return None
-
-        task_id = (
-            result[0][0].decode() if isinstance(result[0][0], bytes) else result[0][0]
-        )
-
-        # Retrieve task data from hash
-        td_res = cast("Any", redis_conn).hget(f"{self.queue_name}:tasks", task_id)
-        if asyncio.iscoroutine(td_res):
-            task_data_str = await td_res
-        else:
-            task_data_str = td_res
-
-        if task_data_str:
-            task_data = loads(task_data_str)
-            # Move task data to processing hash (ack/nack will clean up)
-            processing_key = f"{self.queue_name}:processing"
-            data_to_store: str = (
-                task_data_str.decode()
-                if isinstance(task_data_str, bytes)
-                else task_data_str
-            )
-            async with redis_conn.pipeline(transaction=True) as pipe:
-                await cast("Any", pipe.hset(processing_key, task_id, data_to_store))
-                await cast("Any", pipe.hdel(f"{self.queue_name}:tasks", task_id))
-                await cast("Any", pipe.execute())
-            return JobProtocol.from_dict(task_data)
-
-        return None
+        if not isinstance(result, (list, tuple)) or len(result) != 2:
+            raise RuntimeError("Invalid task queue delivery response")
+        raw_id, raw_data = result
+        task_id = raw_id.decode() if isinstance(raw_id, bytes) else raw_id
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise RuntimeError("Invalid task queue delivery ID")
+        task_data = loads(raw_data)
+        if not isinstance(task_data, dict) or task_data.get("id") != task_id:
+            raise RuntimeError("Invalid task queue delivery payload")
+        return JobProtocol.from_dict(task_data)
 
     async def ack(self, task_id: str) -> None:
-        """Acknowledge successful processing of a dequeued task
-
-        Removes the task data from the processing hash, permanently
-        discarding it.
-
-        Args:
-            task_id: ID of the task to acknowledge
-        """
-        redis_conn = await self._get_redis()
-        hd_res = cast("Any", redis_conn).hdel(f"{self.queue_name}:processing", task_id)
-        if asyncio.iscoroutine(hd_res):
-            await hd_res
+        """Remove an in-flight entry; absence is an error, not an acknowledgement."""
+        conn = await self._get_redis()
+        result = await cast("Any", conn).hdel(f"{self.queue_name}:processing", task_id)
+        if type(result) is not int or result != 1:
+            raise RuntimeError("Task queue acknowledgement failed or delivery missing")
 
     async def nack(self, task_id: str, requeue: bool = True) -> None:
-        """Negative-acknowledge a dequeued task, optionally requeuing it
+        """Atomically requeue the recorded delivery or discard it.
 
-        On ``requeue=True`` the task is moved back into the priority
-        sorted set and data hash for another processing attempt.
-        Either way, the task is removed from the processing hash.
-
-        Args:
-            task_id: ID of the task to negative-acknowledge
-            requeue: If True, return the task to the queue for retry
+        The payload comparison prevents requeueing after a concurrent mutation,
+        but delivery IDs are not fencing tokens and do not protect against ABA.
         """
-        redis_conn = await self._get_redis()
-        processing_key = f"{self.queue_name}:processing"
-
-        hg_res = cast("Any", redis_conn).hget(processing_key, task_id)
-        task_data_str: str | bytes | None = (
-            await hg_res if asyncio.iscoroutine(hg_res) else hg_res
+        if not requeue:
+            await self.ack(task_id)
+            return
+        conn = await self._get_redis()
+        data = await cast("Any", conn).hget(f"{self.queue_name}:processing", task_id)
+        if data is None:
+            raise RuntimeError("Task queue delivery missing")
+        parsed = loads(data)
+        if (
+            not isinstance(parsed, dict)
+            or parsed.get("id") != task_id
+            or not self._priority(parsed.get("priority"))
+        ):
+            raise RuntimeError("Invalid task queue delivery payload")
+        result = await cast("Any", conn).eval(
+            REQUEUE, 4, *self._keys(), task_id, data, parsed["priority"]
         )
-
-        if task_data_str and requeue:
-            task_data = loads(task_data_str)
-            job = JobProtocol.from_dict(task_data)
-            data_str: str = (
-                task_data_str.decode()
-                if isinstance(task_data_str, bytes)
-                else task_data_str
-            )
-
-            # Assign a new sequence so the requeued task goes to the back of
-            # its priority level (correct retry semantics: don't starve others).
-            incr_res = cast("Any", redis_conn).incr(f"{self.queue_name}:seq")
-            seq: int = int(
-                await incr_res if asyncio.iscoroutine(incr_res) else incr_res
-            )
-            score = -(job.priority * _PRIORITY_SCALE) + seq
-
-            async with redis_conn.pipeline(transaction=True) as pipe:
-                await cast(
-                    "Any",
-                    pipe.zadd(self.queue_name, {job.id: score}, nx=True),
-                )
-                await cast(
-                    "Any",
-                    pipe.hset(f"{self.queue_name}:tasks", job.id, data_str),
-                )
-                await cast("Any", pipe.hdel(processing_key, task_id))
-                await cast("Any", pipe.execute())
-        else:
-            hd_res = cast("Any", redis_conn).hdel(processing_key, task_id)
-            if asyncio.iscoroutine(hd_res):
-                await hd_res
+        if type(result) is not int or result != 1:
+            raise RuntimeError("Invalid task queue requeue acknowledgement")
 
     async def get_task_count(self) -> int:
         """Get the number of tasks in the queue

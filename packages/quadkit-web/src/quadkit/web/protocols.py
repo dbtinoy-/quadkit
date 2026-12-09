@@ -299,6 +299,11 @@ class ProviderResourcesProtocol(Protocol):
         """
         ...
 
+    @property
+    def router_manager(self) -> Any:
+        """Return the router manager instance."""
+        ...
+
 
 @runtime_checkable
 class WebProviderProtocol(

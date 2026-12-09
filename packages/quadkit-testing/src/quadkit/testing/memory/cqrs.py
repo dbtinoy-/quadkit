@@ -218,7 +218,7 @@ class InMemoryCommandBus(CommandBusProtocol):
             if callable(handler) and not hasattr(handler, "handle"):
                 return await handler(command)
             return await handler.handle(command)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — reports to the configured handler-error hook, or re-raises when there is none
             if self._on_handler_error is not None:
                 self._on_handler_error(command, handler, exc)
                 return None
@@ -391,7 +391,7 @@ class InMemoryQueryBus(QueryBusProtocol):
             if callable(handler) and not hasattr(handler, "handle"):
                 return await handler(query)
             return await handler.handle(query)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — reports to the configured handler-error hook, or re-raises when there is none
             if self._on_handler_error is not None:
                 self._on_handler_error(query, handler, exc)
                 return None

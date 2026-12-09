@@ -46,7 +46,7 @@ class JwtAuthenticator:
         try:
             token_result = await self.auth_provider.verify_token(token)
         except Exception as e:  # noqa: BLE001 — any verification failure rejects the request (None), never crashes the middleware
-            self.logger.exception(
+            self.logger.error(
                 "Unexpected error during JWT authentication",
                 exc_info=e,
             )

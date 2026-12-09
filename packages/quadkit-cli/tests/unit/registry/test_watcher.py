@@ -82,11 +82,13 @@ class TestPollingWatcher:
         w = PollingWatcher()
         assert w._running is False
 
-    def test_start_stop(self) -> None:
-        w = PollingWatcher()
+    def test_start_stop(self, tmp_path: Path) -> None:
+        w = PollingWatcher(WatchConfig(paths=[str(tmp_path)], debounce_ms=10))
         w.start(lambda events: None)
         assert w._running is True
         w.stop()
+        w._thread.join(timeout=2)
+        assert not w._thread.is_alive()
         assert w._running is False
 
     def test_is_running(self) -> None:
@@ -118,10 +120,12 @@ class TestPollingWatcher:
         normal_path = tmp_path / "test.py"
         assert w._should_ignore(normal_path) is False
 
-    def test_stop_clears_stop_event(self) -> None:
-        w = PollingWatcher()
+    def test_stop_clears_stop_event(self, tmp_path: Path) -> None:
+        w = PollingWatcher(WatchConfig(paths=[str(tmp_path)], debounce_ms=10))
         w.start(lambda events: None)
         w.stop()
+        w._thread.join(timeout=2)
+        assert not w._thread.is_alive()
         assert w._running is False
 
 

@@ -21,6 +21,30 @@ from typer.core import TyperGroup
 # click class: the group below composes typer-built commands with its own
 # lazily materialized stubs.
 
+
+def _harden_stdio() -> None:
+    """Relax stdout/stderr error handlers so legacy consoles can't crash.
+
+    Rich renders legacy Windows consoles itself, but the plain ``print()``
+    paths (JSON mode) and direct writes would otherwise raise
+    ``UnicodeEncodeError`` on a console whose codepage (e.g. cp850) cannot
+    represent the glyph. ``errors="replace"`` maps the unencodable character
+    onto ``?`` instead of raising. Encoding is left untouched. Streams
+    without ``reconfigure`` (embedded interpreters, test capture) are left
+    alone; any failure to relax is ignored — this must never break a run.
+    """
+    import sys
+
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(errors="replace")
+        except (ValueError, OSError):
+            pass
+
+
 # ---------------------------------------------------------------------------
 # Static command table (C-01)
 # ---------------------------------------------------------------------------
@@ -305,6 +329,7 @@ def main(
     ] = None,
 ) -> None:
     """The Quadkit Framework CLI."""
+    _harden_stdio()
     # Typer's no_args_is_help exits with code 2 (usage error) and never
     # runs this callback; handle the bare invocation here instead so a
     # no-args ``quadkit`` prints full help and exits cleanly with 0.

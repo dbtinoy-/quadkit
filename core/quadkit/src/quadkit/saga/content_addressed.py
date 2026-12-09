@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+import hashlib
 from typing import TYPE_CHECKING, Any
 
 from quadkit.contracts.infra.storage.protocols import BlobStoreProtocol
@@ -140,23 +141,43 @@ class ContentAddressedSaga(AbstractSaga[None]):
         )
         cached = await self._checkpoint_store.get(key)
         if cached is not None:
-            return await self._load_output(cached)
+            return await self._load_output(cached, key)
 
         output = await stage.handler(inputs)
         await self._persist_checkpoint(key, output, stage)
         return output
 
-    async def _load_output(self, entry: ContentCheckpointEntry) -> Any:
+    @staticmethod
+    def _blob_path(key: ContentCheckpointKey, data: bytes) -> str:
+        key_digest = hashlib.sha256(key.as_str().encode("utf-8")).hexdigest()
+        output_digest = hashlib.sha256(data).hexdigest()
+        return f"checkpoints/v2/{key_digest}/{output_digest}.json"
+
+    async def _load_output(
+        self, entry: ContentCheckpointEntry, key: ContentCheckpointKey
+    ) -> Any:
         if entry.output is not None:
             return entry.output
         if entry.output_blob_ref is None:
             return None
         if self._blob_store is None:
             raise RuntimeError(
-                f"Cached entry references blob '{entry.output_blob_ref}' "
-                "but no blob_store is configured"
+                "Cached entry references a blob but no blob_store is configured"
             )
-        data = await self._blob_store.download(entry.output_blob_ref)
+        key_digest = hashlib.sha256(key.as_str().encode("utf-8")).hexdigest()
+        prefix = f"checkpoints/v2/{key_digest}/"
+        reference = entry.output_blob_ref
+        digest = reference.removeprefix(prefix).removesuffix(".json")
+        if (
+            not reference.startswith(prefix)
+            or not reference.endswith(".json")
+            or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)
+        ):
+            raise RuntimeError("Invalid checkpoint blob reference")
+        data = await self._blob_store.download(reference)
+        if type(data) is not bytes or self._blob_path(key, data) != reference:
+            raise RuntimeError("Invalid checkpoint blob content")
         return loads(data)
 
     async def _persist_checkpoint(
@@ -173,11 +194,7 @@ class ContentAddressedSaga(AbstractSaga[None]):
             len(serialized) > self._inline_threshold_bytes
             and self._blob_store is not None
         ):
-            blob_path = (
-                f"checkpoints/{stage.stage_id}/"
-                f"{self._tenant_id or '_global'}/"
-                f"{key.input_hash.hex()}.json"
-            )
+            blob_path = self._blob_path(key, serialized)
             await self._blob_store.upload(
                 path=blob_path,
                 data=serialized,
@@ -218,7 +235,7 @@ class ContentAddressedSaga(AbstractSaga[None]):
                 logger.warning(
                     "saga_compensation_failed",
                     stage=stage.stage_id,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
 
         self.state = SagaState.FAILED

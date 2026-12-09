@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from copy import deepcopy
 
 from quadkit.contracts.workflow.content_checkpoint import (
     ContentCheckpointEntry,
@@ -19,12 +20,12 @@ class InMemoryContentCheckpointStore:
         self._store: dict[str, ContentCheckpointEntry] = {}
 
     async def get(self, key: ContentCheckpointKey) -> ContentCheckpointEntry | None:
-        return self._store.get(key.as_str())
+        return deepcopy(self._store.get(key.as_str()))
 
     async def set(
         self, key: ContentCheckpointKey, entry: ContentCheckpointEntry
     ) -> None:
-        self._store[key.as_str()] = entry
+        self._store[key.as_str()] = deepcopy(entry)
 
     async def evict(self, key: ContentCheckpointKey) -> None:
         self._store.pop(key.as_str(), None)
@@ -35,19 +36,11 @@ class InMemoryContentCheckpointStore:
         tenant_id: str | None = None,
         limit: int = 100,
     ) -> Sequence[ContentCheckpointKey]:
+        if type(limit) is not int or limit < 0:
+            raise ValueError("limit must be a non-negative integer")
+        prefix = ContentCheckpointKey.listing_prefix(stage_id, tenant_id)
         results: list[ContentCheckpointKey] = []
         for key_str in self._store:
-            parts = key_str.split("|", 3)
-            if len(parts) >= 2 and parts[0] == stage_id:
-                if tenant_id is not None and parts[1] != tenant_id:
-                    continue
-                if len(parts) >= 4:
-                    results.append(
-                        ContentCheckpointKey(
-                            stage_id=parts[0],
-                            tenant_id=parts[1] if parts[1] != "_global" else None,
-                            input_hash=bytes.fromhex(parts[2]),
-                            config_hash=bytes.fromhex(parts[3]),
-                        )
-                    )
+            if key_str.startswith(prefix):
+                results.append(ContentCheckpointKey.from_str(key_str))
         return results[:limit]

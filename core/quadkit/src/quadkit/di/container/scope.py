@@ -127,7 +127,7 @@ class Scope:
 
         try:
             instance = await self._create_instance(descriptor, service_key=service_type)
-        except BaseException as err:
+        except BaseException as err:  # noqa: BLE001 — clears the in-flight entry before propagating, so a failed build is retryable
             del self._inflight[service_type]
             if not future.cancelled():
                 future.set_exception(err)
@@ -284,7 +284,7 @@ class Scope:
                 logger.warning(
                     "scope.dispose_error",
                     type=type(disposable).__name__,
-                    error=str(err),
+                    error_type=type(err).__name__,
                 )
                 errors.append(err)
         self._cache.clear()

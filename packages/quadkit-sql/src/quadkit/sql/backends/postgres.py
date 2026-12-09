@@ -199,7 +199,9 @@ class PostgresConnectionPool(ConnectionPoolProtocol):
         except Exception as e:  # noqa: BLE001 — pool initialization must catch all infrastructure errors
             self._error_count += 1
             self._is_healthy = False
-            logger.exception("Failed to create PostgreSQL pool")
+            logger.error(
+                "Failed to create PostgreSQL pool", error_type=type(e).__name__
+            )
             raise DatabaseConnectionError(f"Pool creation failed: {e}") from e
 
     @asynccontextmanager
@@ -228,7 +230,7 @@ class PostgresConnectionPool(ConnectionPoolProtocol):
                 ) as e:
                     self._error_count += 1
                     self._is_healthy = False
-                    logger.exception("Connection acquisition failed")
+                    logger.error("Connection acquisition failed")
                     raise DatabaseConnectionError(
                         f"Connection acquisition failed: {e}",
                     ) from e
@@ -247,7 +249,7 @@ class PostgresConnectionPool(ConnectionPoolProtocol):
             ) as e:
                 self._error_count += 1
                 self._is_healthy = False
-                logger.exception("Connection acquisition failed")
+                logger.error("Connection acquisition failed")
                 raise DatabaseConnectionError(
                     f"Connection acquisition failed: {e}",
                 ) from e
@@ -349,13 +351,13 @@ class PostgresConnectionPool(ConnectionPoolProtocol):
             self._is_healthy = False
             if not isinstance(e, DatabaseConnectionError):
                 self._error_count += 1
-            logger.exception("PostgreSQL health check failed")
+            logger.error("PostgreSQL health check failed")
 
             return HealthCheckResult(
                 component="database",
                 status=HealthStatus.UNHEALTHY,
-                message=str(e),
-                error=str(e),
+                message=f"Health check failed ({type(e).__name__})",
+                error=type(e).__name__,
                 details={
                     "host": f"{self.host}:{self.port}",
                     "database": self.database,
@@ -386,6 +388,37 @@ class PostgresConnectionPool(ConnectionPoolProtocol):
     async def get_query_stats(self, time_range_seconds: int = 3600) -> dict[str, Any]:
         """Get query stats"""
         return {}
+
+    async def warm(self, count: int | None = None) -> None:
+        """Pre-create connections to avoid cold-start latency."""
+        if self._pool is None:
+            await self.initialize()
+        if self._pool is None:
+            return
+        target = count if count is not None else getattr(self, "min_size", 1)
+        for _ in range(max(0, int(target))):
+            try:
+                async with self.get_connection() as conn:
+                    execute = getattr(conn, "execute", None)
+                    if callable(execute):
+                        await execute("SELECT 1")
+            except Exception:  # noqa: BLE001
+                logger.debug("Pool warm connection failed", exc_info=False)
+                break
+
+    async def validate_connections(self) -> int:
+        """Validate pool connectivity, returning 1 when healthy else 0."""
+        try:
+            if self._pool is None:
+                await self.initialize()
+            async with self.get_connection() as conn:
+                execute = getattr(conn, "execute", None)
+                if callable(execute):
+                    await execute("SELECT 1")
+            return 1
+        except Exception:  # noqa: BLE001
+            logger.debug("Pool validation failed", exc_info=False)
+            return 0
 
 
 def create_postgres_pool(
@@ -421,7 +454,7 @@ def create_postgres_pool(
     Returns:
         Configured PostgreSQL connection pool
     """
-    return PostgresConnectionPool(  # type: ignore[abstract]
+    return PostgresConnectionPool(
         host=host,
         port=port,
         user=user,

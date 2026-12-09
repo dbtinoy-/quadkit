@@ -137,7 +137,9 @@ class AuthIntegration:
         try:
             resolver = await container.resolve(cast("Any", RoleResolverProtocol))
         except (LookupError, RuntimeError, ContainerError) as e:
-            logger.warning("failed_to_resolve_role_resolver", error=str(e))
+            logger.warning(
+                "failed_to_resolve_role_resolver", error_type=type(e).__name__
+            )
 
         if resolver is None:
             raise ConfigurationError(

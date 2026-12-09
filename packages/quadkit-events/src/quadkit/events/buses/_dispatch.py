@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import nullcontext as _nullcontext
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.concurrency import BoundedChannel
 from quadkit.concurrency.task_utils import create_tracked_task
@@ -68,7 +68,7 @@ class HandlerDispatchMixin:
         """
         if event_type not in self._event_channels:
             capacity = self._config.max_queue_per_subscriber
-            channel: ChannelProtocol = BoundedChannel(capacity=capacity)  # type: ignore[assignment]
+            channel: ChannelProtocol = cast("Any", BoundedChannel(capacity=capacity))
             self._event_channels[event_type] = channel
             create_tracked_task(
                 self._drain_channel(event_type, channel),
@@ -94,7 +94,7 @@ class HandlerDispatchMixin:
             channel: The bounded channel to drain.
         """
         try:
-            async with channel.receiver() as receiver:  # type: ignore[attr-defined]
+            async with cast("Any", channel).receiver() as receiver:
                 async for event in receiver:
                     self._in_flight += 1
                     try:
@@ -105,9 +105,10 @@ class HandlerDispatchMixin:
                         # negative and can let flush() return too early.
                         raise
                     except Exception as exc:  # noqa: BLE001 — drain-loop handler isolation; one bad event must not stop others
-                        logger.exception(
+                        logger.error(
                             "event_drain.dispatch_error",
                             event_type=event_type.__name__,
+                            error_type=type(exc).__name__,
                         )
                         # HandlerDispatchMixin records settled handler errors
                         # before raising for stop-on-error.  Avoid recording
@@ -122,7 +123,7 @@ class HandlerDispatchMixin:
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — task-level failures are logged; a foreign type must not silently kill the drain task
-            logger.exception(
+            logger.error(
                 "event_drain.task_error",
                 event_type=event_type.__name__,
             )
@@ -181,7 +182,7 @@ class HandlerDispatchMixin:
                         "event_handler.failed",
                         event_type=type(event).__name__,
                         handler=type(handler).__name__,
-                        error=str(result),
+                        error_type=type(result).__name__,
                     )
                     errors.append((type(result), result))
         else:
@@ -199,7 +200,7 @@ class HandlerDispatchMixin:
                         "event_handler.failed",
                         event_type=type(event).__name__,
                         handler=type(handler).__name__,
-                        error=str(e),
+                        error_type=type(e).__name__,
                     )
                     errors.append((type(e), e))
                     if not self._config.continue_on_error:
@@ -261,7 +262,7 @@ class HandlerDispatchMixin:
         retry_delay = getattr(self._config, "retry_delay_seconds", 0.1) or 0.1
 
         span = (
-            self._tracer.start_span(  # type: ignore[union-attr]
+            cast("Any", self._tracer).start_span(
                 f"event.handle {type(event).__name__}",
                 attributes={"event.type": type(event).__name__},
             )
@@ -275,12 +276,18 @@ class HandlerDispatchMixin:
                     try:
                         timeout = self._config.handler_timeout_seconds
                         if timeout and timeout > 0:
+                            deadline = asyncio.timeout(timeout)
                             try:
-                                await asyncio.wait_for(
-                                    self._execute_pipeline(event, handler),
-                                    timeout=timeout,
-                                )
+                                async with deadline:
+                                    # Keep the prior wait_for task/context isolation
+                                    # while distinguishing our own deadline.
+                                    task = asyncio.create_task(
+                                        self._execute_pipeline(event, handler)
+                                    )
+                                    await task
                             except TimeoutError:
+                                if not deadline.expired():
+                                    raise
                                 handler_name = getattr(
                                     handler, "__name__", str(handler)
                                 )
@@ -291,19 +298,16 @@ class HandlerDispatchMixin:
                                 ) from None
                         else:
                             await self._execute_pipeline(event, handler)
-                        await self._emit_event_handled(event, handler)
-                        return
                     except asyncio.CancelledError:
                         raise
                     except Exception as e:  # noqa: BLE001 — retry logic; catches any handler failure to decide whether to retry
                         if attempt < max_retries:
                             logger.info(
-                                "Handler %s failed (attempt %d/%d), retrying in %.1fs: %s",
-                                getattr(handler, "__name__", str(handler)),
-                                attempt + 1,
-                                max_retries + 1,
-                                retry_delay,
-                                e,
+                                "event_handler.retrying",
+                                attempt=attempt + 1,
+                                max_attempts=max_retries + 1,
+                                delay_seconds=retry_delay,
+                                error_type=type(e).__name__,
                             )
                             await asyncio.sleep(retry_delay)
                             retry_delay *= 2
@@ -315,6 +319,11 @@ class HandlerDispatchMixin:
                                 error=str(e),
                                 cause=e,
                             ) from e
+                    else:
+                        # A completion hook runs after the handler has succeeded;
+                        # retrying the handler on a hook failure repeats effects.
+                        await self._emit_event_handled(event, handler)
+                        return
         except Exception as exc:  # noqa: BLE001 — observability catch; records span status then re-raises
             if span:
                 span.record_exception(exc)

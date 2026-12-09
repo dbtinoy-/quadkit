@@ -27,7 +27,7 @@ try:
     _S3_AVAILABLE = True
 except ImportError:
     _S3_AVAILABLE = False
-    S3Driver = None  # type: ignore[misc,assignment]
+    S3Driver = None  # type: ignore[misc,assignment]  # shape mypy cannot express for this construct
 
 try:
     from quadkit.storage.backends.gcs import GCSDriver
@@ -35,7 +35,7 @@ try:
     _GCS_AVAILABLE = True
 except ImportError:
     _GCS_AVAILABLE = False
-    GCSDriver = None  # type: ignore[misc,assignment]
+    GCSDriver = None  # type: ignore[misc,assignment]  # shape mypy cannot express for this construct
 
 try:
     from quadkit.storage.backends.azure import AzureDriver
@@ -43,7 +43,7 @@ try:
     _AZURE_AVAILABLE = True
 except ImportError:
     _AZURE_AVAILABLE = False
-    AzureDriver = None  # type: ignore[misc,assignment]
+    AzureDriver = None  # type: ignore[misc,assignment]  # shape mypy cannot express for this construct
 
 from quadkit.primitives.registry import BackendRegistry as _CoreBackendRegistry
 
@@ -53,7 +53,7 @@ DriverFactory = Callable[[Any], BlobStoreProtocol]
 
 def _create_memory(config: Any) -> BlobStoreProtocol:
     """Factory: in-memory driver (testing / ephemeral use)."""
-    return MemoryDriver()
+    return MemoryDriver(service_config=getattr(config, "service", None))
 
 
 def _cfg_val(cfg: Any, key: str, default: Any) -> Any:
@@ -69,6 +69,11 @@ def _create_local(config: Any) -> BlobStoreProtocol:
     return LocalDriver(
         root_dir=_cfg_val(local_cfg, "root_dir", storage_const.DEFAULT_LOCAL_ROOT_DIR),
         base_url=_cfg_val(local_cfg, "base_url", storage_const.DEFAULT_LOCAL_BASE_URL),
+        # ``StorageConfig.service`` carries the upload policy. Every driver
+        # built here gets it, which is what turns the documented
+        # ``max_file_size_mb`` / ``allowed_mime_types`` fields into enforcement
+        # instead of decoration.
+        service_config=getattr(config, "service", None),
     )
 
 
@@ -92,6 +97,7 @@ def _create_s3(config: Any) -> BlobStoreProtocol:
         secret_key=raw_secret_key.get_secret_value() if raw_secret_key else None,
         endpoint_url=getattr(s3_cfg, "endpoint_url", None),
         public_url=getattr(s3_cfg, "public_url", None),
+        service_config=getattr(config, "service", None),
     )
 
 
@@ -122,6 +128,7 @@ def _create_r2(config: Any) -> BlobStoreProtocol:
         secret_key=raw_secret_key.get_secret_value() if raw_secret_key else None,
         endpoint_url=endpoint_url,
         public_url=getattr(r2_cfg, "public_url", None),
+        service_config=getattr(config, "service", None),
     )
 
 
@@ -140,6 +147,7 @@ def _create_gcs(config: Any) -> BlobStoreProtocol:
         bucket=bucket,
         project_id=getattr(gcs_cfg, "project_id", None),
         credentials_path=getattr(gcs_cfg, "credentials_path", None),
+        service_config=getattr(config, "service", None),
     )
 
 
@@ -171,6 +179,7 @@ def _create_azure(config: Any) -> BlobStoreProtocol:
         account_name=account_name,
         account_key=raw_key,
         container=container,
+        service_config=getattr(config, "service", None),
     )
 
 
@@ -206,7 +215,7 @@ class DriverRegistry(_CoreBackendRegistry):
         for driver_type, factory in _DEFAULT_FACTORIES.items():
             super().register(driver_type, factory)
 
-    def register(self, driver_type: str, factory: DriverFactory) -> None:  # type: ignore[override]
+    def register(self, driver_type: str, factory: DriverFactory) -> None:  # type: ignore[override]  # overrides a base signature deliberately; the narrowing is the point
         """Register a custom driver factory.
 
         Overwrites any existing factory registered under *driver_type*.

@@ -369,7 +369,7 @@ class BaseURLHTTPClient:
                 f"BaseURLHTTPClient '{self._name}': connection pool session is None."
             )
         await http_client._assert_url_safe(full_url)
-        async with pool.session.request(  # type: ignore[attr-defined]
+        async with pool.session.request(  # type: ignore[attr-defined]  # reaching a private attribute the runtime has but the stubs omit
             method, full_url, headers=merged_headers, **kwargs
         ) as resp:
             yield StreamContext(resp)

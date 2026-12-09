@@ -87,7 +87,9 @@ class SecretRotationScheduler:
         try:
             self._secret_store.get_secret(name)
         except (OSError, ConnectionError, RuntimeError, ValueError, KeyError) as e:
-            logger.warning("secret_check_failed", secret_name=name, error=str(e))
+            logger.warning(
+                "secret_check_failed", secret_name=name, error_type=type(e).__name__
+            )
             return SecretRotationResult(
                 secret_name=name,
                 rotation_needed=False,

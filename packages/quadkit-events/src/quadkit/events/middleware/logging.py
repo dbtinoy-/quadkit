@@ -36,8 +36,8 @@ class LoggingMiddleware(AbstractMiddleware[Message, Any]):
     def __init__(
         self,
         logger: Logger | None = None,
-        log_level: int = INFO,  # type: ignore[assignment]
-        error_log_level: int = ERROR,  # type: ignore[assignment]
+        log_level: int | str = INFO,
+        error_log_level: int | str = ERROR,
         include_message_data: bool = False,
         message_data_max_length: int = 200,
     ):
@@ -113,7 +113,6 @@ class LoggingMiddleware(AbstractMiddleware[Message, Any]):
                     "error_type": type(e).__name__,
                     "error_message": str(e),
                 },
-                exc_info=True,
             )
 
             raise

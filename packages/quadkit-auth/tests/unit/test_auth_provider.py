@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -311,3 +311,112 @@ class TestAuthenticationProviderSecretGuard:
         secret = provider.token_manager._key_store.keys["default"].get_secret_value()
         assert secret
         assert len(secret) >= 32
+
+
+class TestAuthBundleProviderSecureDefaults:
+    @staticmethod
+    def _prod_config():
+        from quadkit.auth.config import AuthConfig, JWTConfig
+        from quadkit.contracts.core.config import Environment
+
+        return AuthConfig(
+            env=Environment.PRODUCTION,
+            secret_key="prod-secret-key-0123456789abcdef0123456789abcdef",
+            token=JWTConfig(
+                secret_key="prod-jwt-secret-0123456789abcdef0123456789abcdef",
+                required_audience="quadkit-test",
+            ),
+        )
+
+    def test_boot_rejects_inmemory_user_store_in_production(self) -> None:
+        from quadkit.auth.storage.token_store import InMemoryUserStore
+        from quadkit.contracts.exceptions import ConfigurationError
+
+        prov = AuthBundleProvider(config=self._prod_config())
+        prov._authn = MagicMock(user_store=InMemoryUserStore())
+        prov._session = MagicMock(_resolved_session_store=None, _session_store=None)
+
+        with pytest.raises(ConfigurationError, match="Ephemeral user store"):
+            prov._enforce_secure_production_defaults()
+
+    def test_boot_rejects_inmemory_session_store_in_production(self) -> None:
+        from quadkit.auth.storage.in_memory_stores import InMemorySessionStore
+        from quadkit.contracts.exceptions import ConfigurationError
+
+        prov = AuthBundleProvider(config=self._prod_config())
+        prov._authn = MagicMock(user_store=object())
+        prov._session = MagicMock(
+            _resolved_session_store=InMemorySessionStore(),
+            _session_store=None,
+        )
+
+        with pytest.raises(ConfigurationError, match="Ephemeral session store"):
+            prov._enforce_secure_production_defaults()
+
+    def test_boot_allows_inmemory_stores_in_development(self) -> None:
+        from quadkit.auth.config import AuthConfig, JWTConfig
+        from quadkit.auth.storage.in_memory_stores import InMemorySessionStore
+        from quadkit.auth.storage.token_store import InMemoryUserStore
+        from quadkit.contracts.core.config import Environment
+
+        config = AuthConfig(
+            env=Environment.DEVELOPMENT,
+            secret_key="dev-secret-key-0123456789abcdef0123456789abcdef",
+            token=JWTConfig(
+                secret_key="dev-jwt-secret-0123456789abcdef0123456789abcdef",
+            ),
+        )
+        prov = AuthBundleProvider(config=config)
+        prov._authn = MagicMock(user_store=InMemoryUserStore())
+        prov._session = MagicMock(
+            _resolved_session_store=InMemorySessionStore(),
+            _session_store=None,
+        )
+
+        prov._enforce_secure_production_defaults()
+
+    @pytest.mark.asyncio
+    async def test_boot_rejects_ephemeral_session_store_in_production(self) -> None:
+        """Boot integration: strict env fail-fast runs through provider boot."""
+        from quadkit.auth.storage.in_memory_stores import InMemorySessionStore
+        from quadkit.contracts.exceptions import ConfigurationError
+
+        prov = AuthBundleProvider(config=self._prod_config())
+        # Minimal no-op subproviders so boot reaches strict-env guard.
+        noop = AsyncMock()
+        noop.boot = AsyncMock()
+        prov._sub_providers = [noop]
+        prov._token = None
+        prov._authn = MagicMock(user_store=object())
+        prov._session = MagicMock(
+            _resolved_session_store=InMemorySessionStore(),
+            _session_store=None,
+        )
+        container = AsyncMock()
+        container.resolve_optional = AsyncMock(return_value=None)
+
+        with pytest.raises(ConfigurationError, match="Ephemeral session store"):
+            await prov.boot(container)
+
+        noop.boot.assert_awaited_once_with(container)
+
+    @pytest.mark.asyncio
+    async def test_boot_rejects_ephemeral_user_store_in_production(self) -> None:
+        """Boot integration: strict env fail-fast runs through provider boot."""
+        from quadkit.auth.storage.token_store import InMemoryUserStore
+        from quadkit.contracts.exceptions import ConfigurationError
+
+        prov = AuthBundleProvider(config=self._prod_config())
+        noop = AsyncMock()
+        noop.boot = AsyncMock()
+        prov._sub_providers = [noop]
+        prov._token = None
+        prov._authn = MagicMock(user_store=InMemoryUserStore())
+        prov._session = MagicMock(_resolved_session_store=None, _session_store=None)
+        container = AsyncMock()
+        container.resolve_optional = AsyncMock(return_value=None)
+
+        with pytest.raises(ConfigurationError, match="Ephemeral user store"):
+            await prov.boot(container)
+
+        noop.boot.assert_awaited_once_with(container)

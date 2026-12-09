@@ -107,4 +107,4 @@ class DBMetricsExporter:
             params = [name, metric_type, labels_payload, float(value)]
             await self._db.execute_query(sql, params)
         except Exception:  # pragma: no cover - defensive # noqa: BLE001 — metric export must never raise into the app
-            logger.exception("Failed to write metric to DB")
+            logger.error("Failed to write metric to DB")

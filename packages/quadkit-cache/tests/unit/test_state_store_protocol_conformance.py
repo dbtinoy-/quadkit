@@ -119,7 +119,8 @@ class TestMemoryStateStoreContract:
     @pytest.mark.asyncio
     async def test_expire_on_expired_key_returns_false_and_reaps(self) -> None:
         store = MemoryStateStore()
-        await store.set("k", "v", ttl=-1)  # already in the past
+        await store.set("k", "v", ttl=1)
+        store._data["k"]["expires_at"] = 0  # already in the past
         assert await store.expire("k", 30) is False
         assert await store.get("k") is None
 

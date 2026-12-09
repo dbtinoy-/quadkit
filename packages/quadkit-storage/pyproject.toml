@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-storage"
-version = "0.0.50"
+version = "0.0.60"
 description = "Unified blob storage abstraction for Quadkit Framework - S3, GCS, Azure Blob, and local filesystem"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -34,23 +34,25 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "quadkit>=0.0.2",
-    "quadkit-contracts>=0.0.2",
+    "quadkit>=0.0.60",
+    "quadkit-contracts>=0.0.60",
     "python-magic>=0.4.27",
     "aiofiles>=23.0.0",
-    "jinja2>=3.1.0",
 ]
 authors = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 maintainers = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 
 [project.license]
 text = "Apache-2.0"
 
 [project.optional-dependencies]
+codegen = [
+    "jinja2>=3.1.0,<4",
+]
 aws = [
     "aiobotocore>=2.0.0",
     "types-aiobotocore[s3]>=2.0.0",
@@ -62,7 +64,7 @@ azure = [
     "azure-storage-blob>=12.0.0",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -78,7 +80,7 @@ all = [
     "types-aiobotocore[s3]>=2.0.0",
     "gcloud-aio-storage>=9.0.0",
     "azure-storage-blob>=12.0.0",
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -108,7 +110,7 @@ dev = [
     "mypy>=1.0.0",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -182,6 +184,8 @@ markers = [
 ]
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed"]
 packages = [
     "src/quadkit",
 ]

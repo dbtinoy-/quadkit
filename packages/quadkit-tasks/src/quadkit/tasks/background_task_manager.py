@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable
+import inspect
+import math
 from typing import TypeVar
 
 from quadkit.contracts.infra.tasks import TaskManagerProtocol
@@ -38,8 +40,9 @@ class BackgroundTaskManager(TaskManagerProtocol):
     """Tracks and shuts down background asyncio tasks.
 
     Implements :class:`~quadkit.contracts.infra.tasks.TaskManagerProtocol`.
-    Inject as a ``singleton`` from any DI provider.  Call ``shutdown()``
-    during application stop to cancel all in-flight tasks.
+    Inject as a ``singleton`` from any DI provider. Call ``shutdown()``
+    during application stop to close admission and cancel in-flight tasks.
+    The manager cannot be restarted after shutdown.
 
     Example::
 
@@ -51,6 +54,8 @@ class BackgroundTaskManager(TaskManagerProtocol):
 
     def __init__(self) -> None:
         self._tasks: set[asyncio.Task[object]] = set()
+        self._closed = False
+        self._shutdown_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------
     # Public API
@@ -63,77 +68,115 @@ class BackgroundTaskManager(TaskManagerProtocol):
         ``done_callback`` so completed tasks don't accumulate.
 
         Args:
-            coro: Any awaitable to wrap in a task.
+            coro: Awaitable to wrap. Do not reuse a coroutine owned by another task.
 
         Returns:
             The created :class:`asyncio.Task`.
         """
-        task: asyncio.Task[T] = asyncio.create_task(coro)  # type: ignore[arg-type]
-        self._register(task)
-        return task
+        return self._track(coro)
 
     def track_named(self, name: str, coro: Awaitable[T]) -> asyncio.Task[T]:
-        """Like :meth:`track` but attach a local asyncio task name.
+        """Schedule an awaitable with a task name, omitted from logs."""
+        return self._track(coro, name=name)
 
-        The name is available through the returned task's introspection API,
-        but is deliberately omitted from operational logs.
+    def _track(
+        self, awaitable: Awaitable[T], *, name: str | None = None
+    ) -> asyncio.Task[T]:
+        if self._closed:
+            # Close a freshly supplied coroutine to avoid an unawaited-coroutine
+            # warning. Futures and other awaitables remain owned by the caller.
+            if (
+                inspect.iscoroutine(awaitable)
+                and inspect.getcoroutinestate(awaitable) == inspect.CORO_CREATED
+            ):
+                awaitable.close()
+            raise RuntimeError("background task manager is shut down")
 
-        Args:
-            name: Label surfaced in observability/log output.
-            coro: Any awaitable to wrap in a task.
+        async def await_value() -> T:
+            return await awaitable
 
-        Returns:
-            The created :class:`asyncio.Task`.
-        """
-        task: asyncio.Task[T] = asyncio.create_task(coro, name=name)  # type: ignore[arg-type]
+        if inspect.iscoroutine(awaitable):
+            task: asyncio.Task[T] = asyncio.create_task(awaitable, name=name)
+        else:
+            task = asyncio.create_task(await_value(), name=name)
         self._register(task)
         return task
 
     @property
     def pending_count(self) -> int:
         """Number of tasks that have not yet completed."""
-        return len(self._tasks)
+        return sum(not task.done() for task in self._tasks)
 
     async def shutdown(self, timeout: float = 30.0) -> None:
         """Cancel all pending tracked tasks and await them.
 
-        After cancellation each task is given up to *timeout* seconds
-        collectively to finish (honour CancelledError and finalise any
-        ``finally`` blocks). A count-only warning is emitted if any tasks
-        remain; task names are never logged.
+        Admission closes permanently when shutdown starts. Concurrent shutdown
+        calls serialize within their own timeout. Tasks that ignore cancellation
+        can continue after a timeout; later shutdown calls may cancel them again.
+        Managed tasks cannot shut down their own manager. A count-only warning
+        is emitted if tasks remain; task names are never logged.
 
         Args:
-            timeout: Seconds to wait for all tasks to finish after
-                cancellation.  Default 30 seconds.
+            timeout: Total seconds for lock acquisition and task completion.
+                Default 30 seconds.
         """
-        pending = list(self._tasks)
-        if not pending:
-            logger.debug("background_task_manager.shutdown_noop")
-            return
+        if type(timeout) not in (int, float) or timeout < 0:
+            raise ValueError("timeout must be a finite nonnegative number")
+        try:
+            finite = math.isfinite(timeout)
+        except OverflowError:
+            finite = False
+        if not finite:
+            raise ValueError("timeout must be a finite nonnegative number")
+        if asyncio.current_task() in self._tasks:
+            raise RuntimeError("a managed task cannot shut down its own manager")
 
-        logger.info(
-            "background_task_manager.shutdown_start",
-            pending=len(pending),
-        )
+        # Close admission before waiting for the lock, even if another caller
+        # is already shutting down. No await separates this from registration.
+        self._closed = True
+        deadline = asyncio.get_running_loop().time() + timeout
+        acquired = False
+        try:
+            if self._shutdown_lock.locked():
+                try:
+                    async with asyncio.timeout(timeout):
+                        await self._shutdown_lock.acquire()
+                        acquired = True
+                except TimeoutError:
+                    logger.warning(
+                        "background_task_manager.shutdown_timeout",
+                        timed_out=self.pending_count,
+                        timeout=timeout,
+                    )
+                    return
+            else:
+                await self._shutdown_lock.acquire()
+                acquired = True
 
-        for task in pending:
-            if not task.done():
+            pending = [task for task in self._tasks if not task.done()]
+            if not pending:
+                logger.debug("background_task_manager.shutdown_noop")
+                return
+
+            logger.info("background_task_manager.shutdown_start", pending=len(pending))
+            for task in pending:
                 task.cancel()
-
-        done, still_running = await asyncio.wait(pending, timeout=timeout)
-
-        if still_running:
-            logger.warning(
-                "background_task_manager.shutdown_timeout",
+            remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+            done, still_running = await asyncio.wait(pending, timeout=remaining)
+            if still_running:
+                logger.warning(
+                    "background_task_manager.shutdown_timeout",
+                    timed_out=len(still_running),
+                    timeout=timeout,
+                )
+            logger.info(
+                "background_task_manager.shutdown_complete",
+                completed=len(done),
                 timed_out=len(still_running),
-                timeout=timeout,
             )
-
-        logger.info(
-            "background_task_manager.shutdown_complete",
-            cancelled=len(done),
-            timed_out=len(still_running),
-        )
+        finally:
+            if acquired:
+                self._shutdown_lock.release()
 
     # ------------------------------------------------------------------
     # Internal

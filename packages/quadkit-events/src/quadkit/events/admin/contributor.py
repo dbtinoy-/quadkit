@@ -5,7 +5,7 @@ dead-letter widgets into the Quadkit admin dashboard.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from quadkit.contracts.admin.contributor import BaseAdminContributor
 from quadkit.contracts.admin.errors import AdminError, WidgetNotFoundError
@@ -166,7 +166,8 @@ class EventsAdminContributor(BaseAdminContributor):
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
-                "events_contributor.throughput_handler_unavailable", error=str(exc)
+                "events_contributor.throughput_handler_unavailable",
+                error_type=type(exc).__name__,
             )
             self._throughput_handler = None
 
@@ -176,7 +177,8 @@ class EventsAdminContributor(BaseAdminContributor):
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
-                "events_contributor.dead_letter_handler_unavailable", error=str(exc)
+                "events_contributor.dead_letter_handler_unavailable",
+                error_type=type(exc).__name__,
             )
             self._dead_letter_handler = None
 
@@ -184,7 +186,8 @@ class EventsAdminContributor(BaseAdminContributor):
             self._live_events_handler = await container.resolve(LiveEventsWidgetHandler)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
-                "events_contributor.live_events_handler_unavailable", error=str(exc)
+                "events_contributor.live_events_handler_unavailable",
+                error_type=type(exc).__name__,
             )
             self._live_events_handler = None
 
@@ -279,7 +282,11 @@ class EventsAdminContributor(BaseAdminContributor):
             handler = None
 
         if handler is None:
-            return Err(WidgetNotFoundError(self.name, widget_name))  # type: ignore[arg-type]
+            result: Result[WidgetViewModel, AdminError] = cast(
+                "Result[WidgetViewModel, AdminError]",
+                Err(WidgetNotFoundError(self.name, widget_name)),
+            )
+            return result
 
         data_result = await handler.get_data(params)
         if data_result.is_err():

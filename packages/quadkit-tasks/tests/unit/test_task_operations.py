@@ -233,13 +233,6 @@ class TestEnqueueAndScheduling:
         assert await p.enqueue_job(job) == "job-1"
         assert p.queue.enqueued == [job]
 
-    @pytest.mark.asyncio
-    async def test_internal_enqueue_delegates(self) -> None:  # noqa: D102
-        p = _provider()
-        job = _job()
-        await p._enqueue_job(job)
-        assert p.queue.enqueued == [job]
-
     def test_schedule_job_sync_delegates(self) -> None:  # noqa: D102
         sched = _FakeScheduler()
         p = _provider(scheduler=sched)

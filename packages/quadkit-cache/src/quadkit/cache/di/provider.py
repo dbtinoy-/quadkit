@@ -177,7 +177,7 @@ class CacheProvider(
                 if close_fn is not None:
                     await close_fn()
             except Exception:  # noqa: BLE001 — every service/backend must be closed, even if some fail
-                logger.exception("Error closing cache service")
+                logger.error("Error closing cache service")
 
         # Shutdown backends
         for backend in self._backends.values():
@@ -186,7 +186,7 @@ class CacheProvider(
                 if close_fn is not None:
                     await close_fn()
             except Exception:  # noqa: BLE001 — every service/backend must be closed, even if some fail
-                logger.exception("Error closing cache backend")
+                logger.error("Error closing cache backend")
 
         # Clear references
         self._services.clear()

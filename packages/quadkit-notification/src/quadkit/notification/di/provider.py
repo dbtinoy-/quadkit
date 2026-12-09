@@ -31,7 +31,7 @@ logger = get_logger(__name__)
 try:
     from quadkit.notification.backends.sms.twilio import TwilioSMS
 except ImportError:
-    TwilioSMS = None  # type: ignore[assignment,misc]
+    TwilioSMS = None  # type: ignore[assignment,misc]  # runtime-swappable slot whose static type is fixed
 
 
 class NotificationProvider(Provider):
@@ -158,7 +158,9 @@ class NotificationProvider(Provider):
         for (name, _), result in zip(all_services, results, strict=True):
             if isinstance(result, Exception):
                 logger.warning(
-                    "notification_boot_unhealthy", backend=name, error=str(result)
+                    "notification_boot_unhealthy",
+                    backend=name,
+                    error_type=type(result).__name__,
                 )
 
     async def shutdown(self) -> None:

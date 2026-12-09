@@ -53,7 +53,7 @@ class AnthropicClient(AbstractLLMClient):
     - Automatic retry and error handling
 
     Example:
-        >>> from the optional provider module import ClientConfig
+        >>> from quadkit.ai import ClientConfig
         >>> config = ClientConfig(provider="anthropic", model="claude-3-sonnet-20240229")
         >>> client = AnthropicClient(config)
         >>> completion = await client.complete([

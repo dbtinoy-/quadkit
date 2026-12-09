@@ -93,7 +93,7 @@ class HealthCheckRegistry(Registry[str, HealthCheck]):
                 duration_ms=(time.time() - start) * 1000,
             ).to_dict()
         except Exception as e:  # noqa: BLE001 — any check failure is UNHEALTHY, never a raw raise
-            logger.exception("Health check %s error", name)
+            logger.error("Health check %s error", name, error_type=type(e).__name__)
             result = HealthCheckResult(
                 component=name,
                 status=HealthStatus.UNHEALTHY,

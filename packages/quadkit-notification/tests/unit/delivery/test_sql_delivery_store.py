@@ -280,3 +280,28 @@ def test_sql_delivery_invalid_timestamp_fallback_is_preserved(timestamp) -> None
         )
     assert record.created_at == clock_impl.current
     assert record.retry_after is None
+
+
+@pytest.mark.asyncio
+async def test_sql_delivery_store_dedupes_by_idempotency_key(store) -> None:
+    """Same idempotency key returns the same delivery id without duplicate rows."""
+    msg1 = DeliveryMessage(
+        channel="email",
+        recipient="a@example.com",
+        subject="Hello",
+        body="World",
+        idempotency_key="dedupe-key",
+    )
+    msg2 = DeliveryMessage(
+        channel="email",
+        recipient="a@example.com",
+        subject="Hello",
+        body="World",
+        idempotency_key="dedupe-key",
+    )
+    id1 = await store.create_pending(msg1)
+    id2 = await store.create_pending(msg2)
+    assert id1 == id2
+    due = await store.due_deliveries()
+    assert len([r for r in due if r.delivery_id == id1]) == 1
+    assert due[0].message.idempotency_key == "dedupe-key"

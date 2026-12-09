@@ -423,6 +423,10 @@ class AuthConfig(BaseConfig):
 
     name: str = "auth"
     enabled: bool = True
+    test_stub: bool = Field(
+        default=False,
+        description="Marks config as a test-only stub. Rejected in production/staging.",
+    )
     env: Environment | None = Field(None, description="Deployment environment")
     users: list[AuthUserConfig] = Field(
         default_factory=list,
@@ -487,9 +491,15 @@ class AuthConfig(BaseConfig):
 
     @model_validator(mode="after")
     def validate_security(self) -> AuthConfig:
-        """Ensure secure settings in production."""
+        """Ensure secure settings in production/staging."""
         env = self.environment
         insecure_defaults = ("change-me", "your-secret-key", "secret", "password")
+
+        if self.test_stub and env in {Environment.PRODUCTION, Environment.STAGING}:
+            raise ValueError(
+                "CRITICAL SECURITY ERROR: AuthConfig.test_stub is for tests only "
+                "and cannot be used in PRODUCTION/STAGING."
+            )
 
         if env == Environment.PRODUCTION:
             if self.secret_key.lower() in insecure_defaults:

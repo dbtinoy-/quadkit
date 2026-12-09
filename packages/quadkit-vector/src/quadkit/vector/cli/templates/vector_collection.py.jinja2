@@ -1,0 +1,91 @@
+"""{{ collection_name }} vector collection.
+
+Schema (dimension + distance metric) plus lifecycle: ``ensure_exists``
+provisions the collection, ``upsert`` writes documents.
+
+Both methods run as emitted, against the protocols quadkit publishes:
+
+* ``ensure_exists`` needs collection management, which only the
+  infrastructure protocol carries (``VectorStoreProtocol.collection_exists``
+  + ``create_collection``).
+* ``upsert`` takes documents. The handle the generated application registers
+  is the AI-layer ``DocumentVectorStoreProtocol`` (the vector verb's adapter,
+  whose ``add`` embeds and stores); the infrastructure ``VectorStoreProtocol``
+  is accepted too, through ``VectorCollectionProtocol.upsert``.
+
+Nothing in this module calls either method — the application does. A
+retriever over a collection nothing writes to searches an empty store, and
+an empty answer is indistinguishable from no match. Wire ``upsert`` behind
+the route that accepts documents.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from quadkit.contracts.ai.vector import DocumentProtocol, DocumentVectorStoreProtocol
+from quadkit.contracts.core.result import Result
+from quadkit.contracts.data.vector.enums import DistanceMetric
+from quadkit.contracts.data.vector.exceptions import VectorError
+from quadkit.contracts.data.vector.protocols import (
+    VectorCollectionProtocol,
+    VectorStoreProtocol,
+)
+from quadkit.contracts.data.vector.types import (
+    CollectionConfig,
+    UpsertResult,
+    VectorRecord,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class {{ collection_name }}Collection:
+    """Definition of the ``{{ collection_name_snake }}`` vector collection."""
+
+    name = "{{ collection_name_snake }}"
+    dimension = 1536
+    metric = "cosine"
+
+    async def ensure_exists(self, store: VectorStoreProtocol) -> None:
+        """Create the collection on *store* when missing.
+
+        Args:
+            store: A ``VectorStoreProtocol`` implementation resolved from
+                the container — the infrastructure handle, not the document
+                adapter.
+        """
+        if await store.collection_exists(self.name):
+            return
+        await store.create_collection(
+            CollectionConfig(
+                name=self.name,
+                dimension=self.dimension,
+                distance_metric=DistanceMetric.COSINE,
+            )
+        )
+
+    async def upsert(
+        self,
+        store: VectorStoreProtocol | DocumentVectorStoreProtocol,
+        documents: list[VectorRecord] | list[DocumentProtocol],
+    ) -> UpsertResult | Result[list[str], VectorError]:
+        """Write *documents* to this collection.
+
+        Args:
+            store: Either handle the application resolved from its
+                container. The document adapter is detected by the collection
+                administration only the infrastructure store carries.
+            documents: Rows to write, in the matching shape — ``VectorRecord``
+                rows for the infrastructure store, ``DocumentProtocol``
+                documents for the adapter (which embeds them, or honours a
+                pre-computed ``embedding``).
+
+        Returns:
+            ``Result[list[str], VectorError]`` with the stored ids from the
+            document adapter, or ``UpsertResult`` from the infrastructure
+            store.
+        """
+        if not hasattr(store, "collection_exists"):
+            return await store.add(documents)  # type: ignore[union-attr]
+        collection: VectorCollectionProtocol = await store.get_collection(self.name)
+        return await collection.upsert(documents)  # type: ignore[arg-type]

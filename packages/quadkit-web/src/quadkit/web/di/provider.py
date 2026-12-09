@@ -433,7 +433,9 @@ class WebProvider(Provider):
             app.state.exception_filters = []
         app.state.exception_filters.append(default_filter)
 
-        # 5. Global Exception Handlers
+        # 7. Global exception handlers. (The list above runs 1-6; this was
+        # numbered "5" as well, so the sequence gave no clue what order the
+        # phases actually run in -- which is the one thing it exists to show.)
         from quadkit.web.exceptions import DependencyResolutionError
 
         app.add_exception_handler(
@@ -453,11 +455,32 @@ class WebProvider(Provider):
     def _dependency_resolution_handler(
         self, request: Any, exc: Exception
     ) -> JSONResponse:
+        """Render a 500 for an unresolvable controller parameter.
+
+        ``DependencyResolutionError``'s message names the parameter and the
+        service type, which is fine for an operator and useless to an
+        attacker — but the handler is registered on the class, so it also
+        catches subclasses and any error raised while resolving. A 5xx body
+        therefore follows the same rule as
+        :meth:`ProblemDetail.from_exception`: the message only in debug mode,
+        the stable code and the service scope either way.
+
+        Args:
+            request: Current HTTP request (unused).
+            exc: The dependency-resolution failure.
+
+        Returns:
+            A JSON 500 response.
+        """
+        from quadkit.logging.debug import is_debug_mode
+
+        details = getattr(exc, "details", {}) or {}
+        message = str(exc) if is_debug_mode() else "An unexpected error occurred"
         return JSONResponse(
             {
                 "error": "dependency_resolution_error",
-                "message": str(exc),
-                "details": getattr(exc, "details", {}),
+                "message": message,
+                "details": details,
             },
             status_code=500,
         )

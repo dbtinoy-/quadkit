@@ -32,7 +32,7 @@ class CacheStatsPage:
             latency = int(health.duration_ms)
             details = health.details or {}
             metrics = details.get("metrics", {}) if isinstance(details, dict) else {}
-        except Exception:
+        except Exception:  # noqa: BLE001 — an unreachable cache renders as unhealthy rather than failing the page
             healthy = False
             latency = 0
             metrics = {}

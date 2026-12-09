@@ -21,7 +21,7 @@ import functools
 from typing import TYPE_CHECKING, Any, ParamSpec, cast
 
 from quadkit import hashing
-from quadkit.events.decorators.idempotency_cache import IdempotencyCache
+from quadkit.events.decorators.idempotency_cache import IdempotencyCache, _validate_ttl
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -70,6 +70,8 @@ def idempotent(
             return await payment_service.process(command)
         ```
     """
+
+    validated_ttl = _validate_ttl(ttl)
 
     def decorator(func: Callable[P, Any]) -> Callable[P, Any]:
         effective_cache = cache if cache is not None else IdempotencyCache()
@@ -121,7 +123,7 @@ def idempotent(
 
             # Execute and cache
             result = await cast("Any", func)(*args, **kwargs)
-            effective_cache.set(cache_key, result, ttl=float(ttl))
+            effective_cache.set(cache_key, result, ttl=validated_ttl)
 
             return result
 
@@ -166,7 +168,7 @@ def idempotent(
                 return cached
 
             result = func(*args, **kwargs)
-            effective_cache.set(cache_key, result, ttl=float(ttl))
+            effective_cache.set(cache_key, result, ttl=validated_ttl)
 
             return result
 

@@ -3,7 +3,8 @@
 Provides a module-level ``app`` ASGI instance so that a minimal API can be
 built in 6 lines::
 
-    from quadkit.web import app, get, singleton
+    from quadkit.web import app, get
+    from quadkit.web.quickstart import singleton
 
     @singleton
     class UserRepo:
@@ -69,7 +70,8 @@ def singleton(cls: type[T]) -> type[T]:
 
     Example::
 
-        from quadkit.web import app, get, singleton
+        from quadkit.web import app, get
+        from quadkit.web.quickstart import singleton
 
         @singleton
         class UserRepo:
@@ -100,7 +102,8 @@ def injectable(cls: type[T]) -> type[T]:
 
     Example::
 
-        from quadkit.web import app, get, injectable
+        from quadkit.web import app, get
+        from quadkit.web.quickstart import injectable
         from quadkit.logging import get_logger
 
         logger = get_logger(__name__)

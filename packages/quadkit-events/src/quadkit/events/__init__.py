@@ -159,8 +159,13 @@ if TYPE_CHECKING:
         HAS_MONGODB,
         HAS_POSTGRES,
         HAS_SQLITE,
+        InstalledPublicationSchema,
+        PostgresEventPublication,
         PostgresEventStore,
+        PostgresPublishedEventStore,
         PostgresSnapshotStore,
+        PublicationAudit,
+        install_publication_schema,
     )
     from quadkit.events.stores.base import (
         AbstractEventStore,
@@ -170,7 +175,27 @@ if TYPE_CHECKING:
         InMemoryEventStore,
         InMemorySnapshotStore,
     )
+    from quadkit.events.stores.mongodb.atomic_state import MongoAtomicStringState
+    from quadkit.events.stores.mongodb.retained_feed import (
+        MongoRetainedFeed,
+        MongoRetainedPage,
+    )
+    from quadkit.events.stores.mongodb.retained_projection import (
+        MongoProjectionSnapshot,
+        MongoProjectionStep,
+        MongoRetainedProjection,
+    )
     from quadkit.events.stores.redis import RedisEventStore
+    from quadkit.events.stores.redis_atomic import AtomicRedisEventStore
+    from quadkit.events.stores.redis_projection import (
+        RedisProjectionSnapshot,
+        RedisProjectionStep,
+        RedisRetainedProjection,
+    )
+    from quadkit.events.stores.redis_retained import (
+        RedisRetainedFeed,
+        RedisRetainedPage,
+    )
     from quadkit.events.stores.snapshot import SnapshotManager
     from quadkit.events.types import (
         AggregateStatus,
@@ -204,13 +229,10 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     # Buses (concrete implementations — primary names for test/runtime use)
     "CommandBusProtocol": ("quadkit.contracts.events", "CommandBusProtocol"),
     "CommandBusImpl": ("quadkit.events.buses.command", "CommandBusImpl"),
-    "CommandBus": ("quadkit.contracts", "CommandBusProtocol"),
     "EventBusProtocol": ("quadkit.contracts.events", "EventBusProtocol"),
     "EventBusImpl": ("quadkit.events.buses.event", "EventBusImpl"),
-    "EventBus": ("quadkit.contracts", "EventBusProtocol"),
     "QueryBusProtocol": ("quadkit.contracts.events", "QueryBusProtocol"),
     "QueryBusImpl": ("quadkit.events.buses.query", "QueryBusImpl"),
-    "QueryBus": ("quadkit.contracts", "QueryBusProtocol"),
     "command_handler": ("quadkit.events.decorators.handlers", "command_handler"),
     "event_handler": ("quadkit.events.decorators.handlers", "event_handler"),
     "query_handler": ("quadkit.events.decorators.handlers", "query_handler"),
@@ -223,9 +245,71 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "InMemoryEventStoreConfig": ("quadkit.events.config", "InMemoryEventStoreConfig"),
     "MongoDBEventStoreConfig": ("quadkit.events.config", "MongoDBEventStoreConfig"),
     "PostgresEventStoreConfig": ("quadkit.events.config", "PostgresEventStoreConfig"),
+    "InstalledPublicationSchema": (
+        "quadkit.events.stores.postgres.publication_schema",
+        "InstalledPublicationSchema",
+    ),
+    "install_publication_schema": (
+        "quadkit.events.stores.postgres.publication_schema",
+        "install_publication_schema",
+    ),
+    "PostgresEventPublication": (
+        "quadkit.events.stores.postgres.publication",
+        "PostgresEventPublication",
+    ),
+    "PostgresPublishedEventStore": (
+        "quadkit.events.stores.postgres.published_store",
+        "PostgresPublishedEventStore",
+    ),
+    "PublicationAudit": (
+        "quadkit.events.stores.postgres.publication",
+        "PublicationAudit",
+    ),
     "PostgresEventStore": ("quadkit.events.stores", "PostgresEventStore"),
     "PostgresSnapshotStore": ("quadkit.events.stores", "PostgresSnapshotStore"),
+    "MongoAtomicStringState": (
+        "quadkit.events.stores.mongodb.atomic_state",
+        "MongoAtomicStringState",
+    ),
+    "MongoProjectionSnapshot": (
+        "quadkit.events.stores.mongodb.retained_projection",
+        "MongoProjectionSnapshot",
+    ),
+    "MongoProjectionStep": (
+        "quadkit.events.stores.mongodb.retained_projection",
+        "MongoProjectionStep",
+    ),
+    "MongoRetainedProjection": (
+        "quadkit.events.stores.mongodb.retained_projection",
+        "MongoRetainedProjection",
+    ),
+    "MongoRetainedFeed": (
+        "quadkit.events.stores.mongodb.retained_feed",
+        "MongoRetainedFeed",
+    ),
+    "MongoRetainedPage": (
+        "quadkit.events.stores.mongodb.retained_feed",
+        "MongoRetainedPage",
+    ),
     "RedisEventStore": ("quadkit.events.stores.redis", "RedisEventStore"),
+    "AtomicRedisEventStore": (
+        "quadkit.events.stores.redis_atomic",
+        "AtomicRedisEventStore",
+    ),
+    "RedisProjectionSnapshot": (
+        "quadkit.events.stores.redis_projection",
+        "RedisProjectionSnapshot",
+    ),
+    "RedisProjectionStep": (
+        "quadkit.events.stores.redis_projection",
+        "RedisProjectionStep",
+    ),
+    "RedisRetainedProjection": (
+        "quadkit.events.stores.redis_projection",
+        "RedisRetainedProjection",
+    ),
+    "RedisRetainedFeed": ("quadkit.events.stores.redis_retained", "RedisRetainedFeed"),
+    "RedisRetainedPage": ("quadkit.events.stores.redis_retained", "RedisRetainedPage"),
     "QueryBusConfig": ("quadkit.events.config", "QueryBusConfig"),
     "SnapshotConfig": ("quadkit.events.config", "SnapshotConfig"),
     # Exceptions

@@ -28,7 +28,7 @@ try:
 
     __all__.append("S3Driver")
 except ImportError:
-    S3Driver = _make_unavailable_class(  # type: ignore[assignment,misc]
+    S3Driver = _make_unavailable_class(  # type: ignore[assignment,misc]  # runtime-swappable slot whose static type is fixed
         "S3Driver",
         "pip install aiobotocore",
     )
@@ -38,7 +38,7 @@ try:
 
     __all__.append("GCSDriver")
 except ImportError:
-    GCSDriver = _make_unavailable_class(  # type: ignore[assignment,misc]
+    GCSDriver = _make_unavailable_class(  # type: ignore[assignment,misc]  # runtime-swappable slot whose static type is fixed
         "GCSDriver",
         "pip install google-cloud-storage",
     )
@@ -48,7 +48,7 @@ try:
 
     __all__.append("AzureDriver")
 except ImportError:
-    AzureDriver = _make_unavailable_class(  # type: ignore[assignment,misc]
+    AzureDriver = _make_unavailable_class(  # type: ignore[assignment,misc]  # runtime-swappable slot whose static type is fixed
         "AzureDriver",
         "pip install azure-storage-blob",
     )

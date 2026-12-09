@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from quadkit.ai.mcp._audit import redact_audit_mapping
 from quadkit.contracts.mcp.exceptions import MCPError, MCPPromptError
 from quadkit.logging import (
     get_logger,
@@ -78,28 +79,35 @@ class PromptHandler:
         if arguments is None:
             arguments = {}
 
+        logger.debug(
+            "mcp_get_prompt_start",
+            prompt=name,
+            arg_keys=sorted(arguments.keys()),
+            arguments=redact_audit_mapping(arguments),
+        )
         try:
             prompt = await self._provider.get_prompt(name, arguments)
-            return Ok(prompt)
         except MCPPromptError as exc:
-            return Err(
-                MCPPromptError(
-                    message=f"Failed to get prompt ({type(exc).__name__})",
-                    prompt_name=name,
-                )
-            )
-        except Exception as exc:  # noqa: BLE001 — prompt failures are logged, never raised
             error_type = type(exc).__name__
-            logger.error(
-                "mcp_get_prompt_error",
-                error_type=error_type,
-            )
+            logger.error("mcp_get_prompt_error", prompt=name, error_type=error_type)
             return Err(
                 MCPPromptError(
                     message=f"Failed to get prompt ({error_type})",
                     prompt_name=name,
                 )
             )
+        except Exception as exc:  # noqa: BLE001 — prompt failures are logged, never raised
+            error_type = type(exc).__name__
+            logger.error("mcp_get_prompt_error", prompt=name, error_type=error_type)
+            return Err(
+                MCPPromptError(
+                    message=f"Failed to get prompt ({error_type})",
+                    prompt_name=name,
+                )
+            )
+
+        logger.info("mcp_get_prompt_ok", prompt=name)
+        return Ok(prompt)
 
 
 __all__ = ["PromptHandler"]

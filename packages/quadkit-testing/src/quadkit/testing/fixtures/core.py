@@ -14,7 +14,7 @@ import pytest
 
 pytest_asyncio: Any = None
 try:
-    import pytest_asyncio
+    import pytest_asyncio  # optional dependency fallback
 except ImportError:
     pytest_asyncio = None
 

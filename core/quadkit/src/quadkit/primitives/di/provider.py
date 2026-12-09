@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any, cast
+
 from quadkit.contracts.core.di import (
     ContainerRegistrarProtocol,
     ContainerResolverProtocol,
@@ -67,7 +69,7 @@ class CoreInfrastructureProvider(Provider):
         container.scoped(RequestContext, lambda: get_request_context(context.registry))
         # Bind protocol to implementation
         container.scoped(
-            RequestContextProtocol,  # type: ignore[type-abstract]
+            cast("Any", RequestContextProtocol),
             lambda: get_request_context(context.registry),
         )
         container.singleton(Registry, Registry())

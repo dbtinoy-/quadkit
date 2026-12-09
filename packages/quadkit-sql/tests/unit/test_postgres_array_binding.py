@@ -136,3 +136,19 @@ async def test_postgres_insert_extracts_non_id_pk_after_nullable_omitted_columns
 
     assert res.success is True
     assert res.inserted_id == "guest-uuid-001"
+
+
+@pytest.mark.asyncio
+async def test_postgres_insert_empty_returning_is_zero_rows() -> None:
+    """A trigger can suppress INSERT; no RETURNING row must not become success count 1."""
+    provider = PostgresProvider("postgresql://postgres:@127.0.0.1:5432/testdb")
+    with (
+        patch.object(provider.connection_manager, "get_connection", _fake_get_conn),
+        patch.object(
+            provider.query_executor, "execute_query", AsyncMock(return_value=[])
+        ),
+    ):
+        result = await provider.execute_insert("items", {"name": "example"})
+    assert result.success is True
+    assert result.affected_rows == 0
+    assert result.inserted_id is None

@@ -319,3 +319,31 @@ async def test_connecting_twice_keeps_the_first_connection() -> None:
 
     assert manager.created == 2
     assert manager._connection is not first
+
+
+# ---------------------------------------------------------------------------
+# database_type inference before the driver starts
+# ---------------------------------------------------------------------------
+
+
+def test_database_type_reads_backend_url_before_the_driver_starts() -> None:
+    """``database_type`` infers from ``config.backend.url`` while unstarted.
+
+    The audit SQL store reads ``provider_dialect(db)`` at construction time,
+    which reads ``database_type`` before the database provider has connected.
+    A ``DatabaseConfig`` exposes the connection URL as ``backend.url`` and has
+    no top-level ``url``, so stringifying the config produced a URL with no
+    scheme and ``infer_provider_type_from_url`` raised
+    "Unsupported database scheme".
+    """
+    from quadkit.sql.config import DatabaseConfig
+
+    postgres = DatabaseService(
+        DatabaseConfig.from_url("postgresql+asyncpg://user:secret@db:5432/app")
+    )
+    assert postgres.db_provider is None
+    assert postgres.database_type == "postgres"
+
+    sqlite = DatabaseService(DatabaseConfig.from_url("sqlite:///:memory:"))
+    assert sqlite.db_provider is None
+    assert sqlite.database_type == "sqlite"

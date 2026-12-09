@@ -324,6 +324,6 @@ def _create_scan_provider(
         original_init(self, captured_injectables)
         self.name = f"_scan_{module_name}"
 
-    provider_cls.__init__ = __init__  # type: ignore[misc]
+    type.__setattr__(provider_cls, "__init__", __init__)
 
     return provider_cls

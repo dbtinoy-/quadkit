@@ -33,7 +33,7 @@ from pathlib import Path
 try:
     import tomllib
 except ImportError:  # pragma: no cover - Python < 3.11
-    import tomli as tomllib  # type: ignore[no-redef]
+    import tomli as tomllib  # type: ignore[no-redef]  # conditional import: the stdlib/fallback branch of the same module
 
 #: Package holding cross-cutting components inside the app package.
 SHARED_DIR = "shared"
@@ -49,7 +49,7 @@ MODULES_DIR = "modules"
 #: regeneration answers come from whatever CLI version happens to be
 #: installed, and files move under hand-written imports with no record
 #: of why.
-LAYOUT_VERSION: int = 1
+LAYOUT_VERSION: int = 2
 
 
 @dataclass(frozen=True)
@@ -75,6 +75,9 @@ class ComponentDir:
 COMPONENTS: tuple[ComponentDir, ...] = (
     ComponentDir("admin/actions", "admin/actions", False, ("admin_action",)),
     ComponentDir("admin/resources", "admin/resources", False, ("admin_resource",)),
+    # Agent assembly modules (A0 seams): module-local like commands — an
+    # agent belongs to the context whose services it calls (C8).
+    ComponentDir("agents", "agents", False, ("agent",)),
     # Per-entity attachment: an audit log is written for one entity's table,
     # so it belongs wherever that entity does (the rule `validators` states
     # below). Cross-cutting `shared/` put it where every context could see a
@@ -130,6 +133,12 @@ COMPONENTS: tuple[ComponentDir, ...] = (
     ComponentDir("pipelines", "pipelines", False, ("pipeline",)),
     ComponentDir("policies", "policies", False, ("auth_policy",)),
     ComponentDir("projections", "projections", False, ("projection",)),
+    # Prompt packages (A0 placement; A4 emission, 2026-11-19): the
+    # builder's `prompt` verb now writes template modules here, and the
+    # ``generators`` tuple is this map's authorisation for that verb's
+    # declared output directory (additive entry — no file moves, no
+    # LAYOUT_VERSION bump).
+    ComponentDir("prompts", "prompts", False, ("prompt",)),
     # Superseded by the ``di`` row above; kept (with no generators) so a
     # project that already has ``shared/providers/`` keeps resolving.
     ComponentDir("providers", "providers", True, ()),
@@ -155,9 +164,12 @@ COMPONENTS: tuple[ComponentDir, ...] = (
     # that entity into its module. `quadkit db seed` discovers seeders through
     # the layout rather than a fixed path, so it finds them either way.
     ComponentDir("seeders", "seeders", False, ("seeder",)),
-    ComponentDir("services", "services", False, ("service",)),
+    ComponentDir("services", "services", False, ("service", "crud_service")),
     ComponentDir("storage/backends", "storage/backends", True, ("storage_driver",)),
     ComponentDir("tasks", "tasks", False, ("task",)),
+    # Tool factory modules (A0 seams): module-local like the agents they
+    # serve (C8) — ``agent-tool`` is the CLI generator name.
+    ComponentDir("tools", "tools", False, ("agent-tool",)),
     ComponentDir("tenancy", "tenancy", True, ("tenant_resolver",)),
     # Per-entity rules. They know an entity's fields, so they belong
     # wherever that entity belongs: module-local.
@@ -167,7 +179,11 @@ COMPONENTS: tuple[ComponentDir, ...] = (
     ),
     ComponentDir("webhooks", "webhooks", False, ("webhook",)),
     ComponentDir("websocket", "websocket", False, ("websocket",)),
-    ComponentDir("workflows", "workflows", False, ("workflow_def",)),
+    # Both control-flow kinds write here: `workflow_def` is the zero-engine
+    # step scaffold and `agent_graph` the engine-backed graph (plan 03 §1.1
+    # boundary, plan 05 §5 decision 10 — "one shared src/workflows/
+    # directory"). Ownership is shared, not moved: nothing relocates.
+    ComponentDir("workflows", "workflows", False, ("workflow_def", "agent_graph")),
 )
 
 # Root-level output directories of the generator SDK (no ``src/`` prefix).
@@ -179,6 +195,13 @@ ROOT_DIRS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # resolvable. ``quadkit db seed`` looks here second.
     ("seeds", ("seeder",)),
     ("tests/unit", ("test",)),
+    # A4 emission (playground builder's `eval` verb): the offline eval suite
+    # and its dataset fixtures live beside the generated tests. App-level,
+    # never module-split — module assignment does not move a suite (the
+    # builder's KIND_COMPONENT cross-cutting row says so). Additive root:
+    # no existing project has this directory, so nothing moves and
+    # LAYOUT_VERSION does not bump.
+    ("tests/evals", ("eval",)),
 )
 
 # Generators that emit a single module at the project ``src`` root.
@@ -241,7 +264,11 @@ def read_project_layout(cwd: Path | None = None) -> ProjectLayout:
         return ProjectLayout()
     try:
         data = tomllib.loads(pyproject.read_text())
-    except Exception:  # noqa: BLE001 — a bad layout file falls back to the default layout
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+    ):  # bad layout file falls back to default layout
         return ProjectLayout()
     tool = data.get("tool", {})
     if not isinstance(tool, dict):

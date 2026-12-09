@@ -135,7 +135,7 @@ class ContainerRuntimeMixin:
                     logger.warning(
                         "container.dispose_error",
                         type=type(instance).__name__,
-                        error=str(err),
+                        error_type=type(err).__name__,
                     )
                     errors.append(err)
 

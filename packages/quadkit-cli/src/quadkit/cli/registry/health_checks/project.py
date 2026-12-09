@@ -33,7 +33,7 @@ class ConfigFileCheck(HealthCheck):
         try:
             import yaml
 
-            with open(config_path) as f:
+            with open(config_path, encoding="utf-8") as f:
                 yaml.safe_load(f)
             return CheckResult(
                 name=self.get_name(),

@@ -10,7 +10,7 @@ from __future__ import annotations
 import fnmatch
 from typing import Any
 
-from quadkit.cache.backends.memory_state import MemoryStateStore
+from quadkit.cache.backends.memory_state import MemoryStateStore, _validate_ttl
 from quadkit.cache.config import CacheOperationConfig, default_cache_config
 from quadkit.cache.hooks import CacheEntryEvictedHook, CacheHitHook, CacheMissHook
 from quadkit.cache.types import CacheMetrics
@@ -80,7 +80,7 @@ class MemoryCacheBackend(CacheBackendProtocol):
         try:
             prefixed_key = self.config.make_key(key)
             value = await self._store.get(prefixed_key)
-            if value is None:
+            if value is None and not await self._store.exists(prefixed_key):
                 await self._metrics.record_miss()
                 await self._emit_action(
                     "cache.miss",
@@ -96,8 +96,8 @@ class MemoryCacheBackend(CacheBackendProtocol):
             return Ok(value)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
-            logger.warning("Memory get failed for key '%s': %s", key, e)
-            return Err(CacheWriteError(key, str(e)))
+            logger.warning("Memory get failed", error_type=type(e).__name__)
+            return Err(CacheWriteError("[redacted]", type(e).__name__))
 
     async def set(
         self, key: str, value: Any, ttl: int | None = None
@@ -115,14 +115,14 @@ class MemoryCacheBackend(CacheBackendProtocol):
         """
         try:
             prefixed_key = self.config.make_key(key)
-            effective_ttl = ttl or self.config.default_ttl
+            effective_ttl = ttl if ttl is not None else self.config.default_ttl
             await self._store.set(prefixed_key, value, effective_ttl)
             await self._metrics.record_set()
             return Ok(None)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
-            logger.warning("Memory set failed for key '%s': %s", key, e)
-            return Err(CacheWriteError(key, str(e)))
+            logger.warning("Memory set failed", error_type=type(e).__name__)
+            return Err(CacheWriteError("[redacted]", type(e).__name__))
 
     async def delete(self, key: str) -> Result[bool, CacheError]:
         """
@@ -136,9 +136,8 @@ class MemoryCacheBackend(CacheBackendProtocol):
         """
         try:
             prefixed_key = self.config.make_key(key)
-            exists = await self._store.get(prefixed_key) is not None
+            exists = await self._store.delete(prefixed_key)
             if exists:
-                await self._store.delete(prefixed_key)
                 self._evictions += 1
                 await self._metrics.record_delete()
                 await self._emit_action(
@@ -149,8 +148,8 @@ class MemoryCacheBackend(CacheBackendProtocol):
             return Ok(False)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
-            logger.warning("Memory delete failed for key '%s': %s", key, e)
-            return Err(CacheWriteError(key, str(e)))
+            logger.warning("Memory delete failed", error_type=type(e).__name__)
+            return Err(CacheWriteError("[redacted]", type(e).__name__))
 
     async def exists(self, key: str) -> Result[bool, CacheError]:
         """
@@ -164,25 +163,46 @@ class MemoryCacheBackend(CacheBackendProtocol):
         """
         try:
             prefixed_key = self.config.make_key(key)
-            value = await self._store.get(prefixed_key)
-            return Ok(value is not None)
+            return Ok(await self._store.exists(prefixed_key))
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
-            logger.warning("Memory exists check failed for key '%s': %s", key, e)
-            return Err(CacheWriteError(key, str(e)))
+            logger.warning("Memory exists check failed", error_type=type(e).__name__)
+            return Err(CacheWriteError("[redacted]", type(e).__name__))
 
     async def clear(self) -> Result[None, CacheError]:
-        """Clear all values from the cache.
+        """Clear every value in this backend's key namespace.
+
+        Only entries this backend wrote are removed. With a configured
+        ``key_prefix`` the clear is scoped to that prefix, which is what the
+        Redis backend already does (``clear`` there scans ``prefix:*`` and
+        refuses to run without a nonempty prefix).
+
+        Without this scoping the two backends answer the same protocol call
+        in incompatible ways: ``tenant-a.clear()`` on a store that tenant-b
+        also holds would delete tenant-b's entries, while the same call on
+        Redis would not. A store can legitimately be shared -- ``MemoryStateStore``
+        is a plain object that any two backends may be pointed at -- so the
+        backend that deletes the whole store is the one that is wrong.
 
         Returns:
             Ok(None) if successful, Err(CacheError) on failure.
         """
         try:
-            await self._store.clear()
+            prefix = self.config.key_prefix
+            if not prefix:
+                await self._store.clear()
+                return Ok(None)
+            doomed = [
+                key
+                for key in list(self._store._data)
+                if fnmatch.fnmatch(key, f"{prefix}:*")
+            ]
+            for key in doomed:
+                await self._store.delete(key)
             return Ok(None)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
-            logger.warning("Memory clear failed: %s", e)
-            return Err(CacheWriteError("*", str(e)))
+            logger.warning("Memory clear failed", error_type=type(e).__name__)
+            return Err(CacheWriteError("[redacted]", type(e).__name__))
 
     async def get_many(self, keys: list[str]) -> Result[dict[str, Any], CacheError]:
         """
@@ -213,8 +233,8 @@ class MemoryCacheBackend(CacheBackendProtocol):
             return Ok(result)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
-            logger.warning("Memory get_many failed: %s", e)
-            return Err(CacheWriteError("batch", str(e)))
+            logger.warning("Memory get_many failed", error_type=type(e).__name__)
+            return Err(CacheWriteError("[redacted]", type(e).__name__))
 
     async def set_many(
         self, items: dict[str, Any], ttl: int | None = None
@@ -230,7 +250,8 @@ class MemoryCacheBackend(CacheBackendProtocol):
             Ok(None) if all items set successfully, Err(CacheError) on failure.
         """
         try:
-            effective_ttl = ttl or self.config.default_ttl
+            effective_ttl = ttl if ttl is not None else self.config.default_ttl
+            _validate_ttl(effective_ttl)
             for key, value in items.items():
                 prefixed_key = self.config.make_key(key)
                 await self._store.set(prefixed_key, value, effective_ttl)
@@ -239,8 +260,8 @@ class MemoryCacheBackend(CacheBackendProtocol):
             return Ok(None)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
-            logger.warning("Memory set_many failed: %s", e)
-            return Err(CacheWriteError("batch", str(e)))
+            logger.warning("Memory set_many failed", error_type=type(e).__name__)
+            return Err(CacheWriteError("[redacted]", type(e).__name__))
 
     async def delete_many(self, keys: list[str]) -> Result[int, CacheError]:
         """
@@ -256,8 +277,7 @@ class MemoryCacheBackend(CacheBackendProtocol):
             count = 0
             for key in keys:
                 prefixed_key = self.config.make_key(key)
-                if await self._store.get(prefixed_key) is not None:
-                    await self._store.delete(prefixed_key)
+                if await self._store.delete(prefixed_key):
                     count += 1
                     self._evictions += 1
                     await self._emit_action(
@@ -269,8 +289,8 @@ class MemoryCacheBackend(CacheBackendProtocol):
             return Ok(count)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
-            logger.warning("Memory delete_many failed: %s", e)
-            return Err(CacheWriteError("batch", str(e)))
+            logger.warning("Memory delete_many failed", error_type=type(e).__name__)
+            return Err(CacheWriteError("[redacted]", type(e).__name__))
 
     async def delete_pattern(self, pattern: str) -> Result[int, CacheError]:
         """Delete all keys matching a glob-style pattern.
@@ -308,8 +328,8 @@ class MemoryCacheBackend(CacheBackendProtocol):
             return Ok(count)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
-            logger.warning("Memory delete_pattern failed for '%s': %s", pattern, e)
-            return Err(CacheWriteError(pattern, str(e)))
+            logger.warning("Memory delete_pattern failed", error_type=type(e).__name__)
+            return Err(CacheWriteError("[redacted]", type(e).__name__))
 
     def get_stats(self) -> dict[str, int | float | str] | None:
         """Return backend statistics for the admin dashboard.
@@ -365,11 +385,11 @@ class MemoryCacheBackend(CacheBackendProtocol):
                 },
             )
         except RuntimeError as e:
-            logger.exception("Memory health check failed")
+            logger.error("Memory health check failed", error_type=type(e).__name__)
             return HealthCheckResult(
                 component="cache:memory",
                 status=HealthStatus.UNHEALTHY,
-                error=str(e),
+                error=type(e).__name__,
                 details={
                     "backend": "memory",
                     "metrics": await self._metrics.to_dict(),

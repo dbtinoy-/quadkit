@@ -165,7 +165,10 @@ class _HTTPVerbsMixin:
             response = await self.request(method, url, **kwargs)
         except HTTPConnectionError as exc:
             logger.debug(
-                "http.client.connection_error", method=method, url=url, error=str(exc)
+                "http.client.connection_error",
+                method=method,
+                url=url,
+                error_type=type(exc).__name__,
             )
             if self._metrics is not None:
                 self._metrics.increment(
@@ -174,7 +177,12 @@ class _HTTPVerbsMixin:
                 )
             return Err(exc)
         except HTTPTimeoutError as exc:
-            logger.debug("http.client.timeout", method=method, url=url, error=str(exc))
+            logger.debug(
+                "http.client.timeout",
+                method=method,
+                url=url,
+                error_type=type(exc).__name__,
+            )
             if self._metrics is not None:
                 self._metrics.increment(
                     "http.request.status",

@@ -83,7 +83,7 @@ class SpeculativeToolPreFetcher:
             tool_name = getattr(tool, "name", "")
             if not tool_name:
                 continue
-            task = asyncio.create_task(tool.execute({}))  # type: ignore[call-arg]
+            task = asyncio.create_task(tool.execute({}))  # type: ignore[call-arg]  # caller supplies what the signature cannot see
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
             speculative_tasks[tool_name] = task
@@ -101,7 +101,7 @@ class SpeculativeToolPreFetcher:
                 task.cancel()
 
         if llm_result.is_ok():
-            return Ok(llm_result.unwrap())  # type: ignore[arg-type]
+            return Ok(llm_result.unwrap())  # type: ignore[arg-type]  # the runtime accepts this value; the annotation is narrower than reality
         err = llm_result.unwrap_err()
         return Err(
             AgentError(

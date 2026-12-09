@@ -26,18 +26,35 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+
+class _RedisUnavailableError(Exception):
+    """Placeholder exception when the optional Redis client is unavailable."""
+
+
+redis: Any
+RedisError: type[Exception]
 try:
-    # redis.asyncio — the async client (this store awaits every call);
-    # redis.from_url at the top level returns a *synchronous* client.
+    # redis.asyncio is required because every client call is awaited.
     import redis.asyncio as _redis
-    from redis.exceptions import RedisError
+    from redis.exceptions import RedisError as _RedisError
 
     redis = _redis
+    RedisError = _RedisError
     HAS_REDIS = True
 except ImportError:
-    redis = None  # type: ignore[assignment]
-    RedisError = Exception  # type: ignore[misc,assignment]
+    redis = None
+    RedisError = _RedisUnavailableError
     HAS_REDIS = False
+
+
+class _InvalidLockResponseError(RuntimeError):
+    """Redis returned an unrecognized response after a possible mutation."""
+
+
+def _ttl_milliseconds(ttl: int) -> int:
+    if type(ttl) is not int or ttl <= 0 or ttl > (2**63 - 1) // 1000:
+        raise ValueError("Lock TTL must be a positive integer number of seconds")
+    return ttl * 1000
 
 
 class RedisLockStore:
@@ -130,16 +147,10 @@ class RedisLockStore:
                 "owner parameter is required - use a string identifier for the lock owner"
             )
 
+        if not isinstance(owner, str) or not owner:
+            raise ValueError("owner must be a non-empty string")
+        ttl_ms = _ttl_milliseconds(ttl)
         client = await self._get_client()
-        ttl_ms = int(ttl * 1000)
-
-        logger.debug(
-            "acquire: resource=%s owner=%s ttl=%sms",
-            resource,
-            owner,
-            ttl_ms,
-            extra={"resource": resource, "owner": owner, "ttl_ms": ttl_ms},
-        )
 
         owner_part = owner
         lock_id = f"{owner_part}:{uuid4().hex}"
@@ -150,15 +161,14 @@ class RedisLockStore:
         )
 
         if result is True:
-            logger.info(
-                "acquire: lock acquired resource=%s lock_id=%s",
-                resource,
-                lock_id,
-            )
+            logger.info("redis_lock.acquired")
             return lock_id
-
-        logger.info("acquire: lock failed resource=%s owner=%s", resource, owner)
-        return None
+        if result is None or result is False:
+            logger.info("redis_lock.contended")
+            return None
+        raise _InvalidLockResponseError(
+            "Invalid lock acquire response; outcome unknown"
+        )
 
     async def release(self, resource: str, lock_id: str) -> None:
         """Release a lock only if `lock_id` matches the current owner.
@@ -178,23 +188,15 @@ class RedisLockStore:
             ),
         )
 
-        if res == -1:
-            logger.warning(
-                "release: lock not held resource=%s lock_id=%s",
-                resource,
-                lock_id,
+        if type(res) is not int or res not in (-1, 0, 1):
+            raise _InvalidLockResponseError(
+                "Invalid lock release response; outcome unknown"
             )
+        if res == -1:
             raise LockNotHeldError(resource)
         if res == 0:
-            logger.warning(
-                "release: ownership mismatch resource=%s lock_id=%s",
-                resource,
-                lock_id,
-            )
             raise LockOwnershipError(resource)
-
-        logger.info("release: lock released resource=%s lock_id=%s", resource, lock_id)
-        # res == 1 => success
+        logger.info("redis_lock.released")
 
     async def extend(self, resource: str, lock_id: str, ttl: int) -> None:
         """Extend TTL of a lock only if `lock_id` matches the current owner.
@@ -203,8 +205,8 @@ class RedisLockStore:
             LockNotHeldError: if the lock does not exist
             LockOwnershipError: if the lock is held by someone else
         """
+        ttl_ms = _ttl_milliseconds(ttl)
         client = await self._get_client()
-        ttl_ms = int(ttl * 1000)
         res = await cast(
             "Awaitable[int]",
             client.eval(
@@ -216,35 +218,23 @@ class RedisLockStore:
             ),
         )
 
-        if res == -1:
-            logger.warning(
-                "extend: lock not held resource=%s lock_id=%s",
-                resource,
-                lock_id,
+        if type(res) is not int or res not in (-1, 0, 1):
+            raise _InvalidLockResponseError(
+                "Invalid lock extend response; outcome unknown"
             )
+        if res == -1:
             raise LockNotHeldError(resource)
         if res == 0:
-            logger.warning(
-                "extend: ownership mismatch resource=%s lock_id=%s",
-                resource,
-                lock_id,
-            )
             raise LockOwnershipError(resource)
-
-        logger.info(
-            "extend: lock extended resource=%s lock_id=%s ttl_ms=%s",
-            resource,
-            lock_id,
-            ttl_ms,
-        )
+        logger.info("redis_lock.extended", ttl_ms=ttl_ms)
 
     async def is_locked(self, key: str) -> bool:
         """Check if a key is locked"""
         client = await self._get_client()
         res = await client.exists(self._key(f"lock:{key}"))
-        exists = cast("int", res)
-        logger.debug("is_locked: key=%s exists=%s", key, exists)
-        return exists > 0
+        if type(res) is not int or res not in (0, 1):
+            raise _InvalidLockResponseError("Invalid lock presence response")
+        return res == 1
 
     @asynccontextmanager
     async def locked(
@@ -263,32 +253,18 @@ class RedisLockStore:
         effective_owner = owner if owner is not None else uuid4().hex
         lock_id = await self.acquire(resource, ttl=ttl, owner=effective_owner)
         if lock_id is None:
-            logger.info(
-                "locked: failed to acquire resource=%s owner=%s",
-                resource,
-                effective_owner,
-            )
             raise LockAcquisitionError(resource, "Resource is already locked")
 
-        logger.info("locked: acquired resource=%s lock_id=%s", resource, lock_id)
         try:
             yield lock_id
         finally:
             try:
                 await self.release(resource, lock_id)
-                logger.info(
-                    "locked: released resource=%s lock_id=%s",
-                    resource,
-                    lock_id,
-                )
             except LockNotHeldError:
-                # The lock already expired while the body was running —
-                # nothing left to release; this is the expected stale case.
-                logger.warning(
-                    "locked: attempted release but lock not held resource=%s lock_id=%s",
-                    resource,
-                    lock_id,
-                )
+                # Expiry does not imply the protected work was fenced.
+                logger.warning("redis_lock.release_after_expiry")
+            except _InvalidLockResponseError:
+                raise
             except (
                 ConnectionError,
                 OSError,
@@ -296,13 +272,8 @@ class RedisLockStore:
                 RuntimeError,
                 RedisError,
             ) as exc:
-                # Transient failure while releasing — the lock will expire
-                # by TTL, so do not mask the body's outcome.
                 logger.warning(
-                    "locked: release failed (transient) resource=%s lock_id=%s error=%s",
-                    resource,
-                    lock_id,
-                    exc,
+                    "redis_lock.release_failed", error_type=type(exc).__name__
                 )
 
     async def health_check(self, timeout: float = 5.0) -> HealthCheckResult:
@@ -319,7 +290,6 @@ class RedisLockStore:
                 message="Redis lock store is healthy",
                 details={
                     "driver": "redis",
-                    "url": self.url,
                 },
                 duration_ms=duration_ms,
                 checked_at=datetime.now(UTC),
@@ -330,15 +300,16 @@ class RedisLockStore:
             raise
         except (ConnectionError, OSError, TimeoutError, RuntimeError, RedisError) as e:
             duration_ms = (time.monotonic() - start_time) * 1000
-            logger.exception("Redis lock store health check failed")
+            logger.error(
+                "Redis lock store health check failed", error_type=type(e).__name__
+            )
             return HealthCheckResult(
                 component="lock_store",
                 status=HealthStatus.UNHEALTHY,
-                message=f"Redis lock store unhealthy: {e!s}",
-                error=str(e),
+                message="Redis lock store unhealthy",
+                error=type(e).__name__,
                 details={
                     "driver": "redis",
-                    "url": self.url,
                 },
                 duration_ms=duration_ms,
                 checked_at=datetime.now(UTC),

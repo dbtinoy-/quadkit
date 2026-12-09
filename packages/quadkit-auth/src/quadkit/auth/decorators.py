@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import functools
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from quadkit.auth.exceptions import AuthenticationError, AuthorizationError
 
@@ -47,7 +47,7 @@ def require_auth(fn: F) -> F:
             raise AuthenticationError("Authentication required")
         return await fn(*args, **kwargs)
 
-    return wrapper  # type: ignore[return-value]
+    return cast("F", wrapper)
 
 
 def require_roles(*roles: str) -> Callable[[F], F]:
@@ -86,7 +86,7 @@ def require_roles(*roles: str) -> Callable[[F], F]:
                 )
             return await fn(*args, **kwargs)
 
-        return wrapper  # type: ignore[return-value]
+        return cast("F", wrapper)
 
     return decorator
 

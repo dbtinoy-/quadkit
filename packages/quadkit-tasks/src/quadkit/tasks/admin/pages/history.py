@@ -54,7 +54,7 @@ class TasksHistoryPage:
         try:
             fetch_completed = getattr(self._result_store, "get_completed", None)
             tasks = await fetch_completed() if fetch_completed is not None else []
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.warning(
                 "tasks_history.store_unavailable",
                 error_type=safe_error_type(exc),

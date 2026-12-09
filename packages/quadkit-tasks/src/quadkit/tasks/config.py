@@ -16,6 +16,7 @@ Example:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any, ClassVar
 
 from quadkit.config import BaseConfig
@@ -23,7 +24,7 @@ from quadkit.contracts.core.config import ConfigIssue, Environment
 from quadkit.contracts.infra.resilience.models import RetryConfig
 from quadkit.domain.models.base import DomainModel
 from quadkit.tasks import constants as tasks_const
-from quadkit.validation import ConfigDict, Field, SecretStr
+from quadkit.validation import ConfigDict, Field, SecretStr, field_validator
 
 
 @dataclass(init=False)
@@ -69,6 +70,19 @@ class TaskBackendConfig(BaseConfig):
     queue_name: str = Field(
         default=tasks_const.DEFAULT_QUEUE_NAME, description="Name of the task queue"
     )
+    redis_lease_seconds: float = Field(
+        default=tasks_const.DEFAULT_REDIS_LEASE_SECONDS,
+        ge=0.05,
+        le=86400,
+        description="Experimental redis_leased visibility lease (seconds); not renewed",
+    )
+
+    @field_validator("redis_lease_seconds")
+    @classmethod
+    def _validate_redis_lease(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("redis_lease_seconds must be finite")
+        return value
 
 
 @dataclass(init=False)
@@ -104,6 +118,17 @@ class TaskWorkerConfig(BaseConfig):
     enforce_timeout: bool = Field(
         default=True,
         description="Whether to enforce timeouts on all tasks",
+    )
+    max_payload_bytes: int = Field(
+        default=tasks_const.DEFAULT_MAX_PAYLOAD_BYTES,
+        description=(
+            "Maximum size of a serialized task payload, in bytes. A queue is a "
+            "bounded control channel, not a data store: a payload larger than "
+            "this is refused at enqueue rather than buffered, held in Redis, or "
+            "rejected by the broker after the producer has committed the work. "
+            "Store large artefacts in object storage and enqueue a reference."
+        ),
+        gt=0,
     )
 
 
@@ -165,11 +190,12 @@ class NamedTaskConfig(DomainModel):
         name: Unique backend identifier. Used as the Named() DI key.
         primary: Whether this is the primary backend. Primary backends
             also receive the unnamed TaskQueueProtocol binding.
-        type: Backend type ('memory', 'redis', 'rabbitmq', 'postgres').
+        type: Backend type ('memory', 'redis', 'redis_leased', 'rabbitmq', 'postgres').
         redis_url: Redis connection URL (when type='redis').
         amqp_url: AMQP connection URL (when type='rabbitmq').
         postgres_dsn: Postgres DSN (when type='postgres').
         queue_name: Queue name for this backend instance.
+        redis_lease_seconds: Visibility lease for the experimental leased Redis queue.
 
     Example::
         backends:
@@ -192,7 +218,7 @@ class NamedTaskConfig(DomainModel):
     )
     type: str = Field(
         default=tasks_const.DEFAULT_BACKEND,
-        description="Backend type: memory, redis, rabbitmq, postgres",
+        description="Backend type: memory, redis, redis_leased, rabbitmq, postgres",
     )
     redis_url: SecretStr | None = Field(
         default=None,
@@ -210,6 +236,19 @@ class NamedTaskConfig(DomainModel):
         default=tasks_const.DEFAULT_QUEUE_NAME,
         description="Queue name for this backend",
     )
+    redis_lease_seconds: float = Field(
+        default=tasks_const.DEFAULT_REDIS_LEASE_SECONDS,
+        ge=0.05,
+        le=86400,
+        description="Experimental redis_leased visibility lease (seconds); not renewed",
+    )
+
+    @field_validator("redis_lease_seconds")
+    @classmethod
+    def _validate_redis_lease(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("redis_lease_seconds must be finite")
+        return value
 
 
 @dataclass(init=False)
@@ -234,7 +273,7 @@ class TaskConfig(BaseConfig):
         env_prefix=tasks_const.ENV_PREFIX,
         env_nested_delimiter=tasks_const.ENV_NESTED_DELIMITER,
         extra="ignore",
-    )  # type: ignore[typeddict-unknown-key]
+    )  # type: ignore[typeddict-unknown-key]  # pydantic-settings key on BaseConfig ConfigDict
 
     name: str = Field(default="tasks", description="Configuration name")
     enabled: bool = Field(default=True, description="Whether tasks module is enabled")
@@ -277,7 +316,8 @@ class TaskConfig(BaseConfig):
             placeholder_amqp = tasks_const.DEFAULT_AMQP_URL
             backend_type = self.backend.type
             if (
-                backend_type == "redis"
+                backend_type
+                in (tasks_const.BACKEND_REDIS, tasks_const.BACKEND_REDIS_LEASED)
                 and self.backend.redis_url.get_secret_value() == placeholder_redis
             ):
                 issues.append(
@@ -290,6 +330,19 @@ class TaskConfig(BaseConfig):
                         ),
                     )
                 )
+            for index, entry in enumerate(self.backends):
+                if entry.type == tasks_const.BACKEND_REDIS_LEASED and (
+                    entry.redis_url is None
+                    or entry.redis_url.get_secret_value() == placeholder_redis
+                ):
+                    issues.append(
+                        ConfigIssue(
+                            field=f"backends[{index}].redis_url",
+                            message="Redis URL is set to the default placeholder in production.",
+                            severity="error",
+                            suggestion="Set the named backend Redis URL explicitly.",
+                        )
+                    )
             if (
                 backend_type == "amqp"
                 and self.backend.amqp_url.get_secret_value() == placeholder_amqp
@@ -326,6 +379,7 @@ class TaskConfig(BaseConfig):
                 amqp_url=entry.amqp_url or SecretStr(tasks_const.DEFAULT_AMQP_URL),
                 postgres_dsn=entry.postgres_dsn,
                 queue_name=entry.queue_name,
+                redis_lease_seconds=entry.redis_lease_seconds,
             ),
             backends=[],  # prevent recursion
         )

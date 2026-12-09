@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 from enum import StrEnum
 import re
-from typing import TYPE_CHECKING, Any, SupportsIndex, TypeVar, overload
+from typing import TYPE_CHECKING, Any, SupportsIndex, TypeVar, cast, overload
 
 from quadkit.logging import get_logger
 
@@ -329,7 +329,7 @@ async def full_text_search(
         extra={"table": table, "dialect": dialect.value, "query": query},
     )
 
-    rows: list[dict[str, Any]] = await provider.execute_query(sql, params)  # type: ignore[assignment]
+    rows = cast("list[dict[str, Any]]", await provider.execute_query(sql, params))
 
     if entity_class is not None and entity_class is not dict:
         from quadkit.domain import DomainModel

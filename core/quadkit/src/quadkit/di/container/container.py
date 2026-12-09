@@ -6,6 +6,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     TypeVar,
+    cast,
     overload,
 )
 
@@ -105,7 +106,10 @@ class Container(
         self._diagnostics = ContainerDiagnostics(
             self._registry, self._type_hint_resolver
         )
-        self._invoker = FunctionInvoker(self._service_resolver, self._hints_cache)  # type: ignore[arg-type]
+        self._invoker = FunctionInvoker(
+            cast("ContainerResolverProtocol", self._service_resolver),
+            self._hints_cache,
+        )
 
         # Component facades
         self._registrar = ContainerRegistrarImpl(
@@ -188,7 +192,7 @@ class Container(
         *,
         name: str | None = None,
         factory: ServiceFactory[T] | None = None,
-        validate: bool = True,
+        validate: bool | None = None,
     ) -> None: ...
 
     @overload
@@ -199,7 +203,7 @@ class Container(
         *,
         name: str | None = None,
         factory: Any | None = None,
-        validate: bool = True,
+        validate: bool | None = None,
     ) -> None: ...
 
     def singleton(
@@ -209,13 +213,21 @@ class Container(
         *,
         name: str | None = None,
         factory: Any | None = None,
-        validate: bool = True,
+        validate: bool | None = None,
     ) -> None:
         """Register a singleton service (shared instance).
 
         Pass ``instance`` for a pre-built singleton, or ``factory`` for lazy creation.
         Use ``name`` for named registrations resolvable via ``Annotated[T, Named('...')]]``.
+
+        ``validate=None`` (default) falls back to
+        :attr:`validate_on_register`, exactly as :meth:`transient` and
+        :meth:`scoped` do. It used to be a bare ``True``, so a container built
+        with ``validate_on_register=False`` silently validated singletons only
+        -- the lifetime most likely to be a heavy or lazily-initialised service.
         """
+        if validate is None:
+            validate = self.validate_on_register
         self._registrar.singleton(
             service_type,
             instance,

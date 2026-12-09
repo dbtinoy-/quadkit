@@ -37,10 +37,11 @@ class RawSQL:
 
     This is a marker type for SQL that should not be validated or quoted.
 
-    Warning:
+    Security:
         Never pass user-supplied values directly into this query string.
         Always use parameterized queries or the provided binding mechanisms
-        to prevent SQL injection vulnerabilities.
+        to prevent SQL injection vulnerabilities. Construction requires
+        ``trusted=True`` to make the trust boundary explicit.
 
     Attributes:
         sql: The raw SQL string.
@@ -48,7 +49,13 @@ class RawSQL:
 
     __slots__ = ("_sql",)
 
-    def __init__(self, sql: str) -> None:
+    def __init__(self, sql: str, *, trusted: bool = False) -> None:
+        if not trusted:
+            raise ValueError(
+                "RawSQL requires trusted=True; raw SQL fragments are a "
+                "security-sensitive escape hatch and must not be built from "
+                "untrusted input"
+            )
         self._sql = sql
 
     def __str__(self) -> str:

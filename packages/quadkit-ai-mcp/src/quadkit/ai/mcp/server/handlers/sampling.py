@@ -188,9 +188,11 @@ class SamplingHandler:
 
         if completion_result.is_err():
             llm_error = completion_result.unwrap_err()
+            error_type = type(llm_error).__name__
+            logger.error("mcp_sampling_error", error_type=error_type)
             return Err(
                 MCPToolCallError(
-                    message=f"LLM sampling failed: {llm_error}",
+                    message=f"LLM sampling failed ({error_type})",
                 )
             )
 
@@ -199,6 +201,7 @@ class SamplingHandler:
         model = getattr(completion, "model", "unknown") or "unknown"
         stop_reason = getattr(completion, "finish_reason", None)
 
+        logger.info("mcp_sampling_ok", model=model)
         return Ok(
             SamplingResponse(
                 role="assistant",

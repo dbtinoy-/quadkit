@@ -92,12 +92,12 @@ class ExceptionFilterChain:
                         exc_type=type(exc).__name__,
                     )
                     return filter_.handle(exc, request)
-            except Exception as filter_err:  # filter error boundary: filter failure must not hide the original exception
+            except Exception as filter_err:  # noqa: BLE001 — a broken filter must not mask the exception it was inspecting
                 logger.error(
                     "exception_filter_failed",
                     filter_type=type(filter_).__name__,
                     exc_type=type(exc).__name__,
-                    error=str(filter_err),
+                    error_type=type(filter_err).__name__,
                 )
                 raise
 
@@ -176,7 +176,9 @@ class InfrastructureExceptionFilter:
         return isinstance(exc, InfrastructureError)
 
     def handle(self, exc: Exception, request: Any) -> dict[str, Any]:
-        logger.error("infrastructure_error", error=str(exc), exc_info=exc)
+        logger.error(
+            "infrastructure_error", error_type=type(exc).__name__, exc_info=exc
+        )
         return {"error": "internal_error", "status": 500}
 
 

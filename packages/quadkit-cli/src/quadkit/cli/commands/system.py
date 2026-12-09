@@ -8,6 +8,7 @@ from typing import Any
 import typer
 import yaml
 
+from quadkit.cli.lib.redact import scrub_text
 from quadkit.cli.output import OutputManager
 from quadkit.cli.package_names import installed_quadkit_distributions
 from quadkit.cli.registry.health import (
@@ -107,7 +108,7 @@ def health(
             ) from exc
         try:
             results.extend(asyncio.run(run_runtime_checks(app_target, selected)))
-        except Exception as exc:  # Command boundary; never echo exception text.
+        except Exception as exc:  # Command boundary; never echo exception text.  # noqa: BLE001 — a failing check becomes its own result row; the run continues
             results.append(
                 CheckResult(
                     name="runtime",
@@ -151,7 +152,7 @@ def shell() -> None:
     out = OutputManager()
     out.print("[info]Opening Quadkit interactive shell...[/info]")
     try:
-        import IPython  # type: ignore[import-not-found]
+        import IPython  # type: ignore[import-not-found]  # optional dependency, absent at runtime unless the extra is installed
 
         IPython.embed(header="Quadkit Shell - DI Container available as 'container'")
     except ImportError:
@@ -169,7 +170,7 @@ def providers() -> None:
     config_path = Path("application.yaml")
     if config_path.exists():
         try:
-            with open(config_path) as f:
+            with open(config_path, encoding="utf-8") as f:
                 config = yaml.safe_load(f) or {}
 
             for key in config:
@@ -187,8 +188,15 @@ def providers() -> None:
                     "graphql",
                 ]:
                     out.print(f"- [success]{key}[/success]")
-        except Exception as e:  # noqa: BLE001 — any parse failure is a CLI error
-            out.print(f"[error]Failed to parse application.yaml: {e}[/error]")
+        except (
+            OSError,
+            yaml.YAMLError,
+            ValueError,
+            TypeError,
+        ) as e:  # parse failure is a CLI error
+            out.print(
+                f"[error]Failed to parse application.yaml: {scrub_text(str(e))}[/error]"
+            )
     else:
         out.print(
             "[warning]application.yaml not found. Showing default core providers.[/warning]",
@@ -235,15 +243,15 @@ def doctor(
                 f"  [{color}]{icon}[/{color}] [{color}]{check.name}[/{color}]"
                 f"  {result.message}"
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — a failing check becomes its own result row; the run continues
             results.append(
                 CheckResult(
                     name=check.name,
                     status=CheckStatus.FAIL,
-                    message=str(exc),
+                    message=scrub_text(str(exc)),
                 )
             )
-            out.print(f"  [red]✗[/red] {check.name}: {exc}")
+            out.print(f"  [red]✗[/red] {check.name}: {scrub_text(str(exc))}")
 
     out.print()
     total_pass = sum(1 for r in results if r.status == CheckStatus.PASS)

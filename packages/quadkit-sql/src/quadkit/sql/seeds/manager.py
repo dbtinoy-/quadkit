@@ -1,4 +1,10 @@
-"""Seed manager for executing and tracking data seeds."""
+"""Seed manager for executing and tracking data seeds.
+
+Trust boundary: seed files are trusted operator/developer input executed with
+database privileges. Do not feed untrusted user-controlled paths or contents
+into seed execution APIs. Python seeds execute code via import/exec semantics;
+SQL seeds execute raw SQL statements.
+"""
 
 from __future__ import annotations
 
@@ -134,7 +140,12 @@ _seed_file_registry = SeedFileRegistry.with_defaults()
 
 
 class SeedManager:
-    """Manages database seeding operations."""
+    """Manages database seeding operations.
+
+    Security: this API executes trusted seed files from ``seeds_dir``. It is not
+    a sandbox for untrusted content. Callers must ensure seed paths/content are
+    operator-controlled.
+    """
 
     def __init__(self, connection_string: str, seeds_dir: str | Path = "seeds") -> None:
         self.connection_string = connection_string
@@ -214,7 +225,7 @@ class SeedManager:
                 logger.info("Successfully applied seed: %s", seed_file.name)
 
             except (DatabaseError, QueryError, RuntimeError):
-                logger.exception("Failed to apply seed %s", seed_file.name)
+                logger.error("Failed to apply seed %s", seed_file.name)
                 raise
 
     async def reset(self) -> None:

@@ -107,4 +107,42 @@ class StateStoreProtocol(Protocol):
         ...
 
 
-__all__ = ["StateStoreProtocol"]
+@runtime_checkable
+class AtomicStateStoreProtocol(Protocol):
+    """Optional atomic insert capability for a state store.
+
+    Implementations must insert the value and apply its expiry as one atomic
+    operation. An existing, unexpired key must never be overwritten.
+    """
+
+    async def set_if_absent(self, key: str, value: Any, ttl: int | None = None) -> bool:
+        """Return True only when the value was inserted; raise on failure."""
+        ...
+
+
+@runtime_checkable
+class CompareAndSwapStateStoreProtocol(Protocol):
+    """Optional atomic comparison and mutation of string-valued entries.
+
+    Comparison is against the serialized representation of ``expected``;
+    writers must use compatible serializers. Missing or expired keys never
+    match. A successful set replaces both the value and its TTL; ``None``
+    explicitly means no expiry. Failures raise and can have unknown outcome.
+    """
+
+    async def compare_and_set(
+        self, key: str, expected: str, value: Any, ttl: int | None = None
+    ) -> bool:
+        """Replace an entry only if its stored value matches; return success."""
+        ...
+
+    async def compare_and_delete(self, key: str, expected: str) -> bool:
+        """Delete an entry only if its stored value matches; return success."""
+        ...
+
+
+__all__ = [
+    "AtomicStateStoreProtocol",
+    "CompareAndSwapStateStoreProtocol",
+    "StateStoreProtocol",
+]

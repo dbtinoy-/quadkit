@@ -210,14 +210,14 @@ class TestLocalStorage:
     @pytest.mark.asyncio
     async def test_get_file_path(self, storage):
         path = storage._get_file_path("key1", None)
-        assert path.name == "key1.json"
-        assert path.parent.name == "default"
+        assert path.name == "k" + "key1".encode().hex() + ".json"
+        assert path.parent.name == "g"
 
     @pytest.mark.asyncio
     async def test_get_file_path_with_namespace(self, storage):
         path = storage._get_file_path("key1", "myns")
-        assert path.name == "key1.json"
-        assert path.parent.name == "myns"
+        assert path.name == "k" + "key1".encode().hex() + ".json"
+        assert path.parent.name == "n" + "myns".encode().hex()
 
     @pytest.mark.asyncio
     async def test_get_file_path_sanitizes_key(self, storage):

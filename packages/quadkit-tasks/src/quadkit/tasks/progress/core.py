@@ -17,6 +17,7 @@ Example:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -81,11 +82,11 @@ class InMemoryProgressStore(ProgressStore):
 
     async def save(self, info: ProgressInfo) -> None:
         """Persist a ProgressInfo entry in the in-memory store."""
-        self._store[info.job_id] = info
+        self._store[info.job_id] = deepcopy(info)
 
     async def get(self, job_id: str) -> ProgressInfo | None:
         """Return the ProgressInfo for the given job ID, or None if not found."""
-        return self._store.get(job_id)
+        return deepcopy(self._store.get(job_id))
 
     async def delete(self, job_id: str) -> None:
         """Remove the progress entry for the given job ID if it exists."""
@@ -93,7 +94,7 @@ class InMemoryProgressStore(ProgressStore):
 
     async def list_active(self) -> list[ProgressInfo]:
         """Return all progress entries whose current count has not yet reached total."""
-        return [p for p in self._store.values() if not p.is_complete]
+        return deepcopy([p for p in self._store.values() if not p.is_complete])
 
 
 class ProgressTracker:
@@ -124,27 +125,32 @@ class ProgressTracker:
             message: Human-readable status message.
             **metadata: Additional metadata.
         """
-        self._info.current = current
-        self._info.total = total
-        self._info.percentage = round(
+        # Prepare a detached candidate before changing local state: copying or
+        # arithmetic can fail and must not leave a partially updated tracker.
+        candidate = deepcopy(self._info)
+        candidate.current = current
+        candidate.total = total
+        candidate.percentage = round(
             (current / total * 100) if total > 0 else 0,
             1,
         )
-        self._info.message = message
-        self._info.updated_at = ambient_clock.monotonic()
-        self._info.metadata.update(metadata)
+        candidate.message = message
+        candidate.updated_at = ambient_clock.monotonic()
+        candidate.metadata.update(deepcopy(metadata))
 
-        # Estimate remaining time
-        elapsed = self._info.elapsed_seconds
-        if current > 0 and elapsed > 0:
+        elapsed = candidate.elapsed_seconds
+        candidate.estimated_remaining_seconds = None
+        if current > 0 and total > 0 and elapsed > 0:
             rate = current / elapsed
-            remaining = total - current
-            self._info.estimated_remaining_seconds = round(
-                remaining / rate,
-                1,
-            )
+            if rate > 0:
+                candidate.estimated_remaining_seconds = round(
+                    max(total - current, 0) / rate,
+                    1,
+                )
 
-        await self._store.save(self._info)
+        snapshot = deepcopy(candidate)
+        self._info = candidate
+        await self._store.save(snapshot)
 
     async def complete(self, message: str = "Complete") -> None:
         """Mark progress as complete."""
@@ -156,11 +162,14 @@ class ProgressTracker:
 
     async def fail(self, message: str) -> None:
         """Mark progress as failed."""
-        self._info.message = f"FAILED: {message}"
-        self._info.updated_at = ambient_clock.monotonic()
-        await self._store.save(self._info)
+        candidate = deepcopy(self._info)
+        candidate.message = f"FAILED: {message}"
+        candidate.updated_at = ambient_clock.monotonic()
+        snapshot = deepcopy(candidate)
+        self._info = candidate
+        await self._store.save(snapshot)
 
     @property
     def info(self) -> ProgressInfo:
         """Return the current ProgressInfo snapshot."""
-        return self._info
+        return deepcopy(self._info)

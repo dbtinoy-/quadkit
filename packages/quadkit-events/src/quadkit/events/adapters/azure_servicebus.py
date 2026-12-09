@@ -74,7 +74,7 @@ class AzureServiceBusAdapterConfig(AdapterConfig):
         max_concurrent_calls: Maximum concurrent calls.
     """
 
-    connection_string: SecretStr  # type: ignore[assignment]
+    connection_string: SecretStr  # type: ignore[assignment]  # required dataclass field annotation
     topic_name: str = "domain-events"
 
     subscription_name: str = ""
@@ -172,7 +172,9 @@ class AzureServiceBusAdapter(MessageAdapter["Event"]):
             )
 
         except Exception as e:  # noqa: BLE001 — wraps unknown Azure SDK connection failure as AdapterConnectionError
-            logger.exception("Failed to connect to Azure Service Bus")
+            logger.error(
+                "Failed to connect to Azure Service Bus", error_type=type(e).__name__
+            )
             from quadkit.events.exceptions import (
                 AdapterConnectionError,
             )
@@ -240,7 +242,7 @@ class AzureServiceBusAdapter(MessageAdapter["Event"]):
             logger.debug("Published event: %s", type(event).__name__)
 
         except Exception as e:  # noqa: BLE001 — wraps unknown Azure SDK publish failure as RuntimeError
-            logger.exception("Failed to publish event")
+            logger.error("Failed to publish event", error_type=type(e).__name__)
             raise RuntimeError(f"Failed to publish event: {e}") from e
 
     async def subscribe(
@@ -314,8 +316,9 @@ class AzureServiceBusAdapter(MessageAdapter["Event"]):
                                     await receiver.complete_message(message)
 
                             except Exception as e:  # noqa: BLE001 — per-message handler isolation; abandon and continue
-                                logger.exception(
-                                    "Error processing message", error=str(e)
+                                logger.error(
+                                    "Error processing message",
+                                    error_type=type(e).__name__,
                                 )
                                 # Abandon for retry
                                 await receiver.abandon_message(message)
@@ -323,7 +326,7 @@ class AzureServiceBusAdapter(MessageAdapter["Event"]):
                 except asyncio.CancelledError:
                     pass
                 except Exception as e:  # noqa: BLE001 — receiver loop background task; log and exit gracefully
-                    logger.exception("Receiver loop error", error=str(e))
+                    logger.error("Receiver loop error", error_type=type(e).__name__)
 
             from quadkit.concurrency.executors.task_manager import TaskManager
 
@@ -345,7 +348,7 @@ class AzureServiceBusAdapter(MessageAdapter["Event"]):
                         )
                 except (AttributeError, RuntimeError, ValueError):
                     with contextlib.suppress(OSError, ValueError, TypeError):
-                        logger.exception("Error in receiver done-callback")
+                        logger.error("Error in receiver done-callback")
 
             try:
                 # add_done_callback does not return a value per stdlib.
@@ -362,7 +365,7 @@ class AzureServiceBusAdapter(MessageAdapter["Event"]):
                     )
             except (AttributeError, TypeError, ValueError):
                 with contextlib.suppress(OSError, ValueError, TypeError):
-                    logger.exception("Failed to register receiver callback")
+                    logger.error("Failed to register receiver callback")
             self._receiver_tasks[subscription_id] = task
 
             logger.info(
@@ -373,7 +376,7 @@ class AzureServiceBusAdapter(MessageAdapter["Event"]):
             return subscription_id
 
         except (ConnectionError, RuntimeError, ValueError, TypeError) as e:
-            logger.exception("Failed to subscribe")
+            logger.error("Failed to subscribe", error_type=type(e).__name__)
             raise RuntimeError(f"Failed to subscribe: {e}") from e
 
     async def unsubscribe(self, subscription_id: str) -> None:
@@ -429,7 +432,7 @@ class AzureServiceBusAdapter(MessageAdapter["Event"]):
             logger.debug("Published batch of %d events", len(events))
 
         except (ConnectionError, RuntimeError, ValueError, TypeError) as e:
-            logger.exception("Failed to publish batch")
+            logger.error("Failed to publish batch", error_type=type(e).__name__)
             raise RuntimeError(f"Failed to publish batch: {e}") from e
 
     async def schedule_message(
@@ -480,7 +483,7 @@ class AzureServiceBusAdapter(MessageAdapter["Event"]):
             return int(sequence_numbers[0])
 
         except (ConnectionError, RuntimeError, ValueError, TypeError) as e:
-            logger.exception("Failed to schedule message")
+            logger.error("Failed to schedule message", error_type=type(e).__name__)
             raise RuntimeError(f"Failed to schedule message: {e}") from e
 
     async def cancel_scheduled_message(self, sequence_number: int) -> None:

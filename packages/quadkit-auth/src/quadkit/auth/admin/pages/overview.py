@@ -32,7 +32,7 @@ class AuthOverviewPage:
         if self._user_store is not None:
             try:
                 user_count = await self._user_store.count_users()
-            except Exception:
+            except Exception:  # noqa: BLE001 — a best-effort count shows N/A rather than failing the overview
                 logger.warning("auth_overview.user_count_unavailable")
 
         if self._session_repo is not None:
@@ -42,7 +42,7 @@ class AuthOverviewPage:
                     cutoff=datetime.now(UTC),
                 )
                 session_count = len(sessions)
-            except Exception:
+            except Exception:  # noqa: BLE001 — a best-effort count shows N/A rather than failing the overview
                 session_count = "N/A"
 
         return PageContent(

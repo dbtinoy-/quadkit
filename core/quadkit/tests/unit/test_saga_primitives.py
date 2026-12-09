@@ -382,7 +382,7 @@ class TestContentAddressedSaga:
         assert result.is_ok()
         assert len(blob.uploads) == 1
         upload = blob.uploads[0]
-        assert upload["path"].startswith("checkpoints/big/t9/")
+        assert upload["path"].startswith("checkpoints/v2/")
         assert upload["path"].endswith(".json")
         assert upload["content_type"] == "application/json"
 
@@ -475,7 +475,7 @@ class TestContentAddressedSaga:
 
         saga.add_stage(ContentAddressedStage("g", handler, "v1"))
         await saga.execute()
-        assert "/_global/" in blob.uploads[0]["path"]
+        assert blob.uploads[0]["path"].startswith("checkpoints/v2/")
 
     async def test_get_id(self) -> None:
         saga = ContentAddressedSaga("my-id", _FakeCheckpointStore())

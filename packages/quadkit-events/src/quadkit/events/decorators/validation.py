@@ -31,7 +31,7 @@ from typing import (
     cast,
 )
 
-from quadkit.contracts.exceptions.domain import ValidationError
+from quadkit.contracts.exceptions.domain import FieldError, ValidationError
 from quadkit.events.decorators.idempotent import (
     clear_idempotency_cache as clear_idempotency_cache,
 )
@@ -75,11 +75,13 @@ def validate(func: Callable[P, Any]) -> Callable[P, Any]:
             return await func(*args, **kwargs)
         except ValidationError as e:
             errors: list[str] = []
-            errors_list = (
-                e.errors()  # type: ignore[operator]
-                if callable(getattr(e, "errors", None))
-                else getattr(e, "errors", [])
-            )
+            raw_errors = getattr(e, "errors", None)
+            if callable(raw_errors):
+                errors_list = raw_errors()
+            elif isinstance(raw_errors, list):
+                errors_list = raw_errors
+            else:
+                errors_list = []
             for error in errors_list:
                 if hasattr(error, "get"):  # Pydantic-style dict format
                     loc_val = error.get("loc", [])
@@ -102,11 +104,13 @@ def validate(func: Callable[P, Any]) -> Callable[P, Any]:
             return func(*args, **kwargs)
         except ValidationError as e:
             errors: list[str] = []
-            errors_list = (
-                e.errors()  # type: ignore[operator]
-                if callable(getattr(e, "errors", None))
-                else getattr(e, "errors", [])
-            )
+            raw_errors = getattr(e, "errors", None)
+            if callable(raw_errors):
+                errors_list = raw_errors()
+            elif isinstance(raw_errors, list):
+                errors_list = raw_errors
+            else:
+                errors_list = []
             for error in errors_list:
                 if hasattr(error, "get"):  # Pydantic-style dict format
                     loc_val = error.get("loc", [])
@@ -259,7 +263,7 @@ def _validate_command_fields(
     if errors:
         raise CQRSValidationError(
             f"Command validation failed: {'; '.join(errors)}",
-            errors=[{"field": "", "msg": e} for e in errors],  # type: ignore[misc]
+            errors=[FieldError(field="", message=e) for e in errors],
         )
 
 
@@ -368,5 +372,5 @@ def _validate_query_fields(
     if errors:
         raise CQRSValidationError(
             f"Query validation failed: {'; '.join(errors)}",
-            errors=[{"field": "", "msg": e} for e in errors],  # type: ignore[misc]
+            errors=[FieldError(field="", message=e) for e in errors],
         )

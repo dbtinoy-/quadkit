@@ -104,13 +104,13 @@ async def test_upload_pipeline_accept_and_reject(tmp_path: Path) -> None:
         assert saved.exists()
         assert saved.read_bytes() == b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
-        # Wrong extension → 422 with the typed validator's message.
+        # Wrong extension → 422 with a sanitized validator message.
         bad_ext = bed.post(
             "/avatars",
             files={"file": ("run.exe", b"MZ", "application/x-msdownload")},
         )
         assert bad_ext.status_code == 422
-        assert "exe" in bad_ext.json["error"].lower() or "." in bad_ext.json["error"]
+        assert bad_ext.json["error"] == "File type is not allowed"
 
         # Oversize → 422 on size.
         big = bed.post(
@@ -130,5 +130,5 @@ async def test_upload_pipeline_accept_and_reject(tmp_path: Path) -> None:
             size=2,
             file=StarletteUploadFile(io.BytesIO(b"MZ"), filename="evil.png"),
         )
-        with pytest.raises(ValueError, match="escapes base directory"):
+        with pytest.raises(ValueError, match="escapes the allowed base directory"):
             await evil.save_to(tmp_path / "../../../evil.png", base_dir=tmp_path)

@@ -144,7 +144,7 @@ class AgentsProvider(Provider):
         except Exception:  # noqa: BLE001 — optional governance registration degrades
             logger.debug("agents_governance_not_available")
 
-        # Optional: guard pipeline (from the optional provider)
+        # Optional: guard pipeline (from quadkit-ai-guard)
         guard_pipeline = None
         try:
             from quadkit.contracts.ai.guards import GuardPipelineProtocol
@@ -215,7 +215,7 @@ class AgentsProvider(Provider):
         except Exception:  # noqa: BLE001 — optional module graph registration degrades
             logger.debug("agents_module_graph_not_available")
 
-        # Optional: working memory (from the optional provider)
+        # Optional: working memory (from quadkit-ai-memory)
         working_memory = None
         try:
             from quadkit.contracts.ai.memory import WorkingMemoryProtocol

@@ -12,6 +12,7 @@ except ImportError:
     HAS_SQLITE = False
 
 
+DatabaseMonitor: Any = None
 HAS_MONITORING = False
 try:
     from quadkit.sql.monitoring import DatabaseMonitor as _RealDatabaseMonitor
@@ -20,4 +21,3 @@ try:
     HAS_MONITORING = True
 except ImportError:
     HAS_MONITORING = False
-    DatabaseMonitor = None  # type: ignore[assignment,misc]

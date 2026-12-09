@@ -23,6 +23,9 @@ def test_authorizer_protocol_has_union_methods() -> None:
         "register_role",
         "remove_role",
         "sync_from_db",
+        # Admin expands a user's permissions from role names; without this the
+        # call needs a cast and the protocol understates what it must provide.
+        "get_role_permissions",
     }
     assert expected.issubset(set(AuthorizerProtocol.__dict__))
 

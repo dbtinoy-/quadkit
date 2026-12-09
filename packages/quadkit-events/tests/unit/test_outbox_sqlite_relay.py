@@ -548,3 +548,111 @@ async def test_custom_deserializer_cannot_return_string_event_identity():
         assert (await rows(db))[0]["status"] == "pending"
     finally:
         await db.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "malformation",
+    [
+        "not_result",
+        "bad_success",
+        "bad_rows",
+        "too_many",
+        "count_bool",
+        "count_mismatch",
+        "missing_field",
+        "bad_id",
+        "duplicate",
+    ],
+)
+async def test_malformed_pending_page_has_no_handoffs(malformation):
+    from quadkit.contracts.data.sql.database import QueryResult
+
+    db, store = await setup_stores(False)
+    store.register_event_type("OrderApproved", OrderApproved)
+    sink = Sink()
+    relay = OutboxPublisher(store, acknowledged_sink=sink, batch_size=2)
+    original_query = db.execute_query
+    try:
+        await store.append(
+            "orders",
+            [OrderApproved(order_id=uuid4(), approved_on=date.today(), info={})],
+        )
+        row = (await original_query("SELECT * FROM event_outbox")).rows[0]
+        rows = [row]
+        count, success = 1, True
+        if malformation == "bad_success":
+            success = 1
+        elif malformation == "bad_rows":
+            rows = None
+        elif malformation == "too_many":
+            rows, count = [row, row, row], 3
+        elif malformation == "count_bool":
+            count = True
+        elif malformation == "count_mismatch":
+            count = 0
+        elif malformation == "missing_field":
+            rows = [row, {"event_id": "different"}]
+            count = 2
+        elif malformation == "bad_id":
+            rows = [{**row, "event_id": ""}]
+        elif malformation == "duplicate":
+            rows, count = [row, row], 2
+        response = (
+            object()
+            if malformation == "not_result"
+            else QueryResult(rows, count, 0.0, success)
+        )
+
+        async def malformed_query(*args, **kwargs):
+            return response
+
+        db.execute_query = malformed_query
+        with pytest.raises(EventStoreError):
+            await relay.publish_pending()
+        assert sink.received == []
+        db.execute_query = original_query
+        assert (await rows_for_test(db))[0]["status"] == "pending"
+    finally:
+        await db.disconnect()
+
+
+async def rows_for_test(db):
+    return (await db.execute_query("SELECT * FROM event_outbox")).rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "malformation", ["not_result", "bad_success", True, 1.0, -1, 2, None]
+)
+async def test_malformed_status_ack_can_follow_real_commit(malformation):
+    from quadkit.contracts.data.sql.database import UpdateResult
+
+    db, store = await setup_stores(False)
+    store.register_event_type("OrderApproved", OrderApproved)
+    event = OrderApproved(order_id=uuid4(), approved_on=date.today(), info={})
+    sink = Sink()
+    relay = OutboxPublisher(store, acknowledged_sink=sink)
+    original_update = db.execute_update
+
+    async def committed_but_malformed(*args, **kwargs):
+        committed = await original_update(*args, **kwargs)
+        assert committed.success is True
+        assert committed.affected_rows == 1
+        if malformation == "not_result":
+            return object()
+        if malformation == "bad_success":
+            return UpdateResult(1, 0.0, 1)
+        return UpdateResult(malformation, 0.0, True)
+
+    try:
+        await store.append("orders", [event])
+        db.execute_update = committed_but_malformed
+        with pytest.raises(EventStoreError):
+            await relay.publish_pending()
+        assert sink.received == [event]
+        assert (await rows(db))[0]["status"] == "published"
+        db.execute_update = original_update
+        assert await relay.publish_pending() == 0
+    finally:
+        await db.disconnect()

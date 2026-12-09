@@ -22,4 +22,4 @@ async def test_client_attribute_takes_precedence_and_does_not_hang():
 
     # Should return None (error handled) and complete promptly
     result = await asyncio.wait_for(backend.get("some-key"), timeout=1)
-    assert result is None
+    assert result.is_err(), "a failed get must not look like a cache miss"

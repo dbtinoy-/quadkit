@@ -34,6 +34,7 @@ class TestSqlCliContributor:
             "health",
             "domain",
             "migration",
+            "crud_service",
             "service",
         ]
 
@@ -59,6 +60,7 @@ class TestSqlCliContributor:
             "health": "quadkit.sql.cli.generators.health_check:HealthCheckGenerator",
             "domain": "quadkit.sql.cli.generators.entity_model:EntityModelGenerator",
             "migration": "quadkit.sql.cli.generators.entity_migration:EntityMigrationGenerator",
+            "crud_service": "quadkit.sql.cli.generators.crud_service:CrudServiceGenerator",
             "service": "quadkit.sql.cli.generators.service:ServiceGenerator",
         }
 

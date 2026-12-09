@@ -33,4 +33,4 @@ from __future__ import annotations
 
 from quadkit.tasks.dispatch.core import _background_tasks, _DelayedCallable, delay
 
-__all__ = ["_DelayedCallable", "_background_tasks", "delay"]
+__all__ = ["delay"]

@@ -48,7 +48,7 @@ class _StreamContext:
     @property
     def status(self) -> int:
         """HTTP status code of the response."""
-        return self._resp.status
+        return int(self._resp.status)
 
     def raise_for_status(self) -> None:
         """Raise :class:`~quadkit.contracts.web.models.HttpStatusError` for 4xx/5xx.

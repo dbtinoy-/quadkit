@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-workflow"
-version = "0.0.50"
+version = "0.0.60"
 description = "Workflow orchestration for the Quadkit Framework (pipelines, bulk ops, sagas, graph engine)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,12 +23,16 @@ classifiers = [
     "Framework :: AsyncIO",
     "Typing :: Typed",
 ]
-authors = [{ name = "Quadkit Framework Team", email = "team@quadkit.dev" }]
-maintainers = [{ name = "Quadkit Framework Team", email = "team@quadkit.dev" }]
+authors = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
+maintainers = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
 
 dependencies = [
-    "quadkit-contracts>=0.0.2",
-    "quadkit>=0.0.2",
+    "quadkit-contracts>=0.0.60",
+    "quadkit>=0.0.60",
     "typing-extensions>=4.0.0",
     "typer>=0.9.0",
 ]
@@ -42,7 +46,7 @@ Changelog = "https://github.com/dbtinoy-/quadkit/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
@@ -53,7 +57,7 @@ dev = ["ruff>=0.16.4", "mypy>=1.0.0"]
 [dependency-groups]
 dev = ["ruff>=0.16.4", "mypy>=1.0.0"]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
@@ -70,6 +74,8 @@ workflow = "quadkit.workflow.di.provider:WorkflowProvider"
 workflow = "quadkit.workflow.cli.contributor:WorkflowCliContributor"
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed"]
 packages = ["src/quadkit"]
 
 [tool.uv.sources]
@@ -118,12 +124,18 @@ force-sort-within-sections = true
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# ``--import-mode=importlib`` is required, not cosmetic: tests/unit and
+# tests/integration both contain a ``test_state_machine_persistence_boundaries``
+# (mocked unit contracts vs. real Postgres), and without it pytest treats them
+# as one module and aborts collection -- which made this member's floor
 addopts = [
     "--cov=quadkit.workflow",
     "--cov-report=term",
     "--cov-report=html",
     "--cov-fail-under=90",
+    "--import-mode=importlib",
 ]
 markers = [
     "integration: marks tests as integration tests",
+    "requires_postgres: marks tests that require a live PostgreSQL connection",
 ]

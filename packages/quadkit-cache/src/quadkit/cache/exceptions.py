@@ -25,7 +25,7 @@ Example:
     except CacheTimeoutError as e:
         logger.warning("Cache timeout", timeout=e.timeout_seconds)
     except CacheError as e:
-        logger.error("Cache operation failed", error=str(e))
+        logger.error("Cache operation failed", error_type=type(e).__name__)
     ```
 """
 

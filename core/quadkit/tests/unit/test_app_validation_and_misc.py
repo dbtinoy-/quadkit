@@ -228,3 +228,66 @@ class TestReexportExpansion:
         ReexportExpansionPhase().execute(ctx)
         assert ctx.nodes[api] is not api_node_before
         assert ctx.nodes[api].exports == frozenset({Concrete})
+
+
+class TestNestedSectionValidation:
+    """Boot validation must descend into module sections.
+
+    ``QuadkitConfig`` stores each module section as the raw dict it was loaded
+    from, so validating only the root meant no module's
+    ``validate_for_environment`` ever ran -- sixteen implementations across
+    thirteen packages, including production guards for debug mode, endpoint
+    exposure and pickle trust. The failure was silent: the broad
+    ``except (TypeError, AttributeError, ValueError)`` in
+    ``validate_all_configs`` swallowed a mis-shaped call at debug level.
+    """
+
+    def test_a_nested_section_is_validated(self) -> None:
+        """A section present in the root is materialized and validated."""
+        from quadkit.app.config_validation import _section_configs
+        from quadkit.config import QuadkitConfig
+        from quadkit.contracts.core.config import Environment
+        from quadkit.monitor.config import MonitorConfig
+
+        root = QuadkitConfig.from_dict({"env": "production", "monitor": {}})
+        sections = _section_configs(root, MagicMock())
+        monitor = [s for s in sections if isinstance(s, MonitorConfig)]
+        assert monitor, "the monitor section was not materialized"
+        # The root's environment is stamped on: a section has none of its own.
+        assert monitor[0].env == Environment.PRODUCTION
+
+    def test_a_nested_section_error_aborts_boot(self) -> None:
+        """A blocking section issue propagates out of validate_app_config."""
+        from quadkit.config import QuadkitConfig
+
+        root = QuadkitConfig.from_dict({"env": "production", "monitor": {}})
+        with pytest.raises(ConfigurationError, match="refusing to start"):
+            validate_app_config(root, MagicMock())
+
+    def test_an_unmodelled_section_is_skipped_not_fatal(self) -> None:
+        """A third-party section with no model must not break the app."""
+        from quadkit.config import QuadkitConfig
+
+        root = QuadkitConfig.from_dict(
+            {
+                "env": "production",
+                "monitor": {"endpoints": {"trusted_network": True}},
+                "some_third_party_tool": {"whatever": 1},
+            }
+        )
+        validate_app_config(root, MagicMock())  # must not raise
+
+    def test_zero_arg_validate_for_environment_still_works(self) -> None:
+        """Both documented shapes are supported.
+
+        The protocol does not pin a signature, and implementations exist in
+        both forms. Calling a zero-argument one with ``env`` raised
+        ``TypeError``, which the broad handler logged and swallowed.
+        """
+        from quadkit.config.lib.validation import validate_all_configs
+
+        class _ZeroArg:
+            def validate_for_environment(self) -> list:
+                return [_issue("warning")]
+
+        assert len(validate_all_configs([_ZeroArg()])) == 1

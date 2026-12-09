@@ -16,8 +16,9 @@ External dependencies (all optional — guarded at runtime):
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, cast
 
+from quadkit.ai.mcp.connectors._args import guard_tool_args
 from quadkit.ai.mcp.types import MCPResource, MCPToolDefinition, MCPToolResult
 from quadkit.logging import (
     get_logger,
@@ -27,6 +28,8 @@ from quadkit.serialization import dumps_str
 logger = get_logger(__name__)
 
 _DRIVE_API = "https://www.googleapis.com/drive/v3"
+
+HINT_HTTP = "Install it with: pip install quadkit-ai-mcp[http]"
 _EXPORT_TYPES: dict[str, str] = {
     "application/vnd.google-apps.document": "text/plain",
     "application/vnd.google-apps.spreadsheet": "text/csv",
@@ -124,6 +127,7 @@ class GoogleDriveConnector:
             ).to_dict(),
         ]
 
+    @guard_tool_args
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> MCPToolResult:
         """Dispatch tool calls.
 
@@ -135,6 +139,16 @@ class GoogleDriveConnector:
             MCPToolResult with JSON data or error.
         """
         from quadkit.contracts.mcp.exceptions import MCPToolCallError
+
+        # Every tool on this connector needs HTTP: fail here with the install
+        # hint instead of surfacing a generic sanitized API failure below.
+        try:
+            import aiohttp  # noqa: F401 — availability probe
+        except ImportError:
+            return MCPToolResult.error(
+                "aiohttp is required for GoogleDriveConnector. "
+                "Install it with: pip install quadkit-ai-mcp[http]"
+            )
 
         dispatch = {
             "gdrive_list_files": self._list_files,
@@ -200,7 +214,7 @@ class GoogleDriveConnector:
         token = await self._access_token()
         if token is None:
             return MCPToolResult.error(
-                "google-auth is required for GoogleDriveConnector — install google-auth"
+                "google-auth is required for GoogleDriveConnector — pip install quadkit-ai-mcp[gdrive]"
             )
         data = await self._drive_get("files", params, token)
         if "error" in data:
@@ -214,7 +228,7 @@ class GoogleDriveConnector:
         token = await self._access_token()
         if token is None:
             return MCPToolResult.error(
-                "google-auth is required for GoogleDriveConnector — install google-auth"
+                "google-auth is required for GoogleDriveConnector — pip install quadkit-ai-mcp[gdrive]"
             )
         # Get file metadata to determine MIME type
         meta = await self._drive_get(
@@ -250,10 +264,10 @@ class GoogleDriveConnector:
     async def _access_token(self) -> str | None:
         """Return a valid Bearer token, refreshing if necessary."""
         try:
-            from google.auth.transport.requests import (  # type: ignore[import-not-found]
+            from google.auth.transport.requests import (
                 Request,
             )
-            from google.oauth2 import service_account  # type: ignore[import-not-found]
+            from google.oauth2 import service_account
         except ImportError:
             return None
         if self._credentials is None:
@@ -271,7 +285,7 @@ class GoogleDriveConnector:
             # google-auth's refresh transport is blocking — keep the event
             # loop free by running it in a worker thread.
             await asyncio.to_thread(creds.refresh, Request())
-        return creds.token
+        return cast("str | None", creds.token)
 
     # ------------------------------------------------------------------
     # HTTP helpers
@@ -284,7 +298,9 @@ class GoogleDriveConnector:
             import aiohttp
         except ImportError:
             return {
-                "error": {"message": "aiohttp is required for GoogleDriveConnector"}
+                "error": {
+                    "message": "aiohttp is required for GoogleDriveConnector. Install it with: pip install quadkit-ai-mcp[http]"
+                }
             }
         headers = {"Authorization": f"Bearer {token}"}
         url = f"{_DRIVE_API}/{path}"
@@ -305,7 +321,9 @@ class GoogleDriveConnector:
         try:
             import aiohttp
         except ImportError:
-            return ""
+            raise ImportError(
+                "aiohttp is required for GoogleDriveConnector. " + HINT_HTTP
+            ) from None
         headers = {"Authorization": f"Bearer {token}"}
         url = f"{_DRIVE_API}/files/{file_id}/export"
         async with aiohttp.ClientSession(headers=headers) as session:
@@ -316,7 +334,7 @@ class GoogleDriveConnector:
             ) as resp:
                 if resp.status != 200:
                     return f"Export failed: HTTP {resp.status}"
-                return await resp.text()
+                return str(await resp.text())
 
 
 __all__ = ["GoogleDriveConnector"]

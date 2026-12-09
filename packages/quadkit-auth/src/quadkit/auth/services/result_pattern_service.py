@@ -77,7 +77,7 @@ class AuthServiceWithResultPattern:
 
             return Ok(None)
         except Exception as e:  # noqa: BLE001  # demo service - broad catch for Result pattern demonstration
-            logger.error("password_validation_failed: %s", e)
+            logger.error("password_validation_failed", error_type=type(e).__name__)
             return Err(AuthError(f"Password validation failed: {e}"))
 
     async def verify_credentials(
@@ -145,7 +145,7 @@ class AuthServiceWithResultPattern:
             # In production: deserialize properly
             return Ok(cached_data)
         except Exception as e:  # noqa: BLE001  # demo service - broad catch for Result pattern demonstration
-            logger.error("token_cache_retrieval_failed: %s", e)
+            logger.error("token_cache_retrieval_failed", error_type=type(e).__name__)
             return Err(AuthError(f"Token retrieval failed: {e}"))
 
     async def cache_token(
@@ -180,7 +180,7 @@ class AuthServiceWithResultPattern:
 
             return Ok(None)
         except Exception as e:  # noqa: BLE001  # demo service - broad catch for Result pattern demonstration
-            logger.error("token_cache_failed: %s", e)
+            logger.error("token_cache_failed", error_type=type(e).__name__)
             return Err(AuthError(f"Token caching failed: {e}"))
 
     async def invalidate_token(self, token_id: str) -> Result[None, AuthError]:
@@ -203,7 +203,7 @@ class AuthServiceWithResultPattern:
 
             return Ok(None)
         except Exception as e:  # noqa: BLE001  # demo service - broad catch for Result pattern demonstration
-            logger.error("token_invalidation_failed: %s", e)
+            logger.error("token_invalidation_failed", error_type=type(e).__name__)
             return Err(AuthError(f"Token invalidation failed: {e}"))
 
 

@@ -59,6 +59,13 @@ if TYPE_CHECKING:
     )
     from quadkit.workflow.execution.checkpoint import WorkflowCheckpoint
     from quadkit.workflow.execution.history import ExecutionHistory
+    from quadkit.workflow.execution.pause import CheckpointStoreProtocol
+    from quadkit.workflow.execution.pause_database import DatabasePauseCheckpointStore
+    from quadkit.workflow.execution.pause_single_use import (
+        SingleUseDatabasePauseCheckpointStore,
+        SingleUsePauseInspection,
+        SingleUsePauseReference,
+    )
     from quadkit.workflow.execution.runner import WorkflowRunner
     from quadkit.workflow.graph.builder import WorkflowBuilder
     from quadkit.workflow.graph.edge import WorkflowEdge
@@ -192,6 +199,26 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
         "quadkit.workflow.execution.checkpoint",
         "WorkflowCheckpoint",
     ),
+    "CheckpointStoreProtocol": (
+        "quadkit.workflow.execution.pause",
+        "CheckpointStoreProtocol",
+    ),
+    "DatabasePauseCheckpointStore": (
+        "quadkit.workflow.execution.pause_database",
+        "DatabasePauseCheckpointStore",
+    ),
+    "SingleUseDatabasePauseCheckpointStore": (
+        "quadkit.workflow.execution.pause_single_use",
+        "SingleUseDatabasePauseCheckpointStore",
+    ),
+    "SingleUsePauseInspection": (
+        "quadkit.workflow.execution.pause_single_use",
+        "SingleUsePauseInspection",
+    ),
+    "SingleUsePauseReference": (
+        "quadkit.workflow.execution.pause_single_use",
+        "SingleUsePauseReference",
+    ),
     "ExecutionHistory": ("quadkit.workflow.execution.history", "ExecutionHistory"),
     # Checkpoint
     "InMemoryContentCheckpointStore": (
@@ -254,12 +281,14 @@ __all__ = [
     "BulkOperationState",
     "BulkOperationTimeoutError",
     "CacheContentCheckpointStore",
+    "CheckpointStoreProtocol",
     "ConditionalStep",
     "ContentAddressedSaga",
     "ContentAddressedStage",
     "ContentCheckpointConfig",
     "CycleDetectedError",
     "DatabaseContentCheckpointStore",
+    "DatabasePauseCheckpointStore",
     "ExecutionHistory",
     "FunctionStep",
     "GateNode",
@@ -282,6 +311,9 @@ __all__ = [
     "PipelineStep",
     "PipelineStepError",
     "SagaStep",
+    "SingleUseDatabasePauseCheckpointStore",
+    "SingleUsePauseInspection",
+    "SingleUsePauseReference",
     "StepExecutionResult",
     "StepStatus",
     "SubworkflowNode",

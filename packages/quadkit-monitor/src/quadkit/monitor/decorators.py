@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable
 import functools
 import time
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from quadkit.logging import get_logger
 
@@ -73,13 +73,12 @@ def monitor(
                     logger.error(
                         "operation_error",
                         duration_ms=elapsed_ms,
-                        error=str(exc),
                         error_type=type(exc).__name__,
                         **log_ctx,
                     )
                     raise
 
-            return async_wrapper  # type: ignore[return-value]
+            return cast("F", async_wrapper)
 
         @functools.wraps(fn)
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -98,12 +97,11 @@ def monitor(
                 logger.error(
                     "operation_error",
                     duration_ms=elapsed_ms,
-                    error=str(exc),
                     error_type=type(exc).__name__,
                     **log_ctx,
                 )
                 raise
 
-        return sync_wrapper  # type: ignore[return-value]
+        return cast("F", sync_wrapper)
 
     return decorator

@@ -139,19 +139,33 @@ class SQLiteProvider(DatabaseDriver):
         conn = await aiosqlite.connect(path)
         # Enable row factory for dict-like access
         conn.row_factory = aiosqlite.Row
-        # WAL allows concurrent readers/writers without SQLITE_BUSY; the
-        # busy_timeout makes a writer wait instead of failing immediately
-        # when another connection holds the write lock momentarily.
-        if path != ":memory:":
-            await conn.execute("PRAGMA journal_mode=WAL")
-        await conn.execute("PRAGMA busy_timeout=5000")
-        # SQLite parses FOREIGN KEY clauses but does not enforce them
-        # unless each connection opts in. Without this pragma the DDL
-        # the schema declares (referential actions included) is inert
-        # at runtime: dangling references insert silently and ON DELETE
-        # rules never fire. Enforcement is per-connection in SQLite, so
-        # it belongs here, at the one connection birthplace.
-        await conn.execute("PRAGMA foreign_keys=ON")
+        try:
+            # busy_timeout FIRST: it makes every later pragma — the WAL
+            # switch included — wait on a momentarily held lock instead of
+            # failing immediately (a fresh connection's default timeout is
+            # 0, so a WAL switch raced against another opener raises
+            # `database is locked` on the spot). WAL itself allows
+            # concurrent readers/writers without SQLITE_BUSY.
+            await conn.execute("PRAGMA busy_timeout=5000")
+            if path != ":memory:":
+                await conn.execute("PRAGMA journal_mode=WAL")
+            # SQLite parses FOREIGN KEY clauses but does not enforce them
+            # unless each connection opts in. Without this pragma the DDL
+            # the schema declares (referential actions included) is inert
+            # at runtime: dangling references insert silently and ON DELETE
+            # rules never fire. Enforcement is per-connection in SQLite, so
+            # it belongs here, at the one connection birthplace.
+            await conn.execute("PRAGMA foreign_keys=ON")
+        except BaseException:
+            # A pragma failure must not strand the just-opened connection:
+            # its worker thread would outlive this failed create and block
+            # interpreter shutdown forever. Close best-effort, then re-raise
+            # the original failure.
+            try:
+                await conn.close()
+            except Exception:  # noqa: S110 - best-effort cleanup before re-raise
+                pass
+            raise
         return conn
 
     async def _close_connection(self, connection: Any) -> None:

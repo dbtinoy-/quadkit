@@ -143,7 +143,7 @@ class TokenProvider(Provider):
             from pydantic import SecretStr
 
             # If RSA algorithm chosen and secret is not an RSA PEM, generate an ephemeral keypair
-            keys_to_pass = None
+            keys_to_pass: dict[str, Any] | None = None
             current_kid = None
             if self.jwt_algorithm.startswith(("RS", "PS")):
                 # If secret_key looks like a PEM private key, use it
@@ -197,7 +197,7 @@ class TokenProvider(Provider):
             if keys_to_pass is not None and current_kid is not None:
                 self.token_manager = JWTTokenManager(
                     current_key_id=current_kid,
-                    keys=keys_to_pass,  # type: ignore[arg-type]
+                    keys=keys_to_pass,
                     algorithm=self.jwt_algorithm,
                     access_expiration_hours=self.jwt_access_expiration_hours,
                     refresh_expiration_days=self.jwt_refresh_expiration_days,

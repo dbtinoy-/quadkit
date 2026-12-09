@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import keyword
 from pathlib import Path
 
 from quadkit.codegen import (
@@ -142,6 +143,7 @@ class ControllerGenerator(GeneratorBase):
     """
 
     supports_entity_spec = True
+    supports_crud_service_v1 = True
 
     def __init__(self, output_dir: str | Path = "src/controllers") -> None:
         super().__init__(output_dir=output_dir)
@@ -201,12 +203,20 @@ class ControllerGenerator(GeneratorBase):
         if not (selected_ops["create"] or selected_ops["update"]):
             validator_module = ""
             validator_function = ""
+        crud_service_module = str(options.get("crud_service_module") or "")
+        if crud_service_module and any(
+            not part.isidentifier() or keyword.iskeyword(part)
+            for part in crud_service_module.split(".")
+        ):
+            raise ValueError("crud_service_module must be a valid Python module name")
         file_path = self.output_dir / f"{model_name}_controller.py"
         class_name = self._to_pascal_case(name)
         content = self.render_template(
             "controller.py.jinja2",
             {
                 "class_name": class_name,
+                "crud_service_module": crud_service_module,
+                "delegate": "service" if crud_service_module else "repo",
                 "model_name": model_name,
                 "resource_name": resource_name,
                 "resource_path": api_path.strip("/"),

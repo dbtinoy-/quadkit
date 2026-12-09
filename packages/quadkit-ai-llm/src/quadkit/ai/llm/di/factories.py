@@ -6,7 +6,7 @@ implementations from typed config objects without hardcoding dependencies.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.ai import LLMClientProtocol
 from quadkit.contracts.ai.providers import ProviderRegistryProtocol
@@ -42,7 +42,7 @@ async def create_llm_client(
         ValueError: When ``config.provider`` is not registered.
     """
     try:
-        provider_info = registry.get_provider(config.provider)  # type: ignore[attr-defined]
+        provider_info = cast("Any", registry).get_provider(config.provider)
     except KeyError as exc:
         msg = f"Unsupported LLM provider: {config.provider!r}"
         raise ValueError(msg) from exc
@@ -77,10 +77,12 @@ async def create_llm_cache(
     from quadkit.ai.llm.caching.core import LLMCache, RedisLLMCache
 
     if cache is not None:
-        return RedisLLMCache(cache_backend=cache, ttl=config.cache_ttl)  # type: ignore[return-value]
+        return cast(
+            "LLMCacheProtocol", RedisLLMCache(cache_backend=cache, ttl=config.cache_ttl)
+        )
 
     if config.enable_cache and cache is None:
         msg = "CacheBackendProtocol required for LLM caching but not found in container"
         raise ValueError(msg)
 
-    return LLMCache(ttl=config.cache_ttl)  # type: ignore[return-value]
+    return cast("LLMCacheProtocol", LLMCache(ttl=config.cache_ttl))

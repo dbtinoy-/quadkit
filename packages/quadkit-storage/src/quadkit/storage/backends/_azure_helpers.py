@@ -36,9 +36,15 @@ async def to_bytes(data: Uploadable) -> bytes:
 
 
 def is_blob_not_found(exc: BaseException) -> bool:
-    """Return ``True`` when *exc* represents a missing Azure blob (404)."""
-    exc_str = str(exc)
-    return "BlobNotFound" in exc_str or "404" in exc_str
+    """Recognize only an SDK response explicitly identifying a missing blob."""
+    try:
+        from azure.core.exceptions import ResourceNotFoundError
+    except ImportError:
+        return False
+    return (
+        isinstance(exc, ResourceNotFoundError)
+        and getattr(exc, "error_code", None) == "BlobNotFound"
+    )
 
 
 def coerce_last_modified(value: Any) -> datetime:

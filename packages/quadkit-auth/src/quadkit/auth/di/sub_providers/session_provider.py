@@ -52,6 +52,7 @@ class SessionProvider(Provider):
         if session_store is not None and not isinstance(session_store, SessionStore):
             raise TypeError("session_store must implement SessionStore")
         self._session_store = session_store
+        self._resolved_session_store: SessionStore | None = session_store
 
     async def register(self, container: ContainerRegistrarProtocol) -> None:
         """Register :class:`SessionManagerImpl` as a singleton.
@@ -100,10 +101,14 @@ class SessionProvider(Provider):
                     raise TypeError(
                         "Resolved session_store must implement SessionStore"
                     )
-                manager = SessionManagerImpl(
-                    session_store=session_store
+                resolved_store = (
+                    session_store
                     if session_store is not None
-                    else InMemorySessionStore(),
+                    else InMemorySessionStore()
+                )
+                self._resolved_session_store = resolved_store
+                manager = SessionManagerImpl(
+                    session_store=resolved_store,
                     max_sessions_per_user=max_sessions,
                 )
                 built["manager"] = manager
@@ -121,9 +126,13 @@ class SessionProvider(Provider):
     async def boot(self, container: ContainerResolverProtocol) -> None:
         """Boot the session provider.
 
+        Eagerly resolves the session manager so the resolved store is known
+        for startup security checks.
+
         Args:
             container: The read-only container resolver.
         """
+        await container.resolve(SessionManagerImpl)
         logger.info("session_provider.started")
 
     async def shutdown(self) -> None:

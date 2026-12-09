@@ -109,6 +109,7 @@ class APIKeyManager:
         scopes: list[str] | None = None,
         expires_days: int | None = 365,
         prefix: str = "sk_live",
+        expires_at: datetime | None = None,
     ) -> tuple[str, APIKey]:
         """Create a new API key and persist its hash via the repository.
 
@@ -118,6 +119,10 @@ class APIKeyManager:
             scopes: Optional list of permission scopes.
             expires_days: Days until expiry (``None`` for non-expiring keys).
             prefix: Key family prefix written into the display prefix field.
+            expires_at: Explicit expiry timestamp. Wins over
+                ``expires_days`` when given (a past timestamp issues a
+                key that is already expired — fail closed); ``None``
+                keeps the ``expires_days`` behaviour.
 
         Returns:
             ``(raw_key, api_key_object)`` — the raw key is only returned once.
@@ -126,8 +131,7 @@ class APIKeyManager:
         key_hash = await PasswordHasher().hash(raw_key)
         display_prefix = raw_key[: self.DISPLAY_PREFIX_LENGTH]
 
-        expires_at: datetime | None = None
-        if expires_days:
+        if expires_at is None and expires_days:
             expires_at = datetime.now(UTC) + timedelta(days=expires_days)
 
         payload = {

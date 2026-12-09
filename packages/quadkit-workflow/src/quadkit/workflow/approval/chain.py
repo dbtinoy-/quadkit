@@ -59,7 +59,10 @@ class ApprovalChain:
     """
 
     def __init__(self, policy: ApprovalPolicy = ApprovalPolicy.ALL) -> None:
-        self._policy = policy
+        try:
+            self._policy = ApprovalPolicy(policy)
+        except (TypeError, ValueError):
+            raise ValueError("invalid approval policy") from None
         self._steps: list[ApprovalStep] = []
 
     # ------------------------------------------------------------------
@@ -72,7 +75,23 @@ class ApprovalChain:
         Args:
             step: The approval step to add.
         """
-        self._steps.append(step)
+        if type(step.name) is not str or not step.name.strip():
+            raise ValueError("approval step name must be a nonempty string")
+        if any(existing.name == step.name for existing in self._steps):
+            raise ValueError("approval step names must be unique")
+        if not callable(step.approver) or (
+            step.condition is not None and not callable(step.condition)
+        ):
+            raise ValueError("approval step callbacks must be callable")
+        # Capture identity and callbacks, not the caller-owned mutable object.
+        self._steps.append(
+            ApprovalStep(
+                name=step.name,
+                approver=step.approver,
+                condition=step.condition,
+                metadata=step.metadata.copy(),
+            )
+        )
 
     # ------------------------------------------------------------------
     # Execution
@@ -87,10 +106,11 @@ class ApprovalChain:
 
         Both *condition* and *approver* may be sync or async callables.
         Failure semantics are fail-closed for an approval gate: a step whose
-        *condition* raises still RUNS (an error must never silently skip an
-        approver), and a step whose *approver* raises is counted as
+        *condition* raises or returns a non-boolean still RUNS, and a step
+        whose *approver* raises or returns anything other than True is counted as
         :attr:`~ApprovalStatus.REJECTED` (a broken approver can never count
-        as approval).  Either failure is logged, and the chain continues.
+        as approval). Either failure is logged, and the chain continues. A chain
+        with no approval decisions is rejected under every policy.
 
         Returns:
             A 2-tuple of:
@@ -98,42 +118,52 @@ class ApprovalChain:
             - ``dict[str, ApprovalStatus]``: Per-step status keyed by step name.
         """
         results: dict[str, ApprovalStatus] = {}
+        # Snapshot the execution plan before calling any user callbacks.
+        steps = tuple(
+            (step.name, step.approver, step.condition) for step in self._steps
+        )
+        policy = self._policy
 
-        for step in self._steps:
-            if step.condition is not None:
+        for name, approver, condition in steps:
+            if condition is not None:
                 try:
-                    should_run = await _evaluate_callable(step.condition)
+                    should_run = await _evaluate_callable(condition)
                 except Exception as exc:  # noqa: BLE001 — fail closed: run the step
                     logger.warning(
                         "approval_step.condition_error",
                         error_type=safe_error_type(exc),
                     )
                     should_run = True
-                if not should_run:
-                    results[step.name] = ApprovalStatus.SKIPPED
+                if type(should_run) is not bool:
+                    logger.warning("approval_step.condition_invalid")
+                    should_run = True
+                if should_run is False:
+                    results[name] = ApprovalStatus.SKIPPED
                     logger.debug("approval_step.skipped")
                     continue
 
             logger.debug("approval_step.started")
             try:
-                approved = await _evaluate_callable(step.approver)
+                approved = await _evaluate_callable(approver)
             except Exception as exc:  # noqa: BLE001 — fail closed: count as rejected
                 logger.warning(
                     "approval_step.approver_error",
                     error_type=safe_error_type(exc),
                 )
                 approved = False
-            status = ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED
-            results[step.name] = status
+            status = (
+                ApprovalStatus.APPROVED if approved is True else ApprovalStatus.REJECTED
+            )
+            results[name] = status
             logger.info(
                 "approval_step.completed",
                 status=status,
             )
 
-        outcome = self._evaluate_policy(results)
+        outcome = self._evaluate_policy(results, policy)
         logger.info(
             "approval_chain.completed",
-            policy=self._policy,
+            policy=policy,
             approved=outcome,
             step_count=len(results),
         )
@@ -143,7 +173,9 @@ class ApprovalChain:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _evaluate_policy(self, results: dict[str, ApprovalStatus]) -> bool:
+    def _evaluate_policy(
+        self, results: dict[str, ApprovalStatus], policy: ApprovalPolicy
+    ) -> bool:
         """Apply the configured policy to determine the final outcome.
 
         Only :attr:`~ApprovalStatus.APPROVED` and
@@ -162,18 +194,18 @@ class ApprovalChain:
             if status != ApprovalStatus.SKIPPED
         }
         if not non_skipped:
-            # No runnable steps — treat as approved (vacuously true).
-            return True
+            # No approval decision was actually made.
+            return False
 
         approved_count = sum(
             1 for s in non_skipped.values() if s == ApprovalStatus.APPROVED
         )
         total = len(non_skipped)
 
-        if self._policy == ApprovalPolicy.ALL:
+        if policy == ApprovalPolicy.ALL:
             return approved_count == total
-        if self._policy == ApprovalPolicy.ANY:
+        if policy == ApprovalPolicy.ANY:
             return approved_count >= 1
-        if self._policy == ApprovalPolicy.MAJORITY:
+        if policy == ApprovalPolicy.MAJORITY:
             return approved_count > total / 2
         raise AssertionError("unreachable: all ApprovalPolicy members handled")

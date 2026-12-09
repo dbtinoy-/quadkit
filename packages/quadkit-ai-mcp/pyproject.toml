@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-ai-mcp"
-version = "0.0.50"
+version = "0.0.60"
 description = "MCP Server for Quadkit Framework - Model Context Protocol server for AI agents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -33,17 +33,15 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "quadkit>=0.0.2",
-    "quadkit-contracts>=0.0.2",
+    "quadkit>=0.0.60",
+    "quadkit-contracts>=0.0.60",
     "typing-extensions>=4.0.0",
-    "typer>=0.9.0",
-    "jinja2>=3.1.0,<4",
 ]
 authors = [
-    { name = "Quadkit Framework Team", email = "team@quadkit.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 maintainers = [
-    { name = "Quadkit Framework Team", email = "team@quadkit.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 
 [project.license]
@@ -57,14 +55,34 @@ Issues = "https://github.com/dbtinoy-/quadkit/issues"
 Changelog = "https://github.com/dbtinoy-/quadkit/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
+cli = [
+    "typer>=0.9.0",
+    "jinja2>=3.1.0,<4",
+]
+http = [
+    "aiohttp>=3.9.0",
+    # HTML -> Markdown for web_fetch; degrades to raw HTML with a hint when absent.
+    # Floor wheel-verified: HTML2Text/handle/ignore_links/ignore_images present.
+    "html2text>=2020.1.16",
+]
+# Drive needs both the HTTP transport and google-auth (service_account +
+# auth.transport.requests, both present since 2.0.0; wheel-verified floor).
+gdrive = [
+    "quadkit-ai-mcp[http]",
+    "google-auth>=2.0.0",
+]
+all = [
+    "quadkit-ai-mcp[cli,http,gdrive]",
+]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
     "pytest-mock>=3.10.0",
 ]
 dev = [
+    "quadkit-ai-mcp[cli]",
     "ruff>=0.8.0",
     "mypy>=1.0.0",
 ]
@@ -83,11 +101,13 @@ ai-mcp = "quadkit.ai.mcp.config:MCPConfig"
 
 [dependency-groups]
 dev = [
+    "typer>=0.9.0",
+    "jinja2>=3.1.0,<4",
     "ruff>=0.8.0",
     "mypy>=1.0.0",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
@@ -114,7 +134,7 @@ python_version = "3.11"
 namespace_packages = true
 explicit_package_bases = true
 mypy_path = ["src"]
-disable_error_code = ["attr-defined", "unused-ignore", "unreachable", "no-untyped-def", "type-arg", "misc", "arg-type", "assignment", "return-value", "override", "call-arg", "no-any-return", "operator", "dict-item", "import-not-found"]
+ignore_missing_imports = false
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
@@ -131,6 +151,10 @@ show_error_codes = true
 overrides = [
     { module = "tests.*", ignore_errors = true },
     { module = "docs.*", ignore_errors = true },
+    # Third-party imports in src/ are all optional-extra gated (warn_unused_configs
+    # verifies the list): typer [cli]; aiohttp + html2text [http]; google-auth
+    # namespaces [gdrive]. structlog rides quadkit core's guaranteed dep.
+    { module = ["typer", "aiohttp.*", "html2text", "google.auth.*", "google.oauth2.*"], ignore_missing_imports = true },
 ]
 
 [tool.uv.sources.quadkit]
@@ -151,6 +175,8 @@ markers = [
 ]
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed", "/src/quadkit/ai/__init__.py"]
 packages = [
     "src/quadkit",
 ]

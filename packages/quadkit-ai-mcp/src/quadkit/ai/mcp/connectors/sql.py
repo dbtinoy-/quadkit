@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from quadkit.ai.mcp.connectors._args import guard_tool_args
 from quadkit.ai.mcp.types import MCPResource, MCPToolDefinition, MCPToolResult
 from quadkit.contracts.data.identifiers import Column
 from quadkit.logging import (
@@ -172,6 +173,7 @@ class SQLConnector:
             ).to_dict(),
         ]
 
+    @guard_tool_args
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> MCPToolResult:
         """Dispatch tool calls to handler methods.
 

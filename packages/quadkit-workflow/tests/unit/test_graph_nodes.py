@@ -2,20 +2,38 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
+from graph_helpers import ConstantNode
 import pytest
 
 from quadkit.workflow.exceptions import HumanInputRequiredError
-from graph_helpers import ConstantNode
-
+from quadkit.workflow.graph.engine import WorkflowEngine
 from quadkit.workflow.graph.node import AbstractWorkflowNode, NodeType
 from quadkit.workflow.nodes.gate_node import GateNode
 from quadkit.workflow.nodes.human_node import HumanNode
-from quadkit.workflow.graph.edge import WorkflowEdge
-from quadkit.workflow.graph.engine import WorkflowEngine
 from quadkit.workflow.nodes.subworkflow_node import SubworkflowNode
+
+
+def test_graph_and_node_exports_import_in_a_fresh_interpreter() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from quadkit.workflow.nodes.agent_node import AgentNode\n"
+                "from quadkit.workflow.graph import WorkflowBuilder\n"
+                "assert AgentNode and WorkflowBuilder"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 class TestAbstractNodeProperties:
@@ -106,7 +124,7 @@ class TestGateNode:
         assert result == {}
 
     def test_routes_stored_on_instance(self) -> None:
-        cond = lambda s: True  # noqa: E731
+        cond = lambda _state: True  # noqa: E731
         node = GateNode("g", routes={"target": cond})
         assert node.routes["target"] is cond
 
@@ -183,10 +201,6 @@ class TestEngineResumeKeyResolution:
 
     @pytest.mark.asyncio
     async def test_resume_uses_paused_node_resume_key(self) -> None:
-        from quadkit.workflow.graph.engine import WorkflowEngine
-        from quadkit.workflow.graph.edge import WorkflowEdge
-        from quadkit.result import Ok
-
         node = HumanNode("ask", prompt="Confirm?", output_key="answer")
         engine = WorkflowEngine(
             name="custom-key",
@@ -206,8 +220,6 @@ class TestEngineResumeKeyResolution:
 
     @pytest.mark.asyncio
     async def test_resume_explicit_response_key_overrides_node(self) -> None:
-        from quadkit.workflow.graph.engine import WorkflowEngine
-
         node = HumanNode("ask", prompt="Confirm?", output_key="answer")
         engine = WorkflowEngine(
             name="explicit-key",

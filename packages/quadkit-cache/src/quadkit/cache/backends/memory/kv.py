@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import fnmatch
 from typing import Any
 
-from quadkit.cache.backends.memory_state import MemoryStateStore
+from quadkit.cache.backends.memory_state import MemoryStateStore, _validate_ttl
 from quadkit.contracts.infra.storage import StorageBackendProtocol, StorageType
 from quadkit.logging import get_logger
 
@@ -26,13 +25,22 @@ class InMemoryStorage(StorageBackendProtocol):
         self,
         max_size: int = 10000,
         default_ttl: int | None = None,
-        cleanup_interval: int = 60,
+        cleanup_interval: float = 60,
     ):
+        _validate_ttl(default_ttl)
+        if (
+            type(cleanup_interval) not in (int, float)
+            or not 0 < cleanup_interval <= 2_147_483_647
+        ):
+            raise ValueError("cleanup_interval must be a positive finite number")
+        if type(max_size) is not int or max_size <= 0:
+            raise ValueError("max_size must be a positive integer")
         self.max_size = max_size
         self.default_ttl = default_ttl
         self.cleanup_interval = cleanup_interval
         self._stores: dict[str, MemoryStateStore] = {}
         self._lock = asyncio.Lock()
+        self._lifecycle_lock = asyncio.Lock()
         self._cleanup_task: asyncio.Task[None] | None = None
         self._connected = False
 
@@ -49,18 +57,29 @@ class InMemoryStorage(StorageBackendProtocol):
         return self._stores[namespace]
 
     async def connect(self) -> None:
-        self._connected = True
-        self._cleanup_task = asyncio.create_task(self._periodic_cleanup())
+        async with self._lifecycle_lock:
+            if self._connected:
+                return
+            self._connected = True
+            self._cleanup_task = asyncio.create_task(self._periodic_cleanup())
 
     async def disconnect(self) -> None:
-        self._connected = False
-        if self._cleanup_task:
-            self._cleanup_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._cleanup_task
-
-        async with self._lock:
-            self._stores.clear()
+        async with self._lifecycle_lock:
+            self._connected = False
+            task = self._cleanup_task
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    # Swallow only the cleanup task's own cancellation, not
+                    # cancellation of the caller waiting for shutdown.
+                    current = asyncio.current_task()
+                    if current is not None and current.cancelling():
+                        raise
+                self._cleanup_task = None
+            async with self._lock:
+                self._stores.clear()
 
     async def get(self, key: str, namespace: str | None = None) -> Any | None:
         ns = namespace or "default"
@@ -74,10 +93,12 @@ class InMemoryStorage(StorageBackendProtocol):
         namespace: str | None = None,
         ttl: int | None = None,
     ) -> bool:
+        effective_ttl = ttl if ttl is not None else self.default_ttl
+        _validate_ttl(effective_ttl)
         ns = namespace or "default"
         async with self._lock:
-            effective_ttl = ttl or self.default_ttl
-            return await self._get_store(ns).set(key, value, effective_ttl)
+            await self._get_store(ns).set(key, value, effective_ttl)
+            return True
 
     async def delete(self, key: str, namespace: str | None = None) -> bool:
         ns = namespace or "default"
@@ -85,8 +106,9 @@ class InMemoryStorage(StorageBackendProtocol):
             return await self._get_store(ns).delete(key)
 
     async def exists(self, key: str, namespace: str | None = None) -> bool:
-        val = await self.get(key, namespace)
-        return val is not None
+        ns = namespace or "default"
+        async with self._lock:
+            return await self._get_store(ns).exists(key)
 
     async def list_keys(
         self,
@@ -117,7 +139,7 @@ class InMemoryStorage(StorageBackendProtocol):
             except asyncio.CancelledError:
                 break
             except Exception:  # noqa: BLE001 — a foreign cleanup error must not kill the cleanup task
-                logger.exception("Error in storage cleanup task")
+                logger.error("Error in storage cleanup task")
 
     async def _cleanup_expired(self) -> None:
         async with self._lock:

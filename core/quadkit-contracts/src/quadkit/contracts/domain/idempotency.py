@@ -20,12 +20,12 @@ class IdempotencyStatus(StrEnum):
 
 @dataclass(frozen=True)
 class IdempotencyRecord:
-    """Immutable snapshot of an idempotency entry."""
+    """Immutable snapshot; ``expires_at=None`` means the entry has no expiry."""
 
     key: str
     result: Any
     created_at: datetime
-    expires_at: datetime
+    expires_at: datetime | None
     status: IdempotencyStatus = field(default=IdempotencyStatus.PENDING)
 
 

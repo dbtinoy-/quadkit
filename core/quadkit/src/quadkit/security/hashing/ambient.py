@@ -18,12 +18,12 @@ For tests:
         assert hashing.hash_hex("test") == "mock-digest"
 """
 
-from __future__ import annotations  # noqa: I001
-
-import contextvars
+from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import contextvars
+from typing import Any, cast  # noqa: I001
 
 from quadkit.contracts.security.protocols import HasherProtocol
 from quadkit.security.hashing.digest import Sha256Hasher
@@ -50,7 +50,7 @@ except ImportError:
             return self._value
 
     _FallbackContextVar.__name__ = "FallbackContextVar"
-    _ambient = _FallbackContextVar()  # type: ignore[assignment]
+    _ambient = cast("Any", _FallbackContextVar())
 
 
 def install(implementation: HasherProtocol) -> None:

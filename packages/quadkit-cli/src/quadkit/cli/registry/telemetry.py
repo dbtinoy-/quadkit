@@ -74,7 +74,7 @@ class FileTelemetryBackend(TelemetryBackend):
     def send(self, event: TelemetryEvent) -> bool:
         try:
             self.file_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.file_path, "a") as f:
+            with open(self.file_path, "a", encoding="utf-8") as f:
                 f.write(
                     json.dumps_str(
                         {
@@ -246,7 +246,7 @@ class TelemetryRegistry:
                         Path(file_path) if file_path else None,
                     )
         except Exception as exc:  # noqa: BLE001 — telemetry write failures are logged, never raised
-            logger.debug("telemetry_write_failed", error=str(exc))
+            logger.debug("telemetry_write_failed", error_type=type(exc).__name__)
 
     @classmethod
     def _get_framework_version(cls) -> str | None:
@@ -277,7 +277,7 @@ def track_command(command: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
 
             try:
                 return func(*args, **kwargs)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — telemetry records the failure type and reports it; the command has already run
                 success = False
                 error_type = type(e).__name__
                 raise

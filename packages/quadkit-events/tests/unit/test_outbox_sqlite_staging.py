@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -203,5 +204,76 @@ async def test_sqlite_schema_uses_valid_indexes_for_custom_table_names():
         assert "idx_order_events_event_type" in names
         assert "idx_order_events_timestamp" in names
         assert "idx_order_snapshots_aggregate_id" in names
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pooled", [False, True])
+@pytest.mark.parametrize("table", ["events", "event_outbox"])
+async def test_ignored_second_insert_rolls_back_the_whole_batch(pooled, table):
+    db, store = await setup_stores(pooled)
+    first = OrderSubmitted(order="first", details={})
+    second = OrderSubmitted(order="second", details={})
+    try:
+        await db.execute_query(
+            f"CREATE TRIGGER ignore_second BEFORE INSERT ON {table} "
+            f"WHEN NEW.event_id = '{second.event_id}' "
+            "BEGIN SELECT RAISE(IGNORE); END"
+        )
+        with pytest.raises(EventStoreError, match="Could not write"):
+            await store.append("orders", [first, second])
+        assert (await db.execute_query("SELECT * FROM events")).rows == []
+        assert (await db.execute_query("SELECT * FROM event_outbox")).rows == []
+        assert await store.get_stream_version("orders") == 0
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("table", ["events", "event_outbox"])
+@pytest.mark.parametrize("invalid", [None, 0, -1, 2, True, 1.0, "one", "bad_success"])
+async def test_invalid_insert_ack_after_write_rolls_back(table, invalid):
+    db, store = await setup_stores(False)
+    original = db.execute
+
+    async def invalid_ack(sql, params=None):
+        result = await original(sql, params)
+        if sql.lstrip().startswith(f'INSERT INTO "{table}"'):
+            if invalid == "bad_success":
+                return QueryResult([], 1, 0.0, 1)
+            if invalid is None:
+                return None
+            return QueryResult([], invalid, 0.0, True)
+        return result
+
+    db.execute = invalid_ack
+    try:
+        with pytest.raises(EventStoreError, match="Could not write"):
+            await store.append("orders", [OrderSubmitted(order="x", details={})])
+        assert (await db.execute_query("SELECT * FROM events")).rows == []
+        assert (await db.execute_query("SELECT * FROM event_outbox")).rows == []
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("table", ["events", "event_outbox"])
+async def test_cancel_after_insert_rolls_back_transaction(table):
+    db, store = await setup_stores(False)
+    original = db.execute
+
+    async def cancel_after_write(sql, params=None):
+        result = await original(sql, params)
+        if sql.lstrip().startswith(f'INSERT INTO "{table}"'):
+            raise asyncio.CancelledError
+        return result
+
+    db.execute = cancel_after_write
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await store.append("orders", [OrderSubmitted(order="x", details={})])
+        assert (await db.execute_query("SELECT * FROM events")).rows == []
+        assert (await db.execute_query("SELECT * FROM event_outbox")).rows == []
     finally:
         await db.disconnect()

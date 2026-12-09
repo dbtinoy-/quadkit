@@ -66,12 +66,19 @@ async def create_sqlite_store(
     config: EventsConfig,
     container: ContainerResolverProtocol | None,
 ) -> AbstractEventStore:
-    """Create a SQLite event store.
+    """Create a SQLite event store using the injected DB provider.
 
-    Note: SQLite support is not yet fully integrated into EventsConfig.
-    Raises NotImplementedError until sqlite config field is added.
+    The provider owns the actual connection and database location; this
+    factory does not create or connect it.
     """
-    raise NotImplementedError(
-        "SQLite backend support is not yet fully integrated. "
-        "Awaiting sqlite config field in EventsConfig."
-    )
+    from quadkit.contracts.data.sql.database import DatabaseProviderProtocol
+    from quadkit.events.stores.sqlite.event_store import SqliteEventStore
+
+    if config.sqlite is None:
+        raise ValueError("SQLite backend selected but sqlite config is missing")
+    if container is None:
+        raise ValueError(
+            "SQLite backend requires a DI container to resolve the database provider"
+        )
+    provider = await container.resolve(DatabaseProviderProtocol)
+    return SqliteEventStore(config=config.sqlite, provider=provider)

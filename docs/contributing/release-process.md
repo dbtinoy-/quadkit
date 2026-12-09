@@ -6,8 +6,8 @@ view; this page describes the observable contract.
 ## Versioning
 
 Each distribution is released independently from the version in its own
-manifest (the current set is `0.0.50`, in the `0.x` series). Cross-package
-compatibility is defined only for versions released and tested together —
+manifest. Source manifest versions are candidates, not proof of publication.
+Cross-package compatibility must be assessed for versions released and tested together —
 do not assume that versions sharing a number are interchangeable. The full policy, including deprecation and Python-support rules,
 lives in [stability](../reference/stability.md).
 
@@ -27,7 +27,7 @@ A release is only published after the release pipeline has:
 
 1. Re-generated this public tree and passed all export checks
    (public-surface scans, dependency boundary, governance files).
-2. Built the 18 public-use wheels from the exported tree.
+2. Built the 25 public-use wheels from the exported tree.
 3. Installed them into an isolated environment and run the public test
    suite from the exported checkout — the "fresh laptop" rehearsal.
 4. Run this documentation set's accuracy checks and executed the
@@ -35,7 +35,11 @@ A release is only published after the release pipeline has:
 
 These are release requirements, not a claim that this checkout has passed all
 of them. A local candidate test or tag alone is not publication approval; consult
-the exact release's checks and artifact receipts.
+the exact release's checks and artifact receipts. Wheel-only test mode disables
+checkout source-path injection and checks for source paths and loaded Quadkit
+modules at collection and session end. It is a diagnostic guard, not a sandbox:
+it cannot prove what a test imported and then removed between checks, nor does
+it validate every platform or installer.
 
 ## Contributing to a release
 

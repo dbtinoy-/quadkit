@@ -1,7 +1,6 @@
 """Unit tests for ConnectionPoolMonitor."""
 
 import asyncio
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
@@ -12,16 +11,9 @@ except ImportError:
     pytest_asyncio = None  # type: ignore[assignment]
 from quadkit.sql.monitoring.database_monitor import (
     ConnectionPoolMonitor,
-    DatabaseHealthChecker,
-    DatabaseMonitor,
-    QueryMonitor,
-    TransactionMonitor,
 )
 from quadkit.sql.monitoring.metrics import (
-    HealthStatus,
     InMemoryDbMetricsCollector,
-    QueryMetrics,
-    TransactionMetrics,
 )
 
 
@@ -198,8 +190,8 @@ class TestConnectionPoolMonitor:
         await monitor._collect_pool_metrics()
 
         # Check call instead of caplog
-        assert mock_db_logger.exception.called
-        args, _ = mock_db_logger.exception.call_args
+        assert mock_db_logger.error.called
+        args, _ = mock_db_logger.error.call_args
         assert "Error collecting pool metrics" in args[0]
 
     @pytest.mark.asyncio
@@ -226,8 +218,6 @@ class TestConnectionPoolMonitor:
         await monitor.stop_monitoring()
 
         # Check call instead of caplog
-        assert mock_db_logger.exception.called
-        args, _ = mock_db_logger.exception.call_args
+        assert mock_db_logger.error.called
+        args, _ = mock_db_logger.error.call_args
         assert "Error monitoring connection pool" in args[0]
-
-

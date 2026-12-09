@@ -142,14 +142,14 @@ class ProviderInstaller:
             return False
 
         try:
-            with open(config_file) as f:
+            with open(config_file, encoding="utf-8") as f:
                 config_data = yaml.safe_load(f) or {}
 
             for key, value in info.config.items():
                 if key not in config_data:
                     config_data[key] = value
 
-            with open(config_file, "w") as f:
+            with open(config_file, "w", encoding="utf-8") as f:
                 yaml.dump(config_data, f, sort_keys=False)
 
             return True

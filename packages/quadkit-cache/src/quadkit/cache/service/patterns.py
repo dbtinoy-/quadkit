@@ -34,6 +34,18 @@ class PatternsMixin:
     # the actual value is set by CacheService.__init__.
     _metrics: dict[str, int]
 
+    if TYPE_CHECKING:
+        _protection: Any
+
+        async def get(self, key: str, backend: str | None = None) -> Any: ...
+        async def set(
+            self,
+            key: str,
+            value: Any,
+            ttl: int | None = None,
+            backend: str | None = None,
+        ) -> bool: ...
+
     async def get_or_set(
         self,
         key: str,
@@ -57,11 +69,11 @@ class PatternsMixin:
         Returns:
             Cached or computed value.
         """
-        value = await self.get(key, backend=backend)  # type: ignore[attr-defined]
+        value = await self.get(key, backend=backend)
         if value is not None:
             return value
 
-        protection = self._protection  # type: ignore[attr-defined]
+        protection = self._protection
         if protect and protection:
             value = await protection.get_or_compute(
                 key,
@@ -71,7 +83,7 @@ class PatternsMixin:
             # Protection caches under its own ``cache:`` namespace with a
             # wrapped entry envelope; mirror the plain value into the
             # service's namespace so get/exists/delete see it too.
-            await self.set(key, value, ttl, backend)  # type: ignore[attr-defined]
+            await self.set(key, value, ttl, backend)
             return value
 
         try:
@@ -80,9 +92,9 @@ class PatternsMixin:
                 value = await result
             else:
                 value = result
-            await self.set(key, value, ttl, backend)  # type: ignore[attr-defined]
+            await self.set(key, value, ttl, backend)
             return value
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — counts the miss and re-raises; the caller sees the real error
             logger.warning("Failed to compute value for key '%s': %s", key, e)
             self._metrics["errors"] += 1
             raise
@@ -112,7 +124,7 @@ class PatternsMixin:
         Returns:
             ``Result[T, E]`` wrapping either cached or computed value, or error.
         """
-        value = await self.get(key, backend=backend)  # type: ignore[attr-defined]
+        value = await self.get(key, backend=backend)
         if value is not None:
             return Ok(value)
 
@@ -124,10 +136,10 @@ class PatternsMixin:
             if isinstance(result_or_value, Result):
                 if result_or_value.is_ok():
                     unwrapped = result_or_value.unwrap()
-                    await self.set(key, unwrapped, ttl, backend)  # type: ignore[attr-defined]
+                    await self.set(key, unwrapped, ttl, backend)
                 return result_or_value
 
-            await self.set(key, result_or_value, ttl, backend)  # type: ignore[attr-defined]
+            await self.set(key, result_or_value, ttl, backend)
             return Ok(result_or_value)
         except Exception as e:  # noqa: BLE001 — log any compute failure; the error still re-raises
             logger.warning(

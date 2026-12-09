@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import importlib
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -83,7 +83,7 @@ class AppTestBed:
             class _OverrideProvider(Provider):
                 def __init__(self) -> None:
                     super().__init__(name="_testbed_overrides")
-                    self.priority = 999  # type: ignore[assignment]
+                    self.priority = cast("Any", 999)
 
                 async def register(self, container: Any) -> None:
                     for svc_type, instance in _overrides.items():
@@ -160,7 +160,17 @@ class AppTestBed:
 
 
 def _build_test_client(asgi_app: Any) -> Any:
-    """Create an httpx-based async test client for an ASGI app."""
+    """Create a test client for an ASGI app, or explain why it is impossible.
+
+    httpx is preferred because it is async and matches the client the app will
+    actually serve. Starlette's sync ``TestClient`` is a working substitute.
+
+    Neither being installed used to return ``None``, so the failure surfaced
+    later and somewhere else -- ``AttributeError: 'NoneType' object has no
+    attribute 'get'`` on the first request, which says nothing about the real
+    cause. Test infrastructure has to fail loudly: a ``None`` client is a
+    confusing failure, and the fix is one install away.
+    """
     try:
         import httpx
 
@@ -169,13 +179,18 @@ def _build_test_client(asgi_app: Any) -> Any:
             base_url="http://testserver",
         )
     except ImportError:
-        # Fallback to starlette TestClient (sync)
-        try:
-            from starlette.testclient import TestClient
+        pass
+    try:
+        from starlette.testclient import TestClient
 
-            return TestClient(asgi_app)
-        except ImportError:
-            return None
+        return TestClient(asgi_app)
+    except ImportError:
+        pass
+    raise ImportError(
+        "AppTestBed needs an HTTP test client and found neither httpx nor "
+        "starlette. Install one of them -- `pip install httpx` (async, "
+        "preferred) or `pip install starlette` (sync TestClient)."
+    ) from None
 
 
 __all__ = ["AppTestBed"]

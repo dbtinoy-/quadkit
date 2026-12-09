@@ -185,7 +185,7 @@ class PerformanceMonitor:
         """Collect a single performance snapshot."""
         cpu_percent = 0.0
         with contextlib.suppress(Exception):
-            import psutil  # type: ignore[import-untyped]
+            import psutil  # type: ignore[import-untyped]  # optional dep, stubs may be absent
 
             cpu_percent = psutil.cpu_percent(interval=None)
 

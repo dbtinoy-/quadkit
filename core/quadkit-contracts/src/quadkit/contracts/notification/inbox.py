@@ -79,6 +79,20 @@ class InboxStoreProtocol(Protocol):
     production SQL-backed storage).
     """
 
+    async def prepare(self) -> None:
+        """Make the store usable before the first write.
+
+        Most stores need nothing here and this is a no-op. A store whose
+        storage is created lazily on first write does need it, because the
+        health probe *reads* before anything is written: a fresh deployment
+        then reports itself unhealthy about a table only a first message would
+        have created. Called once at boot, so readiness describes storage that
+        already exists.
+
+        Idempotent — boot hooks can run more than once in a process.
+        """
+        ...
+
     async def save(self, message: InboxMessage) -> None:
         """Persist *message*.
 

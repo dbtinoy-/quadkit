@@ -215,7 +215,7 @@ class Provider:
             "provider_lifecycle_error",
             provider=self.name,
             phase=phase,
-            error=str(error),
+            error_type=type(error).__name__,
         )
 
     async def health_check(self, timeout: float = 5.0) -> HealthCheckResult:

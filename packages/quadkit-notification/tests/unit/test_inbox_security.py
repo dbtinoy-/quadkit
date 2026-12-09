@@ -152,6 +152,9 @@ async def test_reported_database_failure_never_looks_successful(operation: str) 
 async def test_bounded_owner_queries_use_parameters_and_fail_closed() -> None:
     db = _provider()
     store = DatabaseInboxStore(db)
+    # Ready before the queries under test: the DDL is created once and cached,
+    # so the `side_effect` list below counts only the lookups it is about.
+    await store.prepare()
     assert await store.get_for_user("message", "alice") is None
     sql, params = db.execute_query.await_args.args
     assert "WHERE id = ? AND user_id = ?" in sql
@@ -166,7 +169,10 @@ async def test_bounded_owner_queries_use_parameters_and_fail_closed() -> None:
     assert "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?" in sql
     assert params == ["alice", 2, 3]
     failed = QueryResult(rows=[], row_count=0, execution_time=0.0, success=False)
-    db.execute_query.side_effect = [db.execute_query.return_value] * 2 + [failed]
+    # Exactly one query: the DDL ran in `prepare` and is cached, so this is the
+    # page lookup itself. The assertion is that a failed *lookup* fails closed,
+    # which is what the two preceding calls also prove.
+    db.execute_query.side_effect = [failed]
     with pytest.raises(RuntimeError, match="inbox database operation failed"):
         await store.list_page_for_user("alice", limit=2, offset=0)
 

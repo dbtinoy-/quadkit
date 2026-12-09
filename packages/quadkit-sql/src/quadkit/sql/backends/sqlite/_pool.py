@@ -123,7 +123,9 @@ class SQLiteConnectionPool(ConnectionPoolProtocol):
         except Exception as e:  # noqa: BLE001 — connection creation must catch all infrastructure errors
             self._error_count += 1
             self._is_healthy = False
-            logger.exception("Failed to create SQLite connection")
+            logger.error(
+                "Failed to create SQLite connection", error_type=type(e).__name__
+            )
             raise DatabaseConnectionError(f"Connection creation failed: {e}") from e
 
     def _stat_identity(self) -> tuple[int, int] | None:
@@ -209,7 +211,7 @@ class SQLiteConnectionPool(ConnectionPoolProtocol):
             ) as e:
                 self._error_count += 1
                 self._is_healthy = False
-                logger.exception("Connection acquisition failed (breaker)")
+                logger.error("Connection acquisition failed (breaker)")
                 if isinstance(e, DatabaseConnectionError):
                     raise
                 raise DatabaseConnectionError(
@@ -229,7 +231,7 @@ class SQLiteConnectionPool(ConnectionPoolProtocol):
             ) as e:
                 self._error_count += 1
                 self._is_healthy = False
-                logger.exception("Connection acquisition failed")
+                logger.error("Connection acquisition failed")
                 raise DatabaseConnectionError(
                     f"Connection acquisition failed: {e}",
                 ) from e
@@ -350,7 +352,7 @@ class SQLiteConnectionPool(ConnectionPoolProtocol):
             if not isinstance(e, DatabaseConnectionError):
                 self._error_count += 1
 
-            logger.exception("SQLite health check failed")
+            logger.error("SQLite health check failed")
             details = {"database": self.database, "error_count": self._error_count}
             return HealthCheckResult(
                 component="database",
@@ -381,6 +383,31 @@ class SQLiteConnectionPool(ConnectionPoolProtocol):
         """Get query stats"""
         return {}
 
+    async def warm(self, count: int | None = None) -> None:
+        """Pre-create connections to avoid cold-start latency."""
+        if self._conn is None:
+            await self.initialize()
+        # SQLite pool is single-connection; warm is a connectivity check.
+        await self.validate_connections()
+
+    async def validate_connections(self) -> int:
+        """Validate pool connectivity, returning 1 when healthy else 0."""
+        try:
+            if self._conn is None:
+                await self.initialize()
+            if self._conn is None:
+                return 0
+            execute = getattr(self._conn, "execute", None)
+            if callable(execute):
+                cursor = await execute("SELECT 1")
+                close = getattr(cursor, "close", None)
+                if callable(close):
+                    await close()
+            return 1
+        except Exception:  # noqa: BLE001
+            logger.debug("Pool validation failed", exc_info=False)
+            return 0
+
 
 def create_sqlite_pool(
     database: str = ":memory:",
@@ -401,7 +428,7 @@ def create_sqlite_pool(
     Returns:
         Configured SQLite connection pool
     """
-    return SQLiteConnectionPool(  # type: ignore[abstract]
+    return SQLiteConnectionPool(
         database=database,
         retry_config=retry_config,
         circuit_breaker=circuit_breaker,

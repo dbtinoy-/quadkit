@@ -209,3 +209,34 @@ class TaskQueueCompliance:
         assert await queue.get_task_count() == 0
         assert await queue.dequeue() is None
         await queue.close()
+
+    @pytest.mark.asyncio
+    async def test_oversized_payload_is_refused_at_enqueue(self) -> None:
+        """A queue refuses a payload over its bound instead of storing it.
+
+        A queue is a bounded control channel. Buffering an unbounded payload
+        is a memory bug in the memory backend, a hot key in Redis, a frame
+        overflow in RabbitMQ, and a bloated ``jsonb`` row in Postgres -- and in
+        three of those the failure arrives after the producer committed the
+        work. The refusal must therefore be *synchronous* and *typed*: an
+        ``Err`` carrying ``TaskValidationError``, with nothing left queued.
+
+        ``_make_job`` builds a fixed small payload, so this test mutates the
+        payload after construction rather than using the factory's defaults.
+        """
+        queue = await self.create_queue()
+        job = _make_job("oversized")
+        job.to_dict.return_value = {
+            **job.to_dict.return_value,
+            "kwargs": {"blob": "x" * (2 * 1024 * 1024)},
+        }
+        result = await queue.enqueue(job)
+        assert not result.is_ok(), "an oversized payload must not be accepted"
+        error = result.unwrap_err()
+        assert type(error).__name__ == "TaskValidationError", (
+            f"expected a typed rejection, got {type(error).__name__}: {error}"
+        )
+        # The refusal happened before insertion: nothing is waiting to be run.
+        assert await queue.get_task_count() == 0
+        assert await queue.dequeue() is None
+        await queue.close()

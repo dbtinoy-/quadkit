@@ -1,5 +1,5 @@
 """Convention followed: **Controller pattern** — stateless HTTP adapters;
-handlers stay thin: parse the request, delegate to ``self.repo``,
+handlers stay thin: parse the request, delegate to ``self.{{ delegate }}``,
 serialize the answer. Every handler returns ``Result[T, E]``
 (Convention: **Result + ProblemDetail**): the repository returns blocked
 outcomes as ``Err`` values (R6: absence is a value, never ``None``), the
@@ -13,8 +13,8 @@ Result-shaped, so one HTTP verb set has exactly one return shape.
 {% if doc %}
 {{ doc }}
 {% endif %}
-Scaffold: endpoints delegate to ``self.repo`` — wire a repository with
-CRUD methods ({{ ops_enabled | join('/') }}) in your DI provider.
+Scaffold: endpoints delegate to ``self.{{ delegate }}`` — {% if crud_service_module %}the generated ``{{ class_name }}CrudService`` is bound in your DI provider{% else %}wire a repository{% endif %} with
+CRUD methods ({{ ops_enabled | join('/') }}).
 {% if ops['create'] or ops['update'] %}
 Request bodies are validated through the generated Pydantic DTO{% if ops['create'] and ops['update'] %}s{% endif %}
 ({% if ops['create'] %}``{{ class_name }}Create``{% endif %}{% if ops['create'] and ops['update'] %} / {% endif %}{% if ops['update'] %}``{{ class_name }}Update``{% endif %}) so field types and
@@ -44,7 +44,9 @@ from starlette.requests import Request
 {% endif %}from quadkit.web import Controller{% if ops['create'] %}, post{% endif %}{% if ops['list'] or ops['get'] %}, get{% endif %}{% if ops['update'] %}, put{% endif %}{% if ops['delete'] %}, delete{% endif %}{% if ops['list'] %}, query{% endif %}
 # resolves against the app source root (src/{{ repository_module }} by default)
 {% if dto_imports %}from {{ models_module }}.{{ model_name }} import {{ dto_imports | join(', ') }}
-{% endif %}from {{ repository_module }}.{{ model_name }}_repository import {{ class_name }}Repository
+{% endif %}{% if crud_service_module %}from {{ crud_service_module }}.{{ model_name }}_crud_service import {{ class_name }}CrudService
+{% else %}from {{ repository_module }}.{{ model_name }}_repository import {{ class_name }}Repository
+{% endif %}
 {% if ops['list'] or ops['delete'] %}from quadkit.web.docs.response_models import {% if ops['list'] %}CrudCollectionResponse{% if ops['delete'] %}, {% endif %}{% endif %}{% if ops['delete'] %}CrudDeleteResponse{% endif %}
 {% endif %}{% if ops['list'] %}from quadkit.web.filters.builtin import ValidationErrorFilter
 {% endif %}{% if validator_module %}from {{ validator_module }} import {{ validator_function }}
@@ -81,7 +83,7 @@ async def _read_body(request: Request) -> Result[dict[str, Any], Invalid{{ class
     """Parse the JSON request body, or the 400 problem as ``Err``."""
     try:
         data: Any = await request.json()
-    except Exception:
+    except Exception:  # noqa: BLE001 -- any parse failure is the documented 400, not a 500
         return Err(Invalid{{ class_name }}Error("Invalid JSON body"))
     if not isinstance(data, dict) or not data:
         return Err(Invalid{{ class_name }}Error("Request body must be a non-empty JSON object"))
@@ -125,16 +127,16 @@ def _principal_subject(request: Request) -> str | None:
 class {{ class_name }}Controller(Controller):
     """Controller for {{ class_name }} CRUD operations."""
 
-    def __init__(self, repo: {{ class_name }}Repository) -> None:
+    def __init__(self, {{ delegate }}: {{ class_name }}{% if crud_service_module %}CrudService{% else %}Repository{% endif %}) -> None:
         super().__init__()
-        self.repo = repo
+        self.{{ delegate }} = {{ delegate }}
 {% if ops['list'] %}
     @get("/{{ resource_path }}", response_schema_model=CrudCollectionResponse[{{ class_name }}], responses=ValidationErrorFilter.default_documented_responses(), result_errors=[{{ result_errors['list'] | join(', ') }}])
     async def list(
         self,
         limit: int = query(default=20),
     ) -> Result[dict[str, Any], NotFoundError]:
-        items = await self.repo.list(limit=limit)
+        items = await self.{{ delegate }}.list(limit=limit)
         return items.map_sync(
             lambda rows: {
                 "items": [{{ '_serialize_row' if datetime_fields else 'json_serialize' }}(item) for item in rows],
@@ -144,7 +146,7 @@ class {{ class_name }}Controller(Controller):
 {% endif %}{% if ops['get'] %}
     @get("/{{ resource_path }}/{item_id}", response_schema_model={{ class_name }}, result_errors=[{{ result_errors['get'] | join(', ') }}])
     async def get(self, item_id: str) -> Result[dict[str, Any], NotFoundError]:
-        item = await self.repo.get(item_id)
+        item = await self.{{ delegate }}.get(item_id)
         return item.map_sync({{ '_serialize_row' if datetime_fields else 'json_serialize' }})
 {% endif %}{% if ops['create'] %}
     @post("/{{ resource_path }}", status_code=201, request_model={{ class_name }}Create, response_schema_model={{ class_name }}, result_errors=[{{ result_errors['create'] | join(', ') }}])
@@ -178,8 +180,8 @@ class {{ class_name }}Controller(Controller):
                 )
             )
 {% for field in principal_fields %}        data["{{ field }}"] = subject
-{% endfor %}{% endif %}        created = await self.repo.create(data)
-{% else %}        created = await self.repo.create(payload.model_dump(mode="json"))
+{% endfor %}{% endif %}        created = await self.{{ delegate }}.create(data)
+{% else %}        created = await self.{{ delegate }}.create(payload.model_dump(mode="json"))
 {% endif %}        # Rebox the narrow repository Result into the handler's wider error union.
         if created.is_err():
             return Err(created.unwrap_err())
@@ -212,8 +214,8 @@ class {{ class_name }}Controller(Controller):
                     ],
                 )
             )
-        updated = await self.repo.update(item_id, data)
-{% else %}        updated = await self.repo.update(
+        updated = await self.{{ delegate }}.update(item_id, data)
+{% else %}        updated = await self.{{ delegate }}.update(
             item_id,
             payload.model_dump(mode="json", exclude_unset=True),
         )
@@ -223,6 +225,6 @@ class {{ class_name }}Controller(Controller):
 {% endif %}{% if ops['delete'] %}
     @delete("/{{ resource_path }}/{item_id}", response_schema_model=CrudDeleteResponse, result_errors=[{{ result_errors['delete'] | join(', ') }}])
     async def delete(self, item_id: str) -> Result[dict[str, str], ConflictError | NotFoundError]:
-        deleted = await self.repo.delete(item_id)
+        deleted = await self.{{ delegate }}.delete(item_id)
         return deleted.map_sync(lambda _done: {"message": "{{ class_name }} deleted"})
 {%- endif %}

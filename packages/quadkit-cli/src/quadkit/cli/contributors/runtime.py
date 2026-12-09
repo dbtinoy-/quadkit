@@ -65,7 +65,7 @@ class ContributorRuntime:
             contributor_id = ep.name or "<unknown>"
             try:
                 contributor_cls = ep.load()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — records one contributor's LoadError so the rest of the registry still loads
                 runtime.errors[contributor_id] = LoadError(
                     contributor_id=contributor_id,
                     stage="load",
@@ -76,7 +76,7 @@ class ContributorRuntime:
 
             try:
                 contributor = contributor_cls()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — records one contributor's LoadError so the rest of the registry still loads
                 runtime.errors[contributor_id] = LoadError(
                     contributor_id=contributor_id,
                     stage="factory",
@@ -219,7 +219,7 @@ class ContributorRuntime:
                 factory = getattr(mod, factory_name)
                 sub_app = factory()
                 app.add_typer(sub_app, name=cmd.name, help=cmd.help)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — records one contributor's LoadError so the rest of the registry still loads
                 self.errors[cmd.name] = LoadError(
                     contributor_id=cmd.contributor,
                     stage="factory",

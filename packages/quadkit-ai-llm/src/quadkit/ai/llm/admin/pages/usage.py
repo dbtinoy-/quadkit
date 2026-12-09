@@ -36,7 +36,7 @@ class LlmUsagePage:
         logs: list[Any] = []
         try:
             logs = await self._logger.get_recent(limit=500)
-        except Exception:
+        except Exception:  # noqa: BLE001 — no usage logs means an empty table, not a failed page
             logs = []
 
         if not logs:

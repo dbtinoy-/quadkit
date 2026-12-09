@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -149,3 +151,20 @@ def test_generic_protocols_are_implementable_by_shape(
         if not name.startswith("_")
     } | {n for n in dir(protocol) if not n.startswith("_")}
     assert protocol_name not in implemented  # sanity: attributes are names
+
+
+def test_readme_top_level_export_count_matches() -> None:
+    """The README's curated-convenience count must match the lazy table.
+
+    The README tells readers the top-level namespace "re-exports N names";
+    that number must equal ``len(_LAZY_IMPORTS)`` so the policy statement
+    cannot silently drift from the governed surface. Skipped when the
+    monorepo README is absent (built-wheel runs).
+    """
+    readme = Path(__file__).resolve().parent.parent / "README.md"
+    if not readme.is_file():
+        pytest.skip("monorepo README not present (wheel install?)")
+    match = re.search(r"re-exports (\d+) names", readme.read_text())
+    assert match, "README must state the top-level re-export count"
+    assert int(match.group(1)) == len(quadkit.contracts._LAZY_IMPORTS)
+

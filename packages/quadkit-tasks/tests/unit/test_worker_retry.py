@@ -1,11 +1,13 @@
 """Tests for T-08: TaskWorker delegates retries to injected RetryPolicyProtocol."""
 
+import asyncio
 import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from quadkit.contracts.infra.tasks import JobStatus
+from quadkit.tasks.config import TaskWorkerConfig
 from quadkit.tasks.execution.worker import TaskWorker, TaskWorkerServices
 from quadkit.tasks.models.job import JobProtocol
 
@@ -41,6 +43,7 @@ async def test_handle_job_failure_sends_to_dlq_not_queue():
 
     # DLQ.add() is synchronous — use MagicMock
     dlq = MagicMock()
+    dlq.add.return_value = None
 
     worker = TaskWorker(
         "worker-1",
@@ -123,6 +126,7 @@ async def test_execute_job_exhausted_retries_sends_to_dlq():
     queue.enqueue = AsyncMock()
 
     dlq = MagicMock()  # DLQ.add() is synchronous
+    dlq.add.return_value = None
 
     private_error = "private /srv/app/users/user-42 traceback=secret"
 
@@ -144,14 +148,17 @@ async def test_execute_job_exhausted_retries_sends_to_dlq():
 
     # JobProtocol should be permanently failed without exposing raw exception text.
     assert job.status == JobStatus.FAILED
-    assert job.last_error == "Task failed (TaskExecutionError)"
+    # The handler raised ValueError. This used to read "TaskExecutionError" —
+    # the worker's own wrapper — which told an operator nothing; the DLQ and
+    # dashboard now report the type that actually failed.
+    assert job.last_error == "Task failed (ValueError)"
     assert private_error not in str(job.last_error)
     assert "/srv/app" not in str(job.last_error)
     assert "user-42" not in str(job.last_error)
 
     # DLQ should have received the job once all retries exhausted
     dlq.add.assert_called_once()
-    assert dlq.add.call_args.kwargs["error"] == "Task failed (TaskExecutionError)"
+    assert dlq.add.call_args.kwargs["error"] == "Task failed (ValueError)"
 
     # Queue should NOT have been asked to enqueue
     queue.enqueue.assert_not_awaited()
@@ -162,6 +169,7 @@ async def test_execute_job_no_retry_policy_single_attempt():
     """Without a retry_policy, the worker executes exactly once (fail-open)."""
     queue = AsyncMock()
     dlq = MagicMock()
+    dlq.add.return_value = None
 
     call_count = 0
 
@@ -184,3 +192,56 @@ async def test_execute_job_no_retry_policy_single_attempt():
     assert call_count == 1
     assert job.status == JobStatus.FAILED
     dlq.add.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_the_dead_letter_queue_names_the_handler_exception() -> None:
+    """A handler failure must be reported as its own type, not the wrapper.
+
+    The worker wraps a failed handler in ``TaskExecutionError``. Deriving the
+    reported type from that wrapper made every handler failure read
+    "Task failed (TaskExecutionError)", so the DLQ and the dashboard — the two
+    places an operator looks — never named the cause. The middleware chain
+    already knows the real type; the wrapper now carries it through.
+    """
+
+    async def handler() -> str:
+        raise ValueError("boom")
+
+    worker = TaskWorker(
+        "worker-1",
+        queue=AsyncMock(),
+        handler_registry={"send_email": handler},
+        services=TaskWorkerServices(),
+    )
+    job = JobProtocol(id="job-1", name="send_email", max_retries=0)
+
+    assert (await worker._execute_job(job)).is_err()
+
+    assert job.last_error == "Task failed (ValueError)"
+
+
+@pytest.mark.asyncio
+async def test_a_timeout_is_still_reported_as_a_timeout() -> None:
+    """The carried label must not displace a typed timeout.
+
+    ``TaskTimeoutError`` is raised by the worker itself, not by a handler, so
+    it has no carried label and must keep its own name.
+    """
+
+    async def handler() -> str:
+        await asyncio.sleep(5)
+        return "done"
+
+    worker = TaskWorker(
+        "worker-1",
+        queue=AsyncMock(),
+        handler_registry={"slow": handler},
+        services=TaskWorkerServices(),
+        config=TaskWorkerConfig(max_timeout=0.01),
+    )
+    job = JobProtocol(id="job-2", name="slow", max_retries=0)
+
+    assert (await worker._execute_job(job)).is_err()
+
+    assert "Timeout" in (job.last_error or "")

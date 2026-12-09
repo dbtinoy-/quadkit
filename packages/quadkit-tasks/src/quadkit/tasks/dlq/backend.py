@@ -22,7 +22,8 @@ Example (persistent DLQ with Redis)::
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from copy import deepcopy
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 from quadkit import serialization as json
 
@@ -103,15 +104,15 @@ class InMemoryDLQBackend:
 
     async def add(self, record_id: str, record_data: dict[str, Any]) -> None:
         """Store a failure record in memory."""
-        self._records[record_id] = record_data
+        self._records[record_id] = deepcopy(record_data)
 
     async def get(self, record_id: str) -> dict[str, Any] | None:
         """Return a stored failure record or ``None``."""
-        return self._records.get(record_id)
+        return deepcopy(self._records.get(record_id))
 
     async def list_all(self) -> list[dict[str, Any]]:
         """Return all records in insertion order."""
-        return list(self._records.values())
+        return deepcopy(list(self._records.values()))
 
     async def remove(self, record_id: str) -> bool:
         """Remove and return whether the record existed."""
@@ -153,27 +154,40 @@ class StateStoreDLQBackend:
         self._ttl = ttl
 
     def _record_key(self, record_id: str) -> str:
+        if record_id == "__index__":
+            raise ValueError("Reserved dead-letter record ID")
         return f"{_DLQ_KEY_PREFIX}{record_id}"
 
     async def _load_index(self) -> list[str]:
         raw = await self._store.get(_DLQ_INDEX_KEY)
         if raw is None:
             return []
-        parsed: list[str] = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+        parsed = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+        if not isinstance(parsed, list) or any(
+            not isinstance(item, str) for item in parsed
+        ):
+            raise ValueError("Invalid dead-letter index")
         return parsed
 
     async def _save_index(self, index: list[str]) -> None:
-        await self._store.set(_DLQ_INDEX_KEY, json.dumps(index), self._ttl)
+        outcome: Any = await cast("Any", self._store).set(
+            _DLQ_INDEX_KEY, json.dumps_str(index), self._ttl
+        )
+        if outcome is not None:
+            raise RuntimeError("Invalid dead-letter index write acknowledgement")
 
     async def add(self, record_id: str, record_data: dict[str, Any]) -> None:
         """Persist a failure record and update the index."""
-        await self._store.set(
-            self._record_key(record_id), json.dumps(record_data), self._ttl
+        outcome: Any = await cast("Any", self._store).set(
+            self._record_key(record_id), json.dumps_str(record_data), self._ttl
         )
+        if outcome is not None:
+            raise RuntimeError("Invalid dead-letter record write acknowledgement")
         index = await self._load_index()
         if record_id not in index:
             index.append(record_id)
-            await self._save_index(index)
+        # Rewriting a record extends its TTL, so refresh the index even if present.
+        await self._save_index(index)
 
     async def get(self, record_id: str) -> dict[str, Any] | None:
         """Retrieve a single failure record."""
@@ -200,7 +214,11 @@ class StateStoreDLQBackend:
         raw = await self._store.get(self._record_key(record_id))
         if raw is None:
             return False
-        await self._store.delete(self._record_key(record_id))
+        deleted = await self._store.delete(self._record_key(record_id))
+        if deleted is False:
+            return False
+        if deleted is not True:
+            raise RuntimeError("Invalid dead-letter deletion acknowledgement")
         index = await self._load_index()
         if record_id in index:
             index.remove(record_id)
@@ -212,7 +230,16 @@ class StateStoreDLQBackend:
         index = await self._load_index()
         count = 0
         for record_id in index:
-            await self._store.delete(self._record_key(record_id))
-            count += 1
-        await self._store.delete(_DLQ_INDEX_KEY)
+            deleted = await self._store.delete(self._record_key(record_id))
+            if type(deleted) is not bool:
+                raise RuntimeError(
+                    "Invalid dead-letter deletion acknowledgement; outcome unknown"
+                )
+            if deleted:
+                count += 1
+        deleted_index = await self._store.delete(_DLQ_INDEX_KEY)
+        if type(deleted_index) is not bool or (index and not deleted_index):
+            raise RuntimeError(
+                "Invalid dead-letter index deletion acknowledgement; outcome unknown"
+            )
         return count

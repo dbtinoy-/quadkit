@@ -169,7 +169,7 @@ class NotificationAdminContributor(BaseAdminContributor):
                 HealthCheckPayload(
                     status=HealthStatus.DEGRADED,
                     component="Inbox",
-                    detail=str(exc),
+                    detail=type(exc).__name__,
                 )
             )
         return Ok(

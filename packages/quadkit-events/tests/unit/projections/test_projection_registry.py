@@ -1,6 +1,6 @@
-import pytest
-
 from uuid import uuid4
+
+import pytest
 
 from quadkit.events.messages.event import Event
 from quadkit.events.projections.base import ProjectionProtocol
@@ -62,6 +62,7 @@ async def test_registry_handler_not_called_for_non_matching_event():
     proj = MockRegistryProjection()
 
     evt = BEvent(aggregate_id=uuid4())
-    await proj.apply(evt)
+    with pytest.raises(RuntimeError, match="No handler for declared projection event"):
+        await proj.apply(evt)
 
     assert proj.registry_handler.handled == []

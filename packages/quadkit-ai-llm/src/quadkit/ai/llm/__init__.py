@@ -29,7 +29,6 @@ if TYPE_CHECKING:
         ConversationManager,
         ConversationStats,
     )
-    from quadkit.ai.llm.events import LLMCompletionEvent
     from quadkit.ai.llm.extraction.extractor import InstructorExtractor
     from quadkit.ai.llm.hooks import (
         LLMProviderRegisteredHook,
@@ -111,7 +110,6 @@ from quadkit.contracts.ai.multimodal import (
 _LAZY_IMPORTS: dict[str, str] = {
     "normalize_thinking_text": "quadkit.ai.llm.thinking",
     # Events
-    "LLMCompletionEvent": "quadkit.ai.llm.events",
     # Hooks
     "LLMProviderRegisteredHook": "quadkit.ai.llm.hooks",
     "LLMRequestSentHook": "quadkit.ai.llm.hooks",

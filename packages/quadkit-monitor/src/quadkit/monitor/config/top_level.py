@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 from quadkit.config import BaseConfig
 from quadkit.contracts.core.config import ConfigIssue, Environment
 from quadkit.monitor import constants as monitor_const
+from quadkit.monitor.config.endpoints import EndpointSecurityConfig
 from quadkit.monitor.config.enums import BackendType
 from quadkit.monitor.config.exporters import (
     OpenTelemetryConfig,
@@ -87,7 +88,7 @@ class MonitorConfig(BaseConfig):
 
     config_section: ClassVar[str] = "monitor"
 
-    model_config: ClassVar[ConfigDict] = ConfigDict(  # type: ignore[typeddict-unknown-key]
+    model_config: ClassVar[ConfigDict] = ConfigDict(  # type: ignore[typeddict-unknown-key]  # pydantic-settings key
         env_prefix=monitor_const.ENV_PREFIX,
         env_nested_delimiter=monitor_const.ENV_NESTED_DELIMITER,
         extra="ignore",
@@ -127,6 +128,10 @@ class MonitorConfig(BaseConfig):
         default_factory=PrometheusConfig,
         description="Prometheus configuration",
     )
+    endpoints: EndpointSecurityConfig = Field(
+        default_factory=EndpointSecurityConfig,
+        description="Exposure policy for the health and metrics endpoints",
+    )
     env: Environment | None = Field(default=None, description="Deployment environment")
     debug: bool = Field(False, description="Enable debug mode")
 
@@ -152,6 +157,40 @@ class MonitorConfig(BaseConfig):
                     suggestion=(
                         "Set QK_MONITOR__TRACING__ENABLED=true and configure "
                         "an OTLP endpoint for production observability."
+                    ),
+                )
+            )
+
+        # Endpoint exposure is an error, not a warning: an unauthenticated
+        # /metrics or /health reachable from outside the network leaks
+        # dependency names, versions and which backends are failing. Being
+        # on a trusted network is a legitimate answer, but it has to be
+        # *stated* -- otherwise the open-by-default middleware posture reaches
+        # production with nobody having decided it.
+        endpoints = self.endpoints
+        if (
+            resolved == Environment.PRODUCTION
+            and endpoints.is_open()
+            and not endpoints.trusted_network
+            and not endpoints.allow_unauthenticated
+        ):
+            issues.append(
+                ConfigIssue(
+                    field="endpoints",
+                    message=(
+                        "Health and metrics endpoints are unauthenticated in "
+                        "production, and the deployment has not declared them "
+                        "network-isolated."
+                    ),
+                    severity="error",
+                    suggestion=(
+                        "Set QK_MONITOR__ENDPOINTS__AUTH_TOKEN to require a "
+                        "bearer token, or set QK_MONITOR__ENDPOINTS__TRUSTED_NETWORK=true "
+                        "if the endpoints are only reachable from a trusted "
+                        "network (probe sidecar, cluster-internal scrape). If a "
+                        "gateway authenticates callers upstream, set "
+                        "QK_MONITOR__ENDPOINTS__ALLOW_UNAUTHENTICATED=true to "
+                        "acknowledge the exposure explicitly."
                     ),
                 )
             )

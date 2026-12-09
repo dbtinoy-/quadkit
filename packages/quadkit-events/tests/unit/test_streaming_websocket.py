@@ -108,11 +108,24 @@ async def _async_allow(scope: dict[str, Any]) -> bool:
 class TestWebSocketEndpointAuthorization:
     """Tests for the optional ``authorize`` callback."""
 
-    @pytest.mark.asyncio
-    async def test_default_no_authorize_accepts_and_streams_events(self) -> None:
-        """With no authorize callback the connection is accepted unchanged."""
+    def test_no_authorize_and_no_opt_in_is_refused(self) -> None:
+        """The endpoint streams every event, so it refuses an open config.
+
+        This used to be the documented default: ``EventWebSocketEndpoint(dispatcher)``
+        served a live unauthenticated feed of every dispatched event to any
+        reachable client. Fail closed, and make opting out explicit.
+        """
         dispatcher = StreamDispatcher()
-        endpoint = EventWebSocketEndpoint(dispatcher, ping_interval=0)
+        with pytest.raises(ValueError, match="without an authorization decision"):
+            EventWebSocketEndpoint(dispatcher)
+
+    @pytest.mark.asyncio
+    async def test_explicit_unauthenticated_opt_in_still_streams(self) -> None:
+        """``allow_unauthenticated=True`` preserves the old behaviour."""
+        dispatcher = StreamDispatcher()
+        endpoint = EventWebSocketEndpoint(
+            dispatcher, ping_interval=0, allow_unauthenticated=True
+        )
         send = _FakeSend()
         receive = _fake_receive(
             {"type": "websocket.connect"}, {"type": "websocket.disconnect"}

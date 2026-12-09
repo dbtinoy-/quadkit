@@ -340,7 +340,7 @@ class MistralClient(AbstractLLMClient):
                                 error_type=safe_error_type(e),
                             )
                             continue
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("Mistral streaming failed") from None
 
     async def embed(
@@ -385,7 +385,7 @@ class MistralClient(AbstractLLMClient):
 
             # Extract embeddings
             return [item["embedding"] for item in data["data"]]
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("Mistral embedding request failed") from None
 
     def _handle_error_as_result(self, error: Exception) -> Result[Any, LLMError]:

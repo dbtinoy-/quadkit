@@ -323,3 +323,63 @@ async def test_custom_serializer_shared_event_cannot_return_itself_as_copy(tmp_p
         assert shared.sequence_number == 99
     finally:
         await provider.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("filtered", [False, True])
+async def test_polling_subscription_uses_sqlite_cursor(tmp_path, filtered):
+    provider, store = await create_store(tmp_path / "polling.sqlite", False)
+    try:
+        await store.append(
+            "s", [ItemRemoved(label="ignored"), ItemAdded(label="first")]
+        )
+        await store.append("s", [ItemAdded(label="second")])
+        iterator = store.subscribe(
+            from_position=1,
+            batch_size=1,
+            event_types=["ItemAdded"] if filtered else None,
+        )
+        try:
+            first = await anext(iterator)
+            second = await anext(iterator)
+            assert [
+                (first.label, first.sequence_number),
+                (second.label, second.sequence_number),
+            ] == [
+                ("first", 2),
+                ("second", 3),
+            ]
+        finally:
+            await iterator.aclose()
+    finally:
+        await provider.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_direct_subscriber_iterator_uses_real_sqlite_positions(tmp_path):
+    provider, store = await create_store(tmp_path / "direct.sqlite", False)
+    checkpoints = InMemoryCheckpointStore()
+    try:
+        await store.append(
+            "s",
+            [ItemRemoved(label="skip"), ItemAdded(label="one"), ItemAdded(label="two")],
+        )
+        subscriber = EventSubscriber(event_store=store, checkpoint_store=checkpoints)
+        sub = await subscriber.subscribe(
+            "direct", lambda _e: None, event_types={ItemAdded}
+        )
+        iterator = subscriber.events(sub.id, batch_size=1)
+        try:
+            assert (await anext(iterator)).label == "one"
+            assert sub.position == 2
+            assert (await anext(iterator)).label == "two"
+            assert sub.position == 3
+            with pytest.raises(StopAsyncIteration):
+                await anext(iterator)
+            assert await checkpoints.get_checkpoint("direct") == 0
+        finally:
+            await iterator.aclose()
+        await subscriber.start()
+        await subscriber.stop()
+    finally:
+        await provider.disconnect()

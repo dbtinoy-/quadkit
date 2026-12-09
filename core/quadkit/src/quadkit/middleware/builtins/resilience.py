@@ -147,7 +147,7 @@ class CircuitBreakerMiddleware:
 
         try:
             result = await next_handler(context)
-        except Exception as _cb_err:  # circuit breaker must intercept any failure to update its state before re-raising
+        except Exception as _cb_err:  # noqa: BLE001 — the circuit breaker records the failure before re-raising
             async with self._lock:
                 self._record_failure()
             raise

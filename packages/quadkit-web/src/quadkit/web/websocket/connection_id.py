@@ -14,7 +14,14 @@ import weakref
 from quadkit.contracts.core.identity import IdGeneratorProtocol
 
 if TYPE_CHECKING:
-    from starlette.websockets import WebSocket
+    from starlette.websockets import WebSocket as StarletteWebSocket
+
+    from quadkit.web.transport.websockets import WebSocket
+
+    # The manager only uses sockets as mapping keys, so both the quadkit
+    # wrapper (handler path) and raw starlette sockets (rooms/rate-limiter
+    # path) are accepted.
+    AnyWebSocket = WebSocket | StarletteWebSocket
 
 
 class ConnectionIDManager:
@@ -32,11 +39,11 @@ class ConnectionIDManager:
             id_generator: Optional ID generator (defaults to uuid.uuid4).
         """
         self._ids = id_generator
-        self._ws_to_id: weakref.WeakKeyDictionary[WebSocket, str] = (
+        self._ws_to_id: weakref.WeakKeyDictionary[AnyWebSocket, str] = (
             weakref.WeakKeyDictionary()
         )
 
-    def get_or_create(self, websocket: WebSocket) -> str:
+    def get_or_create(self, websocket: AnyWebSocket) -> str:
         """Get or create a stable UUID for the WebSocket.
 
         Args:
@@ -51,7 +58,7 @@ class ConnectionIDManager:
             )
         return self._ws_to_id[websocket]
 
-    def get(self, websocket: WebSocket) -> str | None:
+    def get(self, websocket: AnyWebSocket) -> str | None:
         """Get the UUID for a WebSocket, or None if not registered.
 
         Args:

@@ -8,7 +8,7 @@ application code sends through the command bus.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from quadkit.contracts.events.messages import Command as _Command
 from quadkit.contracts.events.messages import IdempotentCommand as _IdempotentCommand
@@ -30,12 +30,18 @@ class Command(_Command):
 
     def for_aggregate(self, aggregate_id: UUID, version: int | None = None) -> Command:
         """Target a specific aggregate."""
-        cmd: Command = self.with_metadata(  # type: ignore[assignment]
-            self.metadata.with_custom("target_aggregate_id", aggregate_id),
+        cmd: Command = cast(
+            "Command",
+            self.with_metadata(
+                self.metadata.with_custom("target_aggregate_id", aggregate_id),
+            ),
         )
         if version is not None:
-            cmd = cmd.with_metadata(  # type: ignore[assignment]
-                cmd.metadata.with_custom("expected_version", version),
+            cmd = cast(
+                "Command",
+                cmd.with_metadata(
+                    cmd.metadata.with_custom("expected_version", version),
+                ),
             )
         return cmd
 

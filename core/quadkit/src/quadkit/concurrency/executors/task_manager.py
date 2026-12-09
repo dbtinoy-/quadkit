@@ -90,7 +90,7 @@ class TaskManager:
                 start_time = asyncio.get_event_loop().time()
                 try:
                     await coro_func()
-                except BaseException as exc:
+                except BaseException as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                     if isinstance(
                         exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)
                     ):

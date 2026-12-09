@@ -155,8 +155,10 @@ class TestInMemoryDistributedLock:
         # A lock on the same resource with its own store acquires freely.
         assert await second.acquire() is True
 
-        first.release()
-        second.release()
+        await first.release()
+        await second.release()
+        assert await first.is_held() is False
+        assert await second.is_held() is False
 
     @pytest.mark.asyncio
     async def test_explicit_store_shares_state(self, store) -> None:
@@ -167,7 +169,9 @@ class TestInMemoryDistributedLock:
         assert await first.acquire() is True
         assert await second.acquire() is False
 
-        first.release()
+        await first.release()
+        assert await second.acquire() is True
+        await second.release()
 
     @pytest.mark.asyncio
     async def test_force_release(self, store) -> None:

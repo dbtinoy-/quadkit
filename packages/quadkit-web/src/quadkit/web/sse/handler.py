@@ -170,7 +170,7 @@ class AbstractSSEHandler(ABC):
             try:
                 await self.on_disconnect(request)
             except Exception as exc:  # noqa: BLE001 — disconnect is best-effort; must not mask stream errors
-                logger.debug("sse_on_disconnect_failed", error=str(exc))
+                logger.debug("sse_on_disconnect_failed", error_type=type(exc).__name__)
 
     def create_event(
         self,

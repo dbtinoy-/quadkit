@@ -130,5 +130,5 @@ async def boot_connectors(config: MCPConfig, container: BootContainerProtocol) -
 
     tool_bundle = _CombinedToolProvider(connectors)
     resource_bundle = _CombinedResourceProvider(connectors)
-    container.singleton(_ConnectorToolBundle, tool_bundle)
-    container.singleton(_ConnectorResourceBundle, resource_bundle)
+    container.bind(_ConnectorToolBundle, tool_bundle)
+    container.bind(_ConnectorResourceBundle, resource_bundle)

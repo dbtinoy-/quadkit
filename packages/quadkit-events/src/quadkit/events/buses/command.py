@@ -79,7 +79,11 @@ class CommandBusImpl(Bus[Command, Any], CommandBusProtocol):
             ):
                 raise
             with contextlib.suppress(OSError, ValueError, TypeError):
-                logger.exception("Command %s failed", command_type.__name__)
+                logger.error(
+                    "Command %s failed",
+                    command_type.__name__,
+                    error_type=type(e).__name__,
+                )
             raise CommandExecutionError(
                 command_type=command_type.__name__,
                 error=str(e),

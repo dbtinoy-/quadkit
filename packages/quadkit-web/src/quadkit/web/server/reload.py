@@ -77,7 +77,7 @@ class HotReloadManager:
             try:
                 await self.on_reload(filepath)
             except (RuntimeError, OSError) as exc:
-                logger.debug("reload_handler_failed", error=str(exc))
+                logger.debug("reload_handler_failed", error_type=type(exc).__name__)
 
     def add_watch_path(self, path: str) -> None:
         """Add a path to watch."""

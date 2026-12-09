@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from quadkit.ai.mcp.connectors._args import guard_tool_args
 from quadkit.ai.mcp.types import MCPResource, MCPToolDefinition, MCPToolResult
 from quadkit.logging import (
     get_logger,
@@ -140,6 +141,7 @@ class SlackConnector:
             ).to_dict(),
         ]
 
+    @guard_tool_args
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> MCPToolResult:
         """Dispatch tool calls.
 
@@ -151,6 +153,16 @@ class SlackConnector:
             MCPToolResult with JSON data or error.
         """
         from quadkit.contracts.mcp.exceptions import MCPToolCallError
+
+        # Every tool on this connector needs HTTP: fail here with the install
+        # hint instead of surfacing a generic sanitized API failure below.
+        try:
+            import aiohttp  # noqa: F401 — availability probe
+        except ImportError:
+            return MCPToolResult.error(
+                "aiohttp is required for SlackConnector. "
+                "Install it with: pip install quadkit-ai-mcp[http]"
+            )
 
         dispatch = {
             "slack_list_channels": self._list_channels,
@@ -294,7 +306,10 @@ class SlackConnector:
         try:
             import aiohttp
         except ImportError:
-            return {"ok": False, "error": "aiohttp is required for SlackConnector"}
+            return {
+                "ok": False,
+                "error": "aiohttp is required for SlackConnector. Install it with: pip install quadkit-ai-mcp[http]",
+            }
         url = f"{_SLACK_API}/{method}"
         try:
             async with aiohttp.ClientSession(headers=self._headers()) as session:
@@ -312,7 +327,10 @@ class SlackConnector:
         try:
             import aiohttp
         except ImportError:
-            return {"ok": False, "error": "aiohttp is required for SlackConnector"}
+            return {
+                "ok": False,
+                "error": "aiohttp is required for SlackConnector. Install it with: pip install quadkit-ai-mcp[http]",
+            }
         url = f"{_SLACK_API}/{method}"
         try:
             async with aiohttp.ClientSession(headers=self._headers()) as session:

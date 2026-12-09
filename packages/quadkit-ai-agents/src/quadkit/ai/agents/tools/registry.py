@@ -73,7 +73,7 @@ class ToolRegistryImpl(Registry[str, ToolProtocol], ToolRegistryProtocol):
         self._module_graph: CompiledModuleGraphProtocol | None = None
         self._caller_module: type | None = None
 
-    def register(  # type: ignore[override]
+    def register(  # type: ignore[override]  # overrides a base signature deliberately; the narrowing is the point
         self,
         tool: ToolProtocol,
         module_class: type | None = None,
@@ -99,7 +99,7 @@ class ToolRegistryImpl(Registry[str, ToolProtocol], ToolRegistryProtocol):
         self._tool_modules.pop(name, None)
         return super().unregister(name)
 
-    def get(self, name: str) -> ToolProtocol | None:  # type: ignore[override]
+    def get(self, name: str) -> ToolProtocol | None:  # type: ignore[override]  # overrides a base signature deliberately; the narrowing is the point
         """Get a tool by name, or None if not found."""
         return super().get(name)
 

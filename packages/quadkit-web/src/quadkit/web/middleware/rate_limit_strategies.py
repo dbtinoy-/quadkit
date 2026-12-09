@@ -15,10 +15,13 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from datetime import timedelta
+import math
 from typing import TYPE_CHECKING, Literal
+from uuid import uuid4
 
 from starlette.requests import Request
 
+from quadkit.contracts.core.result import Ok
 from quadkit.contracts.exceptions import RateLimitError
 from quadkit.logging import get_logger
 from quadkit.primitives import clock as ambient_clock
@@ -28,6 +31,17 @@ if TYPE_CHECKING:
     from quadkit.contracts.infra.redis import RedisClientProtocol
 
 logger = get_logger(__name__)
+
+
+def _validate_limit(window_size: float, max_requests: int) -> None:
+    if (
+        type(window_size) not in (int, float)
+        or not math.isfinite(window_size)
+        or window_size <= 0
+    ):
+        raise ValueError("window_size must be a positive finite number")
+    if type(max_requests) is not int or max_requests <= 0:
+        raise ValueError("max_requests must be a positive integer")
 
 
 class MemoryLimiter:
@@ -41,6 +55,7 @@ class MemoryLimiter:
         window_size: float,
         max_requests: int,
     ) -> None:
+        _validate_limit(window_size, max_requests)
         self.window_size = window_size
         self.max_requests = max_requests
         self._requests: deque[float] = deque()
@@ -73,10 +88,9 @@ class CacheBackendLimiter:
     """Fixed-window rate limiter backed by any CacheBackendProtocol.
 
     Uses a fixed-window counter pattern: ``get`` → increment → ``set``.
-    This is not atomic (race between get and set), but the window is short
-    and the error margin is bounded to at most ``max_requests`` extra
-    requests per process per window.  For strict distributed enforcement
-    use the Redis-backed limiter instead.
+    This read-modify-write is not atomic: concurrent workers can lose counts
+    and allow more requests than configured. For stricter enforcement use the
+    Redis Lua path instead.
 
     Args:
         cache: Any ``CacheBackendProtocol`` implementation (Redis, Memcached, …).
@@ -90,6 +104,7 @@ class CacheBackendLimiter:
         window_size: float,
         max_requests: int,
     ) -> None:
+        _validate_limit(window_size, max_requests)
         self._cache = cache
         self.window_size = window_size
         self.max_requests = max_requests
@@ -105,13 +120,21 @@ class CacheBackendLimiter:
         bucket = int(current_time // self.window_size)
         cache_key = f"rl:{key}:{bucket}"
         raw_result = await self._cache.get(cache_key)
-        raw = raw_result.unwrap_or(None) if raw_result.is_ok() else None
-        count: int = int(raw) if raw is not None else 0
+        if not isinstance(raw_result, Ok):
+            raise RuntimeError("Rate limit cache read failed")  # noqa: TRY004 — invalid acknowledgement is an operation failure
+        raw = raw_result.unwrap()
+        if raw is not None and (type(raw) is not int or raw < 0):
+            raise RuntimeError("Invalid rate limit cache counter")
+        count: int = raw if raw is not None else 0
         if count >= self.max_requests:
             return False, 0
-        # Increment and reset TTL; not atomic but bounded error
+        # Increment and reset TTL; the read-modify-write is not atomic.
         new_count = count + 1
-        await self._cache.set(cache_key, new_count, ttl=int(self.window_size) + 1)
+        result = await self._cache.set(
+            cache_key, new_count, ttl=int(self.window_size) + 1
+        )
+        if not isinstance(result, Ok) or result.unwrap() is not None:
+            raise RuntimeError("Rate limit cache write failed; outcome unknown")
         return True, self.max_requests - new_count
 
 
@@ -207,6 +230,9 @@ class RateLimiter:
         Raises:
             RateLimitError: If rate limit exceeded.
         """
+        if type(window_seconds) is not int:
+            raise ValueError("window_seconds must be a positive integer")
+        _validate_limit(window_seconds, max_requests)
         # Get rate limit key based on scope and optional namespace
         key = self._get_rate_limit_key(request, scope)
         scoped_key = f"{namespace}:{key}" if namespace else key
@@ -234,7 +260,7 @@ class RateLimiter:
 
         if current_count < max_requests then
             -- Add current request
-            redis.call('ZADD', key, now, now)
+            redis.call('ZADD', key, now, ARGV[5])
             redis.call('EXPIRE', key, window_seconds)
             return {1, max_requests - current_count - 1}
         else
@@ -254,7 +280,18 @@ class RateLimiter:
                 window_start.timestamp(),
                 max_requests,
                 window_seconds,
+                uuid4().hex,
             )
+            if (
+                not isinstance(result, (list, tuple))
+                or len(result) != 2
+                or type(result[0]) is not int
+                or result[0] not in (0, 1)
+                or type(result[1]) is not int
+                or result[1] < 0
+                or (result[0] == 1 and result[1] >= max_requests)
+            ):
+                raise RuntimeError("Invalid rate limit Redis response; outcome unknown")
             allowed = result[0]
             remaining = result[1]
         elif self._cache_backend is not None:

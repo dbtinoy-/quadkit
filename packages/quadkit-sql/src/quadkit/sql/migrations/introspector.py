@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from quadkit.sql.migrations.types import MigrationInfo, MigrationStatus
 from quadkit.logging import get_logger
+from quadkit.sql.migrations.types import MigrationInfo, MigrationStatus
 
 try:
     from alembic.script import ScriptDirectory
@@ -69,7 +69,9 @@ class SchemaIntrospector:
             def _all_pending() -> list[str]:
                 try:
                     # ``walk_revisions`` yields head → base; report base → head.
-                    return [rev.revision for rev in reversed(list(script.walk_revisions()))]
+                    return [
+                        rev.revision for rev in reversed(list(script.walk_revisions()))
+                    ]
                 except (AttributeError, TypeError, ValueError, KeyError):
                     return []
 
@@ -129,7 +131,11 @@ class SchemaIntrospector:
                     revision=rev.revision,
                     version=rev.revision,
                     description=rev.doc,
-                    depends_on=rev.down_revision,  # type: ignore[arg-type]
+                    depends_on=(
+                        rev.down_revision
+                        if isinstance(rev.down_revision, str)
+                        else (rev.down_revision[0] if rev.down_revision else None)
+                    ),
                     branch_labels=list(rev.branch_labels)
                     if rev.branch_labels
                     else None,
@@ -166,11 +172,16 @@ class SchemaIntrospector:
         def _validate() -> dict[str, Any]:
             issues: list[str] = []
             try:
-                issues.extend(
-                    f"Missing dependency: {rev.down_revision} for {rev.revision}"
-                    for rev in script.walk_revisions()
-                    if rev.down_revision and not script.get_revision(rev.down_revision)  # type: ignore[arg-type]
-                )
+                for rev in script.walk_revisions():
+                    down_rev = (
+                        rev.down_revision
+                        if isinstance(rev.down_revision, str)
+                        else (rev.down_revision[0] if rev.down_revision else None)
+                    )
+                    if down_rev and not script.get_revision(down_rev):
+                        issues.append(
+                            f"Missing dependency: {rev.down_revision} for {rev.revision}"
+                        )
 
                 visited: set[str] = set()
                 for rev in script.walk_revisions():
@@ -185,8 +196,17 @@ class SchemaIntrospector:
                             )
                             break
                         path.append(current.revision)
-                        if current.down_revision:
-                            current = script.get_revision(current.down_revision)  # type: ignore[arg-type]
+                        down_rev = (
+                            current.down_revision
+                            if isinstance(current.down_revision, str)
+                            else (
+                                current.down_revision[0]
+                                if current.down_revision
+                                else None
+                            )
+                        )
+                        if down_rev:
+                            current = script.get_revision(down_rev)
                         else:
                             break
                 return {"valid": len(issues) == 0, "issues": issues}

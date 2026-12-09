@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-web"
-version = "0.0.50"
+version = "0.0.60"
 description = "Web layer for Quadkit Framework - ASGI, routing, middleware, and API tooling"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -38,9 +38,10 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "quadkit>=0.0.50",
-    "quadkit-contracts>=0.0.50",
+    "quadkit>=0.0.60",
+    "quadkit-contracts>=0.0.60",
     "starlette>=0.28.0,<2",
+    "pydantic>=2.0.0,<3",
     "orjson>=3.9.0,<4",
     "typing-extensions>=4.0.0,<5",
     "aiofiles>=23.0.0,<26",
@@ -48,10 +49,10 @@ dependencies = [
     "jinja2>=3.1.0,<4",
 ]
 authors = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 maintainers = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 
 [project.license]
@@ -87,7 +88,7 @@ docs = [
     "pyyaml>=6.0,<7",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0,<10",
     "pytest-asyncio>=0.21.0,<2",
     "pytest-cov>=4.0.0,<8",
@@ -116,7 +117,7 @@ all = [
     "httpx>=0.26.0,<1",
     "httpx2>=2.0.0,<3",
     "pyyaml>=6.0,<7",
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0,<10",
     "pytest-asyncio>=0.21.0,<2",
     "pytest-cov>=4.0.0,<8",
@@ -156,7 +157,7 @@ dev = [
     "types-aiofiles>=23.0.0",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -217,6 +218,9 @@ warn_no_return = true
 warn_unreachable = true
 strict_equality = true
 show_error_codes = true
+overrides = [
+    { module = "tests.*", ignore_errors = true },
+]
 
 [tool.pytest.ini_options]
 addopts = ["--cov=quadkit.web", "--cov-report=html", "--cov-report=term", "--cov-fail-under=85"]
@@ -235,6 +239,8 @@ pythonpath = [
 ]
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed"]
 packages = [
     "src/quadkit",
 ]

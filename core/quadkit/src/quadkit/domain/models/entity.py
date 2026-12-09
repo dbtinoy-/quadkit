@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar, cast
 
 from quadkit.domain.models.base import DomainModel
 
@@ -18,14 +18,14 @@ class Entity(DomainModel, Generic[ID]):
     attributes change. Equality is based on the 'id' field.
     """
 
-    id: ID = field(default=None)  # type: ignore[assignment]
+    id: ID = field(default=cast("Any", None))
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, type(self)):
             return NotImplemented
         return self.id == other.id
 
-    def __hash__(self) -> int:  # type: ignore[override]
+    def __hash__(self) -> int:  # type: ignore[override]  # overrides a base signature deliberately; the narrowing is the point
         return hash(self.id)
 
     def __repr__(self) -> str:

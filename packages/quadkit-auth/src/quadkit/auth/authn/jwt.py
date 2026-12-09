@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Sequence
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import jwt as _pyjwt
 from jwt.types import Options as _JwtOptions
@@ -317,7 +317,7 @@ class JWTTokenManager(_JWTCreationMixin, _JWTLifecycleMixin):
 
     def _get_verification_key(self, kid: str) -> str:
         """Return the raw verification key string for *kid*."""
-        return self._key_store.get_verification_key(kid)  # type: ignore[return-value]
+        return cast("str", self._key_store.get_verification_key(kid))
 
     async def get_user_from_token(
         self, token: str

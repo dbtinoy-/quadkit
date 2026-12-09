@@ -107,7 +107,7 @@ class BackendRegistryProtocol(Protocol[V]):
 
 
 @runtime_checkable
-class StrategyRegistryProtocol(Protocol[K, V]):  # type: ignore[misc]
+class StrategyRegistryProtocol(Protocol[K, V]):  # type: ignore[misc]  # shape mypy cannot express for this construct
     """Structural protocol for pluggable strategy registries.
 
     A strategy registry maps named keys to algorithm implementations and

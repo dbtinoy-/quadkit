@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import inspect
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.core import (
     HealthCheckResult,
     HealthStatus,
 )
 from quadkit.contracts.core.hooks import HookRegistryProtocol
+from quadkit.contracts.data import ConnectionPoolProtocol
 from quadkit.contracts.exceptions.infra import NoPrimaryBackendError
 from quadkit.di.provider import Provider, ProviderPriority
 from quadkit.logging import get_logger
@@ -246,7 +247,7 @@ class DatabaseProvider(_DatabaseRegistrationMixin, Provider):
         contributor = await container.resolve(SqlAdminContributor)
         await contributor.on_admin_boot(container)
 
-    async def get_primary_pool(self) -> ConnectionPoolProtocol:  # type: ignore[name-defined]
+    async def get_primary_pool(self) -> ConnectionPoolProtocol:
         """Return the primary connection pool.
 
         For multi-backend setups, returns the backend marked `primary: true`.
@@ -271,7 +272,7 @@ class DatabaseProvider(_DatabaseRegistrationMixin, Provider):
                 "Ensure the database backend was booted successfully."
             )
 
-        return pool
+        return cast("ConnectionPoolProtocol", pool)
 
     async def shutdown(self) -> None:
         """Disconnect all database backends in reverse registration order."""
@@ -322,9 +323,12 @@ class DatabaseProvider(_DatabaseRegistrationMixin, Provider):
                 if isinstance(result, Exception):
                     statuses.append(HealthStatus.UNHEALTHY)
                     details[f"database:{name}"] = str(result)
+                elif isinstance(result, HealthCheckResult):
+                    statuses.append(result.status)
+                    details[f"database:{name}"] = result.status.value
                 else:
-                    statuses.append(result.status)  # type: ignore[union-attr]
-                    details[f"database:{name}"] = result.status.value  # type: ignore[union-attr]
+                    statuses.append(HealthStatus.UNHEALTHY)
+                    details[f"database:{name}"] = type(result).__name__
 
             overall = (
                 HealthStatus.UNHEALTHY
@@ -354,6 +358,6 @@ class DatabaseProvider(_DatabaseRegistrationMixin, Provider):
             return HealthCheckResult(
                 component="database",
                 status=HealthStatus.UNHEALTHY,
-                error=str(exc),
+                error=type(exc).__name__,
                 duration_ms=(time.perf_counter() - start) * 1000,
             )

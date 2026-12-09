@@ -63,7 +63,6 @@ class ErrorHandlerMiddleware:
             logger.exception(
                 "middleware_error_handled",
                 error_type=type(e).__name__,
-                error=str(e),
             )
             return self._fallback
 

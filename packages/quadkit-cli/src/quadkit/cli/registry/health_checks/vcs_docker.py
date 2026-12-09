@@ -49,7 +49,7 @@ class GitCheck(HealthCheck):
                         message="Git repository initialized",
                     )
             except Exception as exc:  # noqa: BLE001 — git check failures are logged, never raised
-                logger.debug("git_check_failed", error=str(exc))
+                logger.debug("git_check_failed", error_type=type(exc).__name__)
 
         return CheckResult(
             name=self.get_name(),
@@ -89,7 +89,7 @@ class DockerCheck(HealthCheck):
                     message="Docker available",
                 )
         except Exception as exc:  # noqa: BLE001 — docker check failures are logged, never raised
-            logger.debug("docker_check_failed", error=str(exc))
+            logger.debug("docker_check_failed", error_type=type(exc).__name__)
 
         return CheckResult(
             name=self.get_name(),

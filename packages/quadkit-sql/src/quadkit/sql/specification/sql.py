@@ -231,13 +231,22 @@ class FieldLessThan(SqlSpecification):
 class RawSpecification(SqlSpecification):
     """A raw SQL specification for cases not covered by built-in specs.
 
-    Note:
+    Security:
         Escape hatch: the SQL fragment is passed through verbatim. Callers
         must never interpolate user input into ``sql`` — always use ``?``
-        placeholders with ``params``.
+        placeholders with ``params``. Construction requires ``trusted=True``
+        to make the trust boundary explicit.
     """
 
-    def __init__(self, sql: str, params: list[Any] | None = None) -> None:
+    def __init__(
+        self, sql: str, params: list[Any] | None = None, *, trusted: bool = False
+    ) -> None:
+        if not trusted:
+            raise ValueError(
+                "RawSpecification requires trusted=True; raw SQL fragments are a "
+                "security-sensitive escape hatch and must not be built from "
+                "untrusted input"
+            )
         self._sql = sql
         self._params = params or []
 

@@ -21,7 +21,7 @@ __all__ = ["refresh_namespace"]
 def refresh_namespace() -> None:
     """Recompute the ``quadkit`` search path from the current ``sys.path``.
 
-    Mutated in place: children such as ``the optional provider module`` hold a reference to the
+    Mutated in place: children such as ``quadkit.ai`` hold a reference to the
     same list and notice the change. Idempotent; call it after a path entry
     gains a tree.
     """

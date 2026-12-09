@@ -124,9 +124,8 @@ certify whole-application readiness. The provider drops its facade reference on
 shutdown; framework modules own their collaborators. Tests cover these states in
 `tests/test_provider_health.py`.
 
-This is a handwritten framework example, not a generated Playground agent start.
-See the [gallery representability audit](../../apps/playground/docs/gallery/representability-audit.md)
-for the graph/generator gaps and evidence boundaries.
+This is a handwritten framework example, not a generated agent start; it does
+not demonstrate generator support or prove equivalent generated behavior.
 
 ### Explicit ReAct iteration bound
 

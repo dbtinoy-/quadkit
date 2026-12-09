@@ -35,6 +35,9 @@ def _request() -> Request:
 
 def _build_visible_async_handler() -> Any:
     async def handler(request: Request, exc: Exception) -> JSONResponse:
+        # Test double: proves a user-registered filter's own body is what the
+        # client receives, so the message here is the assertion target.
+        # response-disclosure: test double for a user-registered handler
         return JSONResponse({"brew": str(exc)}, status_code=418)
 
     return handler
@@ -62,6 +65,8 @@ class TestCallbackExceptionFilter:
     @pytest.mark.asyncio
     async def test_handle_invokes_sync_handler(self) -> None:
         def handler(request: Request, exc: Exception) -> JSONResponse:
+            # Test double, sync twin of the async case above.
+            # response-disclosure: test double for a user-registered handler
             return JSONResponse({"brew": str(exc)}, status_code=418)
 
         instance = CallbackExceptionFilter(TeapotError, handler)

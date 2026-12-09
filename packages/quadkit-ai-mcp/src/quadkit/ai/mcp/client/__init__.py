@@ -7,6 +7,7 @@ from quadkit.ai.mcp.client.core import (
     MCPClientTransport,
     SSEClientTransport,
     StdioClientTransport,
+    StreamableHttpClientTransport,
 )
 from quadkit.ai.mcp.client.module import (
     MCPClientModule,
@@ -24,4 +25,5 @@ __all__ = [
     "MCPConnection",
     "SSEClientTransport",
     "StdioClientTransport",
+    "StreamableHttpClientTransport",
 ]

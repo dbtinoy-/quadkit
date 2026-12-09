@@ -146,7 +146,6 @@ class RequestContextManager:
                         "Failed to reset core context key %s: %s",
                         name,
                         exc,
-                        exc_info=True,
                     )
             self._core_tokens.clear()
 
@@ -159,7 +158,6 @@ class RequestContextManager:
                     "Failed to reset db context key %s: %s",
                     key.name,
                     exc,
-                    exc_info=True,
                 )
         self._db_tokens.clear()
 

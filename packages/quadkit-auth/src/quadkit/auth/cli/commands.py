@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-import typer
+try:
+    import typer
+except ImportError as exc:
+    raise ImportError(
+        "typer is required for the auth CLI. "
+        "Install it with: pip install quadkit-auth[cli]"
+    ) from exc
 
 
 def create_auth_app() -> typer.Typer:

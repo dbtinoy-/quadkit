@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from quadkit.contracts.web import ResponseFactoryProtocol, ResponseProtocol
 from quadkit.web.transport.responses import FastJSONResponse, HTMLResponse
@@ -24,10 +24,13 @@ class StarletteResponseAdapter(ResponseFactoryProtocol):
         headers: dict[str, str] | None = None,
     ) -> ResponseProtocol:
         """Create a JSON response (datetime/UUID payloads serialize natively)."""
-        return FastJSONResponse(  # type: ignore[return-value]
-            content=content,
-            status_code=status_code,
-            headers=headers,
+        return cast(
+            "ResponseProtocol",
+            FastJSONResponse(
+                content=content,
+                status_code=status_code,
+                headers=headers,
+            ),
         )
 
     def html(
@@ -37,10 +40,13 @@ class StarletteResponseAdapter(ResponseFactoryProtocol):
         headers: dict[str, str] | None = None,
     ) -> ResponseProtocol:
         """Create an HTML response."""
-        return HTMLResponse(  # type: ignore[return-value]
-            content=content,
-            status_code=status_code,
-            headers=headers,
+        return cast(
+            "ResponseProtocol",
+            HTMLResponse(
+                content=content,
+                status_code=status_code,
+                headers=headers,
+            ),
         )
 
     def redirect(
@@ -52,8 +58,11 @@ class StarletteResponseAdapter(ResponseFactoryProtocol):
         """Create a redirect response."""
         from quadkit.web.transport.responses import RedirectResponse
 
-        return RedirectResponse(  # type: ignore[return-value]
-            url=url,
-            status_code=status_code,
-            headers=headers,
+        return cast(
+            "ResponseProtocol",
+            RedirectResponse(
+                url=url,
+                status_code=status_code,
+                headers=headers,
+            ),
         )

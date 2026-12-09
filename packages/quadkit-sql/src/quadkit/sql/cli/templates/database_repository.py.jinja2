@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 import uuid as _uuid
 {% if json_fields %}import json as _json
+{% endif %}{% if temporal_fields %}import datetime as _temporal
 {% endif %}{% if needs_datetime %}from datetime import datetime
 {% endif %}
 from quadkit import clock
@@ -107,10 +108,27 @@ class {{ repo_name }}Repository:
             key_field="{{ key_field }}",
         )
 
-    def _prepare(self, data: dict[str, Any]) -> dict[str, Any]:
+    def _timestamp(self) -> Any:
+        """Bind native timestamps for Postgres; retain legacy text elsewhere."""
+        now = clock.now()
+        if getattr(self._provider, "database_type", None) in ("postgres", "postgresql"):
+            return now
+        return now.isoformat()
+
+{% if temporal_fields %}    def _postgres_temporals(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Restore typed temporal values from validated JSON for PostgreSQL."""
         row = dict(data)
+        postgres = getattr(self._provider, "database_type", None) in ("postgres", "postgresql")
+        if not postgres:
+            return row
+{% for field in temporal_fields %}        if isinstance(row.get("{{ field.name }}"), str):
+            row["{{ field.name }}"] = _temporal.{{ field.type }}.fromisoformat(row["{{ field.name }}"])
+{% endfor %}        return row
+
+{% endif %}    def _prepare(self, data: dict[str, Any]) -> dict[str, Any]:
+        row = {% if temporal_fields %}self._postgres_temporals(data){% else %}dict(data){% endif %}
         row.setdefault("{{ key_field }}", str(_uuid.uuid4()))
-        now = clock.now().isoformat()
+        now = self._timestamp()
         row.setdefault("created_at", now)
         row["updated_at"] = now
         return row
@@ -130,7 +148,13 @@ class {{ repo_name }}Repository:
         public shape: a write-only value never travels back out.{% endif %}"""
         row = self._prepare(data)
         try:
-            await self._provider.execute_insert("{{ table_name }}", row)
+            # An unsuccessful insert may leave the driver's implicit
+            # transaction open. Let the provider roll back before mapping
+            # an integrity exception to a domain Result.
+            async with self._provider.transaction():
+                inserted = await self._provider.execute_insert("{{ table_name }}", row)
+                if not inserted.success:
+                    raise RuntimeError("Database insert failed for {{ table_name }}")
         except {% if has_foreign_keys %}ForeignKeyError:
             return Err(_reference_error(row))
         except {% endif %}DuplicateKeyError:
@@ -175,16 +199,19 @@ class {{ repo_name }}Repository:
             return Err(
                 {{ not_found_error }}(f"{{ entity_name }} not found with id: {key}")
             )
-        try:
+{% if temporal_fields %}        data = self._postgres_temporals(data)
+{% endif %}        try:
             async with self._provider.transaction():
                 row = {
                     **data,
                     "{{ key_field }}": key,
-                    "updated_at": clock.now().isoformat(),
+                    "updated_at": self._timestamp(),
                 }
-                await self._provider.execute_update(
+                updated = await self._provider.execute_update(
                     "{{ table_name }}", row, '"{{ key_field }}" = ?', [key]
                 )
+                if not updated.success:
+                    raise RuntimeError("Database update failed for {{ table_name }}")
         except {% if has_foreign_keys %}ForeignKeyError:
             return Err(_reference_error(data))
         except {% endif %}DuplicateKeyError:

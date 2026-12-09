@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.notification.inbox import INBOX_SENT_HOOK, InboxMessage
 from quadkit.hooks.ambient import fire as fire_hook
@@ -99,7 +99,6 @@ class InboxService:
             "inbox.sent",
             message_id=message.id,
             user_id=user_id,
-            title=title,
         )
         await fire_hook(
             INBOX_SENT_HOOK,
@@ -208,7 +207,7 @@ class InboxService:
                 # write, the caller's view does not mutate underneath it.
                 updated.append(replace(message, read=True))
             messages = updated
-        return messages
+        return list(messages)
 
     async def get_message(self, message_id: str) -> InboxMessage | None:
         """Return a single inbox message by ID without an ownership check.
@@ -245,7 +244,7 @@ class InboxService:
             message = await self._store.get(message_id)
         if message is None or message.user_id != user_id or message.id != message_id:
             return None
-        return message
+        return cast("InboxMessage", message)
 
     async def mark_read(self, message_id: str, user_id: str) -> None:
         """Mark *message_id* as read.

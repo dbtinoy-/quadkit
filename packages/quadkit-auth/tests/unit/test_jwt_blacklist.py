@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock
 
-import pytest
 from pydantic import SecretStr
+import pytest
 
 from quadkit.auth.authn.core import User
 from quadkit.auth.authn.jwt import JWTTokenManager
@@ -19,7 +19,9 @@ async def test_blacklist_fail_closed_when_cache_raises():
     cache.exists = MagicMock(side_effect=exists_raise)
 
     manager = JWTTokenManager(
-        current_key_id="default", keys={"default": SecretStr("secret_key_at_least_32_bytes_long_for_tests")}, cache_service=cache,
+        current_key_id="default",
+        keys={"default": SecretStr("secret_key_at_least_32_bytes_long_for_tests")},
+        cache_service=cache,
     )
 
     user = User(user_id="u1", name="u", email="u@example.com")
@@ -31,11 +33,14 @@ async def test_blacklist_fail_closed_when_cache_raises():
     assert result.is_err()
     assert isinstance(result.unwrap_err(), TokenBlacklistedError)
 
+
 @pytest.mark.asyncio
 async def test_in_memory_blacklist_fallback_when_no_cache():
     """Test that token blacklisting uses in-memory fallback when no cache is configured."""
     manager = JWTTokenManager(
-        current_key_id="default", keys={"default": SecretStr("secret_key_at_least_32_bytes_long_for_tests")}, cache_service=None,
+        current_key_id="default",
+        keys={"default": SecretStr("secret_key_at_least_32_bytes_long_for_tests")},
+        cache_service=None,
     )
 
     user = User(user_id="u1", name="u", email="u@example.com")
@@ -55,3 +60,53 @@ async def test_in_memory_blacklist_fallback_when_no_cache():
     result = await manager.verify_token(token)
     assert result.is_err()
     assert isinstance(result.unwrap_err(), TokenBlacklistedError)
+
+
+@pytest.mark.asyncio
+async def test_logout_fails_closed_when_cache_write_returns_false():
+    cache = MagicMock()
+
+    async def exists_false(key):
+        return False
+
+    async def set_false(key, value, ttl=None):
+        return False
+
+    cache.exists = MagicMock(side_effect=exists_false)
+    cache.set = MagicMock(side_effect=set_false)
+
+    manager = JWTTokenManager(
+        current_key_id="default",
+        keys={"default": SecretStr("secret_key_at_least_32_bytes_long_for_tests")},
+        cache_service=cache,
+    )
+
+    user = User(user_id="u1", name="u", email="u@example.com")
+    token = manager.create_access_token(user)
+    result = await manager.logout(token)
+    assert result.is_err()
+
+
+@pytest.mark.asyncio
+async def test_logout_fails_closed_when_cache_write_raises():
+    cache = MagicMock()
+
+    async def exists_false(key):
+        return False
+
+    async def set_raise(key, value, ttl=None):
+        raise RuntimeError("cache down")
+
+    cache.exists = MagicMock(side_effect=exists_false)
+    cache.set = MagicMock(side_effect=set_raise)
+
+    manager = JWTTokenManager(
+        current_key_id="default",
+        keys={"default": SecretStr("secret_key_at_least_32_bytes_long_for_tests")},
+        cache_service=cache,
+    )
+
+    user = User(user_id="u1", name="u", email="u@example.com")
+    token = manager.create_access_token(user)
+    with pytest.raises(RuntimeError):
+        await manager.logout(token)

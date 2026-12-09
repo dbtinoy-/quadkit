@@ -15,16 +15,24 @@ SMS, push, and email notification delivery with Named DI multi-backend support f
 ## Install
 
 ```bash
+# Base: inbox, dispatcher, durable outbox, console/SMTP mailers
 uv add quadkit-notification
 
-# With SendGrid email
-uv add "quadkit-notification[sendgrid]"
+# Transports (one extra per provider)
+uv add "quadkit-notification[sendgrid]"  # SendGrid email
+uv add "quadkit-notification[twilio]"    # Twilio SMS
+uv add "quadkit-notification[fcm]"       # Firebase push
+uv add "quadkit-notification[apns]"      # Apple push
+uv add "quadkit-notification[web-push]"  # Browser push (RFC 8030)
+uv add "quadkit-notification[whatsapp]"  # WhatsApp (Twilio or Meta)
+uv add "quadkit-notification[slack]"     # Slack webhook/bot
 
-# With Twilio SMS
-uv add "quadkit-notification[twilio]"
+# Interfaces
+uv add "quadkit-notification[http]"  # Inbox routes + admin pages
+uv add "quadkit-notification[cli]"   # `notify` command group
 
-# With APNS push
-uv add "quadkit-notification[apns]"
+# Everything (tests, local development)
+uv add "quadkit-notification[all]"
 ```
 
 ## Quick Start
@@ -177,9 +185,14 @@ Inbox support ships as a service (`InboxService`) wired by `InboxProvider` (in `
 ## Trusted inbox delivery and recovery
 
 `InboxDeliveryChannel.prepare()` resolves and pins a configured real account;
-`InboxService.send_once()` and the existing durable worker make replay safe
-across SQL restarts, including lost delivery acknowledgements. See the
-[composition, recovery and retention contract](docs/INBOX-DELIVERY.md).
+`InboxService.send_once()` and the worker support replay of an existing
+effect identity after a lost acknowledgement in the tested SQLite composition.
+SQL receipt creation and inbox insertion share a transaction; delivery is
+post-commit and is not part of the business transaction. Memory receipts are
+process-local. Hooks are best-effort, not exactly-once. Retain receipt identity
+for replay, and define retention for receipts, queue envelopes and backups;
+inbox deletion alone is not complete erasure. Verify the selected backend and
+composition before relying on recovery.
 No arbitrary-recipient HTTP send route or automatic Playground binding is added.
 
 ## Admin Inbox

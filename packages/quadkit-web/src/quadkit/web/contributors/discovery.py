@@ -50,7 +50,7 @@ def load_web_contributors() -> list[WebContributorProtocol]:
             logger.warning(
                 "web.contributor_load_failed",
                 name=getattr(contributor_entry_point, "name", "<unknown>"),
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
             continue
 

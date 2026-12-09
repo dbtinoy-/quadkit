@@ -1,7 +1,7 @@
 """Cache-backend-backed progress store for distributed task deployments.
 
-Uses the platform ``CacheBackendProtocol`` protocol so progress state is shared
-across all worker processes and survives individual worker restarts.
+Uses the platform ``CacheBackendProtocol`` so progress state can be shared
+between workers using the same backend, subject to its TTL and durability.
 
 Example:
     from quadkit.contracts.infra.cache import CacheBackendProtocol
@@ -14,19 +14,49 @@ Example:
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
 from quadkit import serialization as json
-from quadkit.logging import get_logger, safe_error_type
+from quadkit.contracts.infra.tasks import TaskQueueError
+from quadkit.tasks._cache_store import cache_call, require_bool, require_none
+from quadkit.tasks._result_validation import validate_ttl
 from quadkit.tasks.progress.core import ProgressInfo, ProgressStore
 
 if TYPE_CHECKING:
     from quadkit.contracts.infra.cache import CacheBackendProtocol
 
-logger = get_logger(__name__)
-
 _KEY_PREFIX = "quadkit:task:progress:"
-_ACTIVE_SET_KEY = "quadkit:task:progress:__active__"
+
+
+def _validate_progress(data: Any) -> None:
+    """Validate fields used by progress consumers, not arbitrary metadata."""
+    if not isinstance(data, dict):
+        raise TaskQueueError("Invalid task progress data")
+    if not isinstance(data.get("job_id"), str) or not isinstance(
+        data.get("message", ""), str
+    ):
+        raise TaskQueueError("Invalid task progress data")
+    if any(type(data.get(name, 0)) is not int for name in ("current", "total")):
+        raise TaskQueueError("Invalid task progress data")
+    if not isinstance(data.get("metadata", {}), dict):
+        raise TaskQueueError("Invalid task progress data")
+    for name in (
+        "percentage",
+        "started_at",
+        "updated_at",
+        "estimated_remaining_seconds",
+    ):
+        value = data.get(name, None if name == "estimated_remaining_seconds" else 0.0)
+        if value is None and name == "estimated_remaining_seconds":
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TaskQueueError("Invalid task progress data")
+        try:
+            if not math.isfinite(value):
+                raise TaskQueueError("Invalid task progress data")
+        except OverflowError:
+            raise TaskQueueError("Invalid task progress data") from None
 
 
 class CacheBackendProgressStore(ProgressStore):
@@ -42,6 +72,7 @@ class CacheBackendProgressStore(ProgressStore):
     """
 
     def __init__(self, cache: CacheBackendProtocol, *, ttl: int = 3600) -> None:
+        validate_ttl(ttl)
         self._cache = cache
         self._ttl = ttl
 
@@ -49,19 +80,19 @@ class CacheBackendProgressStore(ProgressStore):
         return f"{_KEY_PREFIX}{job_id}"
 
     def _serialize(self, info: ProgressInfo) -> str:
-        return json.dumps(  # type: ignore[return-value]
-            {
-                "job_id": info.job_id,
-                "current": info.current,
-                "total": info.total,
-                "percentage": info.percentage,
-                "message": info.message,
-                "started_at": info.started_at,
-                "updated_at": info.updated_at,
-                "estimated_remaining_seconds": info.estimated_remaining_seconds,
-                "metadata": info.metadata,
-            }
-        )
+        data = {
+            "job_id": info.job_id,
+            "current": info.current,
+            "total": info.total,
+            "percentage": info.percentage,
+            "message": info.message,
+            "started_at": info.started_at,
+            "updated_at": info.updated_at,
+            "estimated_remaining_seconds": info.estimated_remaining_seconds,
+            "metadata": info.metadata,
+        }
+        _validate_progress(data)
+        return json.dumps_str(data)
 
     def _deserialize(self, data: Any) -> ProgressInfo | None:
         if data is None:
@@ -70,6 +101,7 @@ class CacheBackendProgressStore(ProgressStore):
             if isinstance(data, bytes):
                 data = data.decode()
             d = json.loads(data) if isinstance(data, str) else data
+            _validate_progress(d)
             return ProgressInfo(
                 job_id=d["job_id"],
                 current=d.get("current", 0),
@@ -81,12 +113,8 @@ class CacheBackendProgressStore(ProgressStore):
                 estimated_remaining_seconds=d.get("estimated_remaining_seconds"),
                 metadata=d.get("metadata", {}),
             )
-        except (json.JSONDecodeError, KeyError) as exc:
-            logger.warning(
-                "tasks.progress.deserialize_error",
-                error_type=safe_error_type(exc),
-            )
-            return None
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise TaskQueueError("Invalid task progress data") from None
 
     async def save(self, info: ProgressInfo) -> None:
         """Persist a ProgressInfo entry to the cache backend.
@@ -94,8 +122,12 @@ class CacheBackendProgressStore(ProgressStore):
         Args:
             info: Progress state to save.
         """
-        await self._cache.set(
-            self._key(info.job_id), self._serialize(info), ttl=self._ttl
+        require_none(
+            await cache_call(
+                self._cache.set(
+                    self._key(info.job_id), self._serialize(info), ttl=self._ttl
+                )
+            )
         )
 
     async def get(self, job_id: str) -> ProgressInfo | None:
@@ -104,8 +136,11 @@ class CacheBackendProgressStore(ProgressStore):
         Args:
             job_id: Unique identifier for the job.
         """
-        raw = await self._cache.get(self._key(job_id))
-        return self._deserialize(raw)
+        raw = await cache_call(self._cache.get(self._key(job_id)))
+        info = self._deserialize(raw)
+        if info is not None and info.job_id != job_id:
+            raise TaskQueueError("Invalid task progress data")
+        return info
 
     async def delete(self, job_id: str) -> None:
         """Remove the progress entry for the given job ID.
@@ -113,22 +148,11 @@ class CacheBackendProgressStore(ProgressStore):
         Args:
             job_id: Unique identifier for the job.
         """
-        await self._cache.delete(self._key(job_id))
+        require_bool(await cache_call(self._cache.delete(self._key(job_id))))
 
     async def list_active(self) -> list[ProgressInfo]:
-        """Return all active (incomplete) progress entries.
-
-        .. note::
-            This implementation scans the key prefix via ``get``, which may
-            be slow on large datasets. Consider using a Redis-specific
-            implementation with SCAN for production at scale.
-
-        Returns:
-            List of incomplete :class:`~quadkit.tasks.progress.core.ProgressInfo`.
-        """
-        # Without a SCAN-like API we cannot enumerate all keys efficiently.
-        # Return an empty list; subclasses with backend-specific iteration can override.
-        return []
+        """Raise because the cache protocol cannot enumerate progress records."""
+        raise NotImplementedError("Active progress enumeration is not supported")
 
 
 __all__ = ["CacheBackendProgressStore"]

@@ -164,14 +164,20 @@ def _resolve_default_cache_sync(container: Any) -> Any:
     an earlier revision returned ``None`` in that case, which meant no
     application ever got a durable blacklist through this path.
     """
-    if container is None or not hasattr(container, "resolve"):
+    if container is None:
         return None
-    try:
-        from quadkit.contracts.infra.cache import CacheBackendProtocol
+    from quadkit.contracts.infra.cache import CacheBackendProtocol
 
-        return container.resolve(CacheBackendProtocol)
-    except Exception:  # noqa: BLE001 — cache subsystem may not exist yet
-        return None
+    # The optional lookup distinguishes an unregistered backend from a
+    # registered backend whose construction failed. The latter must propagate
+    # to the blacklist rather than silently downgrading to local memory.
+    optional = getattr(container, "resolve_optional", None)
+    if callable(optional):
+        return optional(CacheBackendProtocol)
+    resolve = getattr(container, "resolve", None)
+    if callable(resolve):
+        return resolve(CacheBackendProtocol)
+    return None
 
 
 class AuthenticationProvider(Provider):
@@ -323,6 +329,14 @@ class AuthenticationProvider(Provider):
                 user_store=self.user_store,
                 token_manager=self.token_manager,
                 password_hasher=self.password_hasher,
+                # ``auth.rbac.default_role``: the registry the generated app
+                # writes a default role into is the same one its guards read,
+                # so registration has to stamp that role rather than "user".
+                default_role=(
+                    self._config.rbac.default_role
+                    if self._config is not None and self._config.rbac.enabled
+                    else None
+                ),
             )
         return self._service
 
@@ -599,10 +613,10 @@ class AuthenticationProvider(Provider):
             ``Ok(VerifiedToken)`` if the token is valid and not revoked,
             or ``Err(TokenError)`` for expected domain failures.
         """
-        from quadkit.auth.exceptions import TokenInvalidError
+        from quadkit.contracts.auth.exceptions import TokenError as ContractsTokenError
 
         if self.token_manager is None:
-            return Err(TokenInvalidError("Authentication not configured"))  # type: ignore[arg-type]
+            return Err(ContractsTokenError("Authentication not configured"))
         return cast(
             "Result[VerifiedToken, TokenError]",
             await self.token_manager.verify_token(token),

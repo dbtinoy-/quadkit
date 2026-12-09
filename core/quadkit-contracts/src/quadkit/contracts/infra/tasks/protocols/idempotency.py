@@ -29,7 +29,7 @@ class IdempotencyManagerProtocol(Protocol):
         Args:
             task_name: Name of the task.
             params: Task parameters.
-            client_key: Optional client-provided key; returned verbatim.
+            client_key: Optional client-provided key; implementations define its scope.
 
         Returns:
             A deterministic idempotency key.
@@ -39,11 +39,21 @@ class IdempotencyManagerProtocol(Protocol):
     async def check_duplicate(
         self,
         idempotency_key: str,
+        *,
+        task_name: str | None = None,
+        params: dict[str, Any] | None = None,
     ) -> IdempotencyResult | None:
-        """Check whether a key was already submitted.
+        """Check a stored record; when request details are supplied, reject mismatches.
+
+        The request arguments must be supplied together. When supplied, a
+        differing recorded request raises ``IdempotencyConflictError``; a
+        lookup without them does not establish a request match. This is not
+        an atomic execution claim.
 
         Args:
             idempotency_key: The idempotency key to look up.
+            task_name: Task identity, supplied together with params for matching.
+            params: Complete semantic task parameters for matching.
 
         Returns:
             The previous :class:`IdempotencyResult` when a duplicate exists,
@@ -76,8 +86,9 @@ class IdempotentTaskManagerProtocol(Protocol):
 
     Implementations (e.g. ``quadkit-tasks``
     :class:`~quadkit.tasks.execution.manager.IdempotentTaskManager`)
-    enqueue tasks while preventing duplicate submissions under the same
-    idempotency key.
+    offer best-effort duplicate detection. Implementations must document their
+    coordination scope and failure semantics; no exactly-once or distributed
+    at-most-once guarantee is implied by this protocol.
     """
 
     async def submit_task(
@@ -86,7 +97,7 @@ class IdempotentTaskManagerProtocol(Protocol):
         params: dict[str, Any],
         idempotency_key: str | None = None,
     ) -> IdempotencyResult:
-        """Submit a task with idempotency protection.
+        """Submit a task using implementation-specific duplicate detection.
 
         Args:
             task_name: Name of the task to submit.
@@ -104,8 +115,7 @@ class IdempotentTaskManagerProtocol(Protocol):
                 {"text": "hello"},
                 idempotency_key="user-42:tts-1",
             )
-            if result.status == "duplicate":
-                print("already submitted:", result.task_id)
+            print("submitted or previously recorded:", result.task_id)
             ```
         """
         ...

@@ -7,7 +7,7 @@ from dataclasses import Field as DataclassField
 from datetime import datetime
 import inspect
 import re
-from typing import Any, Union
+from typing import Any, Union, cast
 
 from quadkit.domain import DomainModel
 from quadkit.sql.migrations.base import MigrationError
@@ -91,7 +91,7 @@ class ModelAnalyzer:
         except Exception:  # noqa: BLE001 — keep the raw annotation on failure
             hints = {}
 
-        for f in dataclass_fields(model):  # type: ignore[arg-type]
+        for f in dataclass_fields(cast("Any", model)):
             # Convert field name to snake_case for database column
             column_name = self._camel_to_snake(f.name)
             resolved = hints.get(f.name)
@@ -99,7 +99,7 @@ class ModelAnalyzer:
                 # Rebind the raw field descriptor with the resolved type.
                 # (Field objects are immutable; _analyze_field only reads
                 # .type/.default/.default_factory/.metadata.)
-                f = replace_field_type(f, resolved)  # type: ignore[assignment]
+                f = cast("Any", replace_field_type(f, resolved))
             column = self._analyze_field(column_name, f)
             columns.append(column)
 

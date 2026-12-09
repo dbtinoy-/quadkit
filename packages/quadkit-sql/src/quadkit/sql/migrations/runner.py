@@ -6,6 +6,8 @@ the container without depending on quadkit-sql's internal class hierarchy.
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from quadkit.contracts.data.sql.migrations import (
     MigrationRunnerProtocol,  # noqa: TC002
 )
@@ -104,9 +106,9 @@ class MigrationRunnerAdapter:
         if introspector is not None:
             # Both supported managers (Alembic- and Simple-backed) expose
             # ``get_status`` once they carry an introspector.
-            status = await self._manager.get_status()  # type: ignore[union-attr]
+            status = await cast("Any", self._manager).get_status()
             return [m.revision for m in status.pending_migrations]
-        migrations_dir = self._manager.migrations_dir  # type: ignore[union-attr]
+        migrations_dir = cast("Any", self._manager).migrations_dir
         if not migrations_dir.exists():
             return []
 

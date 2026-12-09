@@ -165,7 +165,7 @@ class ConfigWatcher:
             new_config = await self._loader()
             self._current_interval = self._interval  # Reset on success
         except Exception as exc:  # noqa: BLE001 — the watch loop must survive any loader error
-            logger.warning("config_watcher.poll.error", error=str(exc))
+            logger.warning("config_watcher.poll.error", error_type=type(exc).__name__)
             self._current_interval = min(self._current_interval * 2, self._max_interval)
             return
 
@@ -195,7 +195,7 @@ class ConfigWatcher:
                 if isinstance(result, BaseException):
                     logger.warning(
                         "config_watcher.listener_error",
-                        error=str(result),
+                        error_type=type(result).__name__,
                     )
                     # Listener failed — do NOT swap state
                     return

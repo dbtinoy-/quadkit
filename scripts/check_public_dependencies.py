@@ -39,6 +39,14 @@ PUBLISHED_DISTRIBUTIONS = frozenset(
         "quadkit-ai-mcp",
         "quadkit-workflow",
         "quadkit-notification",
+        # --- added 2026-11-19: the AI family (release runbook 15).
+        "quadkit-ai",
+        "quadkit-ai-guard",
+        "quadkit-ai-governance",
+        "quadkit-ai-memory",
+        "quadkit-ai-rag",
+        "quadkit-ai-evaluation",
+        "quadkit-vector",
     }
 )
 DISTRIBUTION_NAME = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)")

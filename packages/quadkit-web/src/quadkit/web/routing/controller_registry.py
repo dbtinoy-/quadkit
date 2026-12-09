@@ -10,7 +10,7 @@ while RouteRegistry stores the resolved route paths and methods.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, overload
 
 from quadkit.logging import get_logger
 from quadkit.primitives.registry import Registry
@@ -65,9 +65,17 @@ class ControllerRegistry(Registry[str, type]):
         super().register(name, controller_class)
         return controller_class
 
-    def get(self, name: str) -> type | None:  # type: ignore[override]
-        """Get a controller class by name."""
-        return super().get(name)
+    @overload
+    def get(self, key: str) -> type | None: ...
+
+    @overload
+    def get(self, key: str, default: type) -> type: ...
+
+    def get(self, key: str, default: type | None = None) -> type | None:
+        """Get a controller class by key."""
+        if default is None:
+            return super().get(key)
+        return super().get(key, default)
 
     def list_controllers(self) -> list[str]:
         """List all registered controller names."""

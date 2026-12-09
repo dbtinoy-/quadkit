@@ -41,7 +41,7 @@ your implementation to the contract.
 ```python
 from typing import Protocol
 
-from quadkit.result import Err, Ok, Result
+from quadkit.contracts.core.result import Err, Ok, Result
 
 
 class UserNotFound(Exception):
@@ -60,8 +60,8 @@ async def find_name_or_unknown(repo: UserRepository, user_id: str) -> str:
 The domain-model side — pydantic-based entities and events:
 
 ```python
+from quadkit.contracts.domain.aggregates import AggregateRootProtocol
 from quadkit.contracts.domain.events import DomainEvent
-from quadkit.domain import AggregateRoot
 
 
 class UserCreated(DomainEvent):
@@ -69,22 +69,21 @@ class UserCreated(DomainEvent):
     email: str
 
 
-class User(AggregateRoot):
+class User(AggregateRootProtocol):
     email: str
 ```
 
-## The Result toolkit
+## The Result type
 
-`Result` is this package's flagship: expected failures become values
-the type system can see. `pipeline()` chains fallible steps fluently;
-`as_result` wraps exception-raising calls without swallowing the
-unexpected ones:
+`Result` is this package's flagship: expected failures become values the
+type system can see. The **type** lives here — `Ok`, `Err`, `UnwrapError`
+and the `Result[T, E]` they form:
 
 ```python
-from quadkit.result import Err, Ok, as_result, pipeline
+from quadkit.contracts.core.result import Err, Ok, Result
 
 
-def parse_port(raw: str):
+def parse_port(raw: str) -> Result[int, ValueError]:
     try:
         port = int(raw)
     except ValueError as exc:
@@ -94,22 +93,36 @@ def parse_port(raw: str):
     return Ok(port)
 
 
-result = (
-    pipeline("8080")  # infallible start
-    .then(parse_port)  # Result[int, ValueError]
-    .map(lambda port: f"listening on :{port}")
-    .finalize()  # Result[str, ValueError]
-)
+result = parse_port("8080")
+message = result.match(ok=lambda port: f"listening on :{port}", err=str)
+```
+
+That is all this package can offer, and it is deliberate: `quadkit-contracts`
+depends on nothing but `typing-extensions`, so a contract that referenced a
+framework helper would drag the framework into every consumer.
+
+### The toolkit that goes with it
+
+`as_result()` (exception-raising calls become `Err`), `pipeline()` (fluent
+chaining), `collect()` and `partition()` are conveniences built *on* the type,
+not part of it. They live in the `quadkit` package, which re-exports the type
+above unchanged:
+
+```python
+from quadkit.result import Err, Ok, as_result, pipeline
 
 
 @as_result(ValueError, TypeError)  # only these become Err
 async def load_setting(raw: str) -> int:
     return int(raw)
+
+
+result = pipeline("8080").then(parse_port).map(str).finalize()
 ```
 
-`collect()` gathers many results, `partition()` splits them into
-successes and failures, and `try_catch()` is the sync counterpart of
-`as_result`. Full walkthrough:
+So: import `Result` from `quadkit.contracts.core.result` when you are defining
+a contract, and from `quadkit.result` when you also want the helpers — they are
+the same class either way. Full walkthrough:
 [contracts — errors as values](https://oridecon.dev/quadkit/fundamentals/container-protocols/).
 
 ## Optional extras
@@ -120,9 +133,23 @@ successes and failures, and `try_catch()` is the sync counterpart of
 
 ## Public API entry points
 
+Two import styles, and they mean different things:
+
+- **Domain modules are canonical.** `quadkit.contracts.core.result`,
+  `quadkit.contracts.web.protocols`, and so on are the stable paths — narrow,
+  greppable, and never ambiguous about which domain a name belongs to. Prefer
+  them in library code.
+- **The top-level `quadkit.contracts` namespace is curated convenience only.**
+  It re-exports 175 names through a lazy table so application code can
+  `from quadkit.contracts import Result` without hunting for the domain module.
+  Every name in it resolves to exactly one domain module, and that mapping is
+  snapshotted by `dev/checks/public_api_surface.py`: a name cannot be removed,
+  added, or repointed at another module without appearing in a reviewed diff.
+  Treat it as a convenience index, never as the definition of what exists.
+
 | Module | Contents |
 | --- | --- |
-| `quadkit.result` | `Result[T, E]`, `Ok`, `Err`, `as_result()`, `as_result_sync()`, `try_catch()`, `ResultPipeline` |
+| `quadkit.contracts.core.result` | `Result[T, E]`, `Ok`, `Err`, `UnwrapError` |
 | `quadkit.contracts.core.di` | `ContainerRegistrarProtocol`, `ContainerResolverProtocol` |
 | `quadkit.contracts.core.provider` | `ProviderProtocol`, `ProviderPriority` |
 | `quadkit.contracts.core.registry` | `RegistryProtocol`, `StrategyRegistryProtocol`, `BackendRegistryProtocol` |
@@ -162,14 +189,17 @@ runtime dependencies. Report vulnerabilities privately per
 
 ## Stability
 
-Version `0.0.50` in the `0.x` series, versioned independently of the
+This source-tree version may not yet be published; verify availability on
+PyPI before using the example pins below.
+
+Version `0.0.60` in the `0.x` series, versioned independently of the
 other distributions. **These protocols carry no compatibility
 guarantee yet**: minor releases may add, rename, or remove members
 while the framework is pre-1.0. Because this package is published
 whole, protocols for not-yet-released areas are the most likely to
 change; the settled ones are those exercised by `quadkit`,
 `quadkit-web`, `quadkit-testing`, and `quadkit-cli`. Pin an exact
-version (`quadkit-contracts==0.0.50`) when you depend on these types
+version (`quadkit-contracts==0.0.60`) when you depend on these types
 directly. Full policy:
 [stability and compatibility](https://oridecon.dev/quadkit/ecosystem/compatibility/).
 

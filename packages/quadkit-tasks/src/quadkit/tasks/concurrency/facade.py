@@ -60,16 +60,16 @@ class Compute:
         cls._original_pool = None
 
     @classmethod
-    def enter_test_mode(cls) -> Compute:
+    def enter_test_mode(cls) -> type[Compute]:
         """Enter test mode with isolated pool.
 
-        Returns a new Compute instance with its own pool.
+        Returns the Compute class with reset pool state for isolated testing.
         Use exit_test_mode() to restore original state.
 
         Example:
-            compute = Compute.enter_test_mode()
+            Compute.enter_test_mode()
             try:
-                # use compute...
+                # use Compute...
             finally:
                 Compute.exit_test_mode()
         """
@@ -77,7 +77,7 @@ class Compute:
         cls._test_mode = True
         cls._pool = None
         cls._is_default_configured = False
-        return cls  # type: ignore[return-value]
+        return cls
 
     @classmethod
     def exit_test_mode(cls) -> None:

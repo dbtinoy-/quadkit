@@ -86,7 +86,7 @@ async def complete_with_schema(
     """
     messages = create_json_mode_messages(prompt, schema, system_prompt)
 
-    result = await client.complete(messages=messages, **kwargs)  # type: ignore[arg-type]
+    result = await client.complete(messages=cast("Any", messages), **kwargs)
     if result.is_err():
         raise result.unwrap_err()
     completion = result.unwrap()
@@ -122,9 +122,9 @@ async def complete_with_json(
 
     messages = create_json_mode_messages(prompt, system_prompt=system_prompt)
 
-    result = await client.complete(messages=messages, **kwargs)  # type: ignore[arg-type]
+    result = await client.complete(messages=cast("Any", messages), **kwargs)
     if result.is_err():
         raise result.unwrap_err()
     completion = result.unwrap()
 
-    return ResponseFormatter.to_json(completion)  # type: ignore[arg-type]
+    return ResponseFormatter.to_json(cast("Any", completion))

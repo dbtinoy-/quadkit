@@ -7,7 +7,7 @@ single-instance applications.
 from __future__ import annotations
 
 from collections import defaultdict
-from copy import copy
+from copy import copy, deepcopy
 import dataclasses
 from typing import TYPE_CHECKING
 
@@ -23,6 +23,36 @@ if TYPE_CHECKING:
     from quadkit.events.messages.event import Event
     from quadkit.events.schema.evolution import SchemaEvolution
     from quadkit.events.types import Snapshot, StreamInfo
+
+
+def _validate_version_bound(name: str, value: int | None) -> None:
+    if value is not None and (type(value) is not int or value < 0):
+        raise ValueError(f"{name} must be a nonnegative integer or None")
+
+
+def _snapshot_event(event: Event) -> Event:
+    """Detach an event without exposing untrusted copy-hook failures."""
+    snapshot = None
+    try:
+        memo: dict[int, object] = {}
+        candidate = deepcopy(event, memo)
+        if candidate is not event and type(candidate) is type(event):
+            # Some slotted dataclass deepcopy implementations omit the inherited
+            # __dict__, including dynamic stream metadata. Copy it explicitly,
+            # using the same memo to preserve aliases with declared fields.
+            event_dict = getattr(event, "__dict__", None)
+            if event_dict is not None:
+                object.__setattr__(candidate, "__dict__", deepcopy(event_dict, memo))
+            if (
+                event_dict is None
+                or getattr(candidate, "__dict__", None) is not event_dict
+            ):
+                snapshot = candidate
+    except Exception:  # noqa: BLE001 — user-defined copy hooks are a boundary
+        pass
+    if snapshot is None:
+        raise EventStoreError("Could not snapshot in-memory event")
+    return snapshot
 
 
 class InMemoryEventStore(AbstractEventStore):
@@ -59,6 +89,8 @@ class InMemoryEventStore(AbstractEventStore):
                 Oldest events are evicted when the limit is exceeded.
                 Defaults to 10,000 — set to 0 for unbounded.
         """
+        if type(max_events_per_stream) is not int or max_events_per_stream < 0:
+            raise ValueError("max_events_per_stream must be a non-negative integer")
         super().__init__(schema_evolution=schema_evolution)
         self._max_events_per_stream = max_events_per_stream
         self._streams: dict[str, list[Event]] = defaultdict(list)
@@ -99,6 +131,7 @@ class InMemoryEventStore(AbstractEventStore):
         Returns:
             New stream version.
         """
+        _validate_version_bound("expected_version", expected_version)
         current_version = self._stream_versions.get(stream_id, 0)
         if not events:
             return current_version
@@ -127,6 +160,7 @@ class InMemoryEventStore(AbstractEventStore):
                     and getattr(stamped, "__dict__", None) is original_dict
                 ):
                     raise TypeError("event copy shares attribute storage")
+                stamped = _snapshot_event(stamped)
                 object.__setattr__(stamped, "sequence_number", position)
                 object.__setattr__(stamped, "stream_id", stream_id)
                 if "version" in field_names:
@@ -169,6 +203,10 @@ class InMemoryEventStore(AbstractEventStore):
     ) -> list[Event]:
         """Read events from a stream (M-15)."""
 
+        if type(from_version) is not int or from_version < 0:
+            raise ValueError("from_version must be a nonnegative integer")
+        _validate_version_bound("to_version", to_version)
+        _validate_version_bound("limit", limit)
         all_events = self._streams.get(stream_id, [])
         high_water = self._stream_versions.get(stream_id, 0)
         removed_count = high_water - len(all_events)
@@ -188,7 +226,7 @@ class InMemoryEventStore(AbstractEventStore):
             events = events[:limit]
 
         # M-03: Apply upcasting
-        return await self._apply_upcasting(events)
+        return await self._apply_upcasting([_snapshot_event(event) for event in events])
 
     async def get_stream_version(self, stream_id: str) -> int:
         """Get the current version of a stream."""
@@ -242,6 +280,8 @@ class InMemoryEventStore(AbstractEventStore):
 
     async def compact(self, stream_id: str, up_to_version: int) -> int:
         """Purge events for a stream up to (and including) the given version (MF-04)."""
+        if type(up_to_version) is not int or up_to_version < 0:
+            raise ValueError("up_to_version must be a nonnegative integer")
         if stream_id not in self._streams:
             return 0
 
@@ -270,7 +310,18 @@ class InMemoryEventStore(AbstractEventStore):
 
         M-19: O(n) from position using _global_log — no merging required.
         """
-        _ = batch_size
+        if type(from_position) is not int:
+            raise ValueError("from_position must be an integer")
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+        if partition is not None or total_partitions is not None:
+            if (
+                type(partition) is not int
+                or type(total_partitions) is not int
+                or total_partitions < 1
+                or not 0 <= partition < total_partitions
+            ):
+                raise ValueError("invalid stream partition")
         import hashlib
 
         for event in self._global_log:
@@ -289,7 +340,7 @@ class InMemoryEventStore(AbstractEventStore):
                 if h % total_partitions != partition:
                     continue
 
-            yield event
+            yield _snapshot_event(event)
 
     async def stream_by_type(
         self,
@@ -300,16 +351,18 @@ class InMemoryEventStore(AbstractEventStore):
 
         M-19: O(matching_events) not O(total_events) using type index.
         """
+        if type(from_position) is not int:
+            raise ValueError("from_position must be an integer")
         # Collect positions from all requested types, sorted
         positions: list[int] = []
-        for et in event_types:
+        for et in dict.fromkeys(event_types):
             positions.extend(self._type_index.get(et, []))
         positions.sort()
 
         for idx in positions:
             event = self._global_log[idx]
             if (event.sequence_number or 0) > from_position:
-                yield event
+                yield _snapshot_event(event)
 
     def get_all_streams(self) -> list[str]:
         """Get all stream IDs (for testing/debugging)."""
@@ -362,22 +415,34 @@ class InMemorySnapshotStore(AbstractSnapshotStore):
         Args:
             max_snapshots_per_aggregate: Maximum snapshots to keep per aggregate
         """
+        if (
+            type(max_snapshots_per_aggregate) is not int
+            or max_snapshots_per_aggregate < 1
+        ):
+            raise ValueError("max_snapshots_per_aggregate must be a positive integer")
         self._snapshots: dict[str, list[Snapshot]] = defaultdict(list)
         self._max_snapshots = max_snapshots_per_aggregate
 
     async def save_snapshot(self, snapshot: Snapshot) -> None:
         """Save a snapshot (M-14: accepts Snapshot object)."""
+        if type(snapshot.version) is not int or snapshot.version < 0:
+            raise ValueError("snapshot version must be a non-negative integer")
+        if not isinstance(snapshot.state, dict):
+            raise TypeError("snapshot state must be a dictionary")
         key = str(snapshot.aggregate_id)
-        snapshots = self._snapshots[key]
-        snapshots.append(snapshot)
-        # Keep most-recent max_snapshots, sorted descending by version
+        previous = self._snapshots.get(key, [])
+        # Copy before changing the store so copy errors preserve prior state.
+        snapshots = [
+            *(item for item in previous if item.version != snapshot.version),
+            deepcopy(snapshot),
+        ]
         snapshots.sort(key=lambda s: s.version, reverse=True)
         self._snapshots[key] = snapshots[: self._max_snapshots]
 
     async def get_latest(self, aggregate_id: str) -> Snapshot | None:
         """Load the latest snapshot for an aggregate."""
         snaps = self._snapshots.get(str(aggregate_id), [])
-        return snaps[0] if snaps else None  # already sorted descending
+        return deepcopy(snaps[0]) if snaps else None  # already sorted descending
 
     async def get_by_version(
         self,
@@ -385,10 +450,12 @@ class InMemorySnapshotStore(AbstractSnapshotStore):
         version: int,
     ) -> Snapshot | None:
         """Get the snapshot for a specific version."""
+        if type(version) is not int or version < 0:
+            raise ValueError("snapshot version must be a non-negative integer")
         snaps = self._snapshots.get(str(aggregate_id), [])
         for snap in snaps:
             if snap.version == version:
-                return snap
+                return deepcopy(snap)
         return None
 
     async def delete_old_snapshots(
@@ -397,6 +464,8 @@ class InMemorySnapshotStore(AbstractSnapshotStore):
         keep_count: int = 3,
     ) -> int:
         """Delete old snapshots, keeping only the most recent ones."""
+        if type(keep_count) is not int or keep_count < 0:
+            raise ValueError("keep_count must be a non-negative integer")
         key = str(aggregate_id)
         snaps = self._snapshots.get(key, [])
         if len(snaps) <= keep_count:

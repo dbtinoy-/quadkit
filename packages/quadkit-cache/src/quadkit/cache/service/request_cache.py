@@ -26,7 +26,7 @@ from __future__ import annotations
 from collections.abc import Callable, Coroutine
 import contextvars
 import functools
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 _F = TypeVar("_F", bound=Callable[..., Coroutine[Any, Any, Any]])
 
@@ -101,7 +101,7 @@ def cache_in_request(func: _F) -> _F:
             cache[key] = await func(*args, **kwargs)
         return cache[key]
 
-    return wrapper  # type: ignore[return-value]
+    return cast("Any", wrapper)
 
 
 __all__ = [

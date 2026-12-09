@@ -9,13 +9,14 @@ without a new dependency — it uses the database the application already has.
 Design:
 - One row per lock key. The row is the lock.
 - ``acquire`` is a single ``INSERT ... ON CONFLICT DO UPDATE ... WHERE``
-  statement, so the winner is decided by the database in one round trip
-  (no read-then-write race between two instances).
-- Locks expire (``locked_until``), so a process that dies while holding one
-  releases it by timing out instead of blocking the key forever. A holder may
-  :meth:`DatabaseLockHandle.renew` to extend a long operation.
-- Ownership is verified after every write: a statement that *intended* to claim
-  a key never reports success on a key another holder owns.
+  statement and an affected-row acknowledgement, so the database chooses the
+  winner. Each acquisition uses a fresh random ownership token.
+- Locks expire (``locked_until``); handles can renew only while live and
+  release only their own token. A renewal or acquisition delayed past its
+  lease is rejected and cleanup is attempted.
+- This is a lease, not a fencing token. Clock skew, pauses, expiry, database
+  failures, cancellation and unfenced side effects can still allow overlap.
+  A database failure can have an unknown outcome; reconcile before retrying.
 
 Portability: only ``?`` placeholders are translated (via
 :func:`quadkit.tasks.dialect.translate_placeholders`), and the statements use
@@ -29,7 +30,8 @@ Example:
     async with manager.hold("log_cleanup", holder=instance_id, ttl_seconds=120) as lock:
         for batch in batches:
             await process(batch)
-            await lock.renew()
+            if not await lock.renew():
+                raise RuntimeError("Lock lease lost")
     ```
 """
 
@@ -39,7 +41,9 @@ import asyncio
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+import math
 import re
+import secrets
 import socket
 import time
 from typing import Any, Protocol, Self
@@ -80,17 +84,16 @@ def _identifier(name: str, *, role: str) -> str:
     Raises:
         ValueError: The name is not a plain SQL identifier.
     """
-    if not _IDENTIFIER.match(name):
+    if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
         raise ValueError(f"{role} must be a plain SQL identifier, got {name!r}")
     return name
 
 
 def default_holder_id() -> str:
-    """Return a stable-ish identity for the current process.
+    """Return a diagnostic label for the current process.
 
-    Holder ids only need to be unique among the instances sharing a database —
-    they are compared for ownership, never trusted for authorization — so
-    hostname plus a random suffix is enough.
+    This label is not an ownership credential or an authorization boundary;
+    each acquisition instead gets its own random token.
 
     Returns:
         A ``host:pid:random`` style identifier.
@@ -98,6 +101,16 @@ def default_holder_id() -> str:
     import os
 
     return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+
+
+def _validate_ttl(ttl: float) -> None:
+    if (
+        isinstance(ttl, bool)
+        or not isinstance(ttl, (int, float))
+        or not math.isfinite(ttl)
+        or ttl <= 0
+    ):
+        raise ValueError("ttl_seconds must be positive and finite")
 
 
 @dataclass(frozen=True)
@@ -136,8 +149,8 @@ class SqlExecutor(Protocol):
     provider offers, in this order,
 
     1. ``session()`` — an async context manager yielding a connection with
-       ``exec_driver_sql(sql, params)`` (SQLAlchemy-style providers, including
-       this workspace's ``DatabaseProvider``);
+       ``exec_driver_sql(sql, params)``. A session with ``commit`` is committed
+       after writes; otherwise the context manager must commit on exit;
     2. ``execute_modify(sql, params)`` / ``execute_query(sql, params)``
        (``quadkit-sql`` providers);
     3. ``execute(sql, params)`` — a duck-typed fallback for a provider that
@@ -207,84 +220,112 @@ class _StatementRunner:
         return provider_dialect(self._db)
 
     async def run(self, sql: str, params: list[Any]) -> list[dict[str, Any]] | int:
-        """Execute one statement and return rows, or an affected-row count.
+        """Execute a statement, hiding provider details on an unknown outcome."""
+        try:
+            return await self._run(sql, params)
+        except Exception:  # noqa: BLE001 — provider may have committed before failure
+            raise RuntimeError("Database lock operation outcome is unknown") from None
 
-        Args:
-            sql: Statement with ``?`` placeholders.
-            params: Bind parameters in placeholder order.
-
-        Returns:
-            Rows as dicts for a SELECT, otherwise the affected row count
-            (``0`` when the provider does not report one).
-        """
+    async def _run(self, sql: str, params: list[Any]) -> list[dict[str, Any]] | int:
         translated = translate_placeholders(sql, await self.dialect())
-        # Which field of a result object carries the answer follows from the
-        # statement, not from the provider: a read returns rows, a write
-        # returns an affected-row count, and some providers fill both fields
-        # for every call.
         reading = translated.lstrip().upper().startswith("SELECT")
-
+        ddl = translated.lstrip().upper().startswith("CREATE")
         if self._surface == "session":
             async with self._db.session() as session:
-                # SQLAlchemy sessions need .connection() first; a provider that
-                # already yields a connection is used as-is.
                 connection = getattr(session, "connection", None)
                 conn = await connection() if callable(connection) else session
                 result = await conn.exec_driver_sql(translated, tuple(params))
                 if reading:
                     return [_row_to_dict(row) for row in result]
-                return int(result.rowcount or 0)
-
-        if self._surface == "quadkit_sql":
+                affected = result.rowcount
+                commit = getattr(session, "commit", None)
+                if callable(commit):
+                    await commit()
+        elif self._surface == "quadkit_sql":
             if reading:
                 result = await self._db.execute_query(translated, params)
+                self._check_success(result)
                 rows = getattr(result, "rows", None)
-                return [_row_to_dict(row) for row in rows] if rows else []
+                if not isinstance(rows, list):
+                    raise RuntimeError("Invalid database lock query result")
+                return [_row_to_dict(row) for row in rows]
             result = await self._db.execute_modify(translated, params)
-            affected = getattr(result, "affected_rows", None)
+            self._check_success(result)
+            affected = (
+                result
+                if type(result) is int
+                else getattr(result, "affected_rows", None)
+            )
             if affected is None:
                 affected = getattr(result, "influenced_rows", None)
-            return int(affected or 0)
+        else:
+            result = await self._db.execute(translated, params)
+            self._check_success(result)
+            if reading:
+                rows = (
+                    result
+                    if isinstance(result, list)
+                    else getattr(result, "rows", None)
+                )
+                if not isinstance(rows, list):
+                    raise RuntimeError("Invalid database lock query result")
+                return [_row_to_dict(row) for row in rows]
+            affected = (
+                result
+                if type(result) is int
+                else getattr(result, "affected_rows", None)
+            )
+            if affected is None:
+                affected = getattr(result, "rowcount", None)
+            if affected is None:
+                affected = getattr(result, "row_count", None)
 
-        result = await self._db.execute(translated, params)
-        if reading:
-            rows = getattr(result, "rows", None)
-            if rows is None and isinstance(result, list):
-                rows = result
-            return [_row_to_dict(row) for row in rows] if rows else []
-        affected = getattr(result, "affected_rows", None)
-        if affected is None:
-            affected = getattr(result, "rowcount", None)
-        if affected is not None:
-            return int(affected)
-        return int(result) if isinstance(result, int) else 0
+        if ddl and affected == -1:
+            return 0
+        if type(affected) is not int or affected < 0:
+            raise RuntimeError("Invalid database lock write result")
+        return affected
+
+    @staticmethod
+    def _check_success(result: Any) -> None:
+        """Reject explicit failed or malformed success envelopes."""
+        if hasattr(result, "success") and result.success is not True:
+            raise RuntimeError("Database lock operation failed")
 
 
 class DatabaseLockHandle:
     """A held database lock.
 
     Obtained from :meth:`DatabaseLockManager.hold` or
-    :meth:`DatabaseLockManager.acquire`. Renewing keeps a long operation from
-    expiring out from under its owner; releasing is what makes the key
-    available to the next caller instead of waiting for the TTL.
+    :meth:`DatabaseLockManager.acquire`. Renewal may fail, and a lease can
+    expire while work is still running; callers must stop on lost ownership.
+    Release makes the key available without waiting for expiry.
     """
 
     def __init__(
-        self, manager: DatabaseLockManager, key: str, holder: str, ttl_seconds: float
+        self,
+        manager: DatabaseLockManager,
+        key: str,
+        holder: str,
+        token: str,
+        ttl_seconds: float,
     ) -> None:
         """Create a handle (use the manager's methods, not this constructor).
 
         Args:
             manager: The manager that granted the lock.
             key: The lock key.
-            holder: The holder id that owns it.
+            holder: The diagnostic holder label.
+            token: Unique ownership credential for this acquisition.
             ttl_seconds: How long each acquisition/renewal lasts.
         """
         self._manager = manager
         self.key = key
         self.holder = holder
         self.ttl_seconds = ttl_seconds
+        self._token = token
         self._released = False
+        self._operation_lock = asyncio.Lock()
 
     async def renew(self, ttl_seconds: float | None = None) -> bool:
         """Extend the hold, if this handle still owns the key.
@@ -297,20 +338,20 @@ class DatabaseLockHandle:
             lost (expired and taken over, or released); callers should stop
             work that requires exclusivity rather than retry blindly.
         """
-        if self._released:
-            return False
-        return await self._manager.renew(
-            self.key, self.holder, ttl_seconds or self.ttl_seconds
-        )
+        async with self._operation_lock:
+            if self._released:
+                return False
+            ttl = self.ttl_seconds if ttl_seconds is None else ttl_seconds
+            return await self._manager._renew(self.key, self._token, ttl)
 
     async def release(self) -> bool:
-        """Release the key if this handle owns it.
-
-        Returns:
-            ``True`` when this handle removed its own row.
-        """
-        self._released = True
-        return await self._manager.release(self.key, self.holder)
+        """Release this token's row; an error leaves the outcome unknown."""
+        async with self._operation_lock:
+            if self._released:
+                return False
+            removed = await self._manager._release(self.key, self._token)
+            self._released = True
+            return removed
 
     async def __aenter__(self) -> Self:
         """Enter the context with the lock already held.
@@ -338,7 +379,8 @@ class DatabaseLockManager:
             surfaces).
         table: Lock table name.
         key_column: Column holding the lock key (primary key).
-        holder_column: Column holding the current holder id.
+        holder_column: Column holding the current diagnostic holder label.
+        token_column: Column holding the unique acquisition token.
         until_column: Column holding the expiry, in epoch seconds.
         updated_column: Column holding the last write time, in epoch seconds.
         extra_columns: Additional columns written on acquisition (for example a
@@ -361,6 +403,7 @@ class DatabaseLockManager:
         table: str = "quadkit_task_locks",
         key_column: str = "lock_key",
         holder_column: str = "locked_by",
+        token_column: str = "owner_token",  # noqa: S107 — SQL column name, not a credential
         until_column: str = "locked_until",
         updated_column: str = "updated_at",
         extra_columns: Iterable[str] = (),
@@ -370,11 +413,22 @@ class DatabaseLockManager:
         self._table = _identifier(table, role="table")
         self._key_column = _identifier(key_column, role="key_column")
         self._holder_column = _identifier(holder_column, role="holder_column")
+        self._token_column = _identifier(token_column, role="token_column")
         self._until_column = _identifier(until_column, role="until_column")
         self._updated_column = _identifier(updated_column, role="updated_column")
         self._extra_columns = tuple(
             _identifier(c, role="extra_columns") for c in extra_columns
         )
+        columns = (
+            self._key_column,
+            self._holder_column,
+            self._token_column,
+            self._until_column,
+            self._updated_column,
+            *self._extra_columns,
+        )
+        if len({column.casefold() for column in columns}) != len(columns):
+            raise ValueError("Lock columns must be distinct")
         self._clock = clock
         self._ensure_table = ensure_table
         self._runner = _StatementRunner(db)
@@ -393,14 +447,23 @@ class DatabaseLockManager:
     def _qualified(self) -> str:
         return self._table
 
+    def _now(self) -> float:
+        now = self._clock()
+        if (
+            not isinstance(now, (int, float))
+            or isinstance(now, bool)
+            or not math.isfinite(now)
+        ):
+            raise RuntimeError("Invalid database lock clock")
+        return float(now)
+
     async def ensure_table(self) -> None:
         """Create the lock table when it does not exist.
 
-        The DDL is deliberately minimal and portable — a text primary key and
-        integer (epoch second) timestamps — so the same statement works on
-        SQLite and PostgreSQL. Applications with their own lock table (created
-        by a migration) never reach this path if they pass ``ensure_table=False``
-        or already have the table.
+        The DDL uses a text primary key, token, holder label and fractional
+        epoch timestamps, and works on SQLite and PostgreSQL. Existing tables
+        are not migrated; provision the token column and compatible timestamps
+        before use. Set ``ensure_table=False`` for migration-managed tables.
         """
         if self._table_ready or not self._ensure_table:
             return
@@ -408,8 +471,9 @@ class DatabaseLockManager:
             [
                 f"{self._key_column} TEXT NOT NULL PRIMARY KEY",
                 f"{self._holder_column} TEXT NOT NULL",
-                f"{self._until_column} BIGINT NOT NULL",
-                f"{self._updated_column} BIGINT NOT NULL",
+                f"{self._token_column} TEXT NOT NULL",
+                f"{self._until_column} DOUBLE PRECISION NOT NULL",
+                f"{self._updated_column} DOUBLE PRECISION NOT NULL",
                 *[f"{column} TEXT" for column in self._extra_columns],
             ]
         )
@@ -424,7 +488,7 @@ class DatabaseLockManager:
         holder: str,
         ttl_seconds: float = 60.0,
         **extra: Any,
-    ) -> bool:
+    ) -> DatabaseLockHandle | None:
         """Claim a key for ``holder``, taking it over if the previous hold expired.
 
         Args:
@@ -434,14 +498,14 @@ class DatabaseLockManager:
             **extra: Values for the configured ``extra_columns``.
 
         Returns:
-            ``True`` when ``holder`` owns the key after the call.
+            A token-bearing handle on acquisition, or ``None`` on contention
+            or when the write finishes after its own lease has expired.
 
         Raises:
             ValueError: An unknown extra column was passed, or the TTL is not
                 positive.
         """
-        if ttl_seconds <= 0:
-            raise ValueError("ttl_seconds must be positive")
+        _validate_ttl(ttl_seconds)
         unknown = set(extra) - set(self._extra_columns)
         if unknown:
             raise ValueError(
@@ -453,20 +517,34 @@ class DatabaseLockManager:
             # without them would fail inside the database instead.
             raise ValueError(f"extra columns {missing} must be provided on acquire()")
 
+        if (
+            not isinstance(key, str)
+            or not key
+            or not isinstance(holder, str)
+            or not holder
+        ):
+            raise ValueError("key and holder must be nonempty strings")
         await self.ensure_table()
-        now = self._clock()
+        now = self._now()
         until = now + ttl_seconds
+        if not math.isfinite(until):
+            raise ValueError("ttl_seconds produces an invalid expiry")
+        token = secrets.token_hex(32)
 
         columns = [
             self._key_column,
             self._holder_column,
+            self._token_column,
             self._until_column,
             self._updated_column,
             *self._extra_columns,
         ]
         placeholders = ", ".join("?" for _ in columns)
         assignments = ", ".join(
-            [f"{self._holder_column} = excluded.{self._holder_column}"]
+            [
+                f"{self._holder_column} = excluded.{self._holder_column}",
+                f"{self._token_column} = excluded.{self._token_column}",
+            ]
             + [f"{column} = excluded.{column}" for column in self._extra_columns]
             + [
                 f"{self._until_column} = excluded.{self._until_column}",
@@ -476,62 +554,82 @@ class DatabaseLockManager:
         values: list[Any] = [
             key,
             holder,
+            token,
             until,
             now,
             *[extra[column] for column in self._extra_columns],
         ]
-        # The WHERE clause is what makes this a takeover-or-nothing statement:
-        # a live hold by somebody else is left untouched.
+        # The database decides the winner; a holder label is not an ownership token.
         sql = (
             f"INSERT INTO {self._qualified()} ({', '.join(columns)})\n"
             f"VALUES ({placeholders})\n"
             f"ON CONFLICT ({self._key_column}) DO UPDATE SET {assignments}\n"
-            f"WHERE {self._qualified()}.{self._until_column} <= ? "
-            f"OR {self._qualified()}.{self._holder_column} = ?"
+            f"WHERE {self._qualified()}.{self._until_column} <= ?"
         )
-        await self._runner.run(sql, [*values, now, holder])
+        affected = await self._runner.run(sql, [*values, now])
+        if type(affected) is not int or affected not in (0, 1):
+            raise RuntimeError("Invalid database lock write result")
+        if affected == 0:
+            return None
+        if self._now() >= until:
+            # A blocked write may finish after its own lease expired. Remove
+            # only this token and never hand out an already-expired handle.
+            await self._release(key, token)
+            return None
+        return DatabaseLockHandle(self, key, holder, token, ttl_seconds)
 
-        snapshot = await self.snapshot(key)
-        return snapshot.held and snapshot.holder == holder
-
-    async def renew(self, key: str, holder: str, ttl_seconds: float) -> bool:
-        """Extend a hold owned by ``holder``.
-
-        Args:
-            key: The lock key.
-            holder: The holder id that must still own the key.
-            ttl_seconds: New lifetime in seconds.
-
-        Returns:
-            ``True`` when the row was updated (the caller still holds the key).
-        """
-        if ttl_seconds <= 0:
-            raise ValueError("ttl_seconds must be positive")
+    async def _renew(self, key: str, token: str, ttl_seconds: float) -> bool:
+        """Extend a live claim only for its unique acquisition token."""
+        _validate_ttl(ttl_seconds)
         await self.ensure_table()
-        now = self._clock()
+        rows = await self._runner.run(
+            f"SELECT {self._until_column} AS expires_at FROM {self._qualified()} "
+            f"WHERE {self._key_column} = ? AND {self._token_column} = ?",
+            [key, token],
+        )
+        if not isinstance(rows, list):
+            raise TypeError("Invalid database lock query result")
+        if not rows:
+            return False
+        raw_expiry = rows[0].get("expires_at")
+        if raw_expiry is None:
+            raise RuntimeError("Invalid database lock row")
+        try:
+            previous_expiry = float(raw_expiry)
+        except (TypeError, ValueError, OverflowError):
+            raise RuntimeError("Invalid database lock row") from None
+        if not math.isfinite(previous_expiry):
+            raise RuntimeError("Invalid database lock row")
+        now = self._now()
+        if now >= previous_expiry:
+            return False
+        until = now + ttl_seconds
+        if not math.isfinite(until):
+            raise ValueError("ttl_seconds produces an invalid expiry")
         affected = await self._runner.run(
             f"UPDATE {self._qualified()} SET {self._until_column} = ?, {self._updated_column} = ? "
-            f"WHERE {self._key_column} = ? AND {self._holder_column} = ?",
-            [now + ttl_seconds, now, key, holder],
+            f"WHERE {self._key_column} = ? AND {self._token_column} = ? AND {self._until_column} > ?",
+            [until, now, key, token, now],
         )
-        return bool(affected)
+        if type(affected) is not int or affected not in (0, 1):
+            raise RuntimeError("Invalid database lock write result")
+        if affected == 1 and self._now() >= min(previous_expiry, until):
+            # The UPDATE may have waited past expiry after evaluating its
+            # predicate. Do not report a renewed lease; clear our token only.
+            await self._release(key, token)
+            return False
+        return affected == 1
 
-    async def release(self, key: str, holder: str) -> bool:
-        """Release a key owned by ``holder``.
-
-        Args:
-            key: The lock key.
-            holder: The holder id; another holder's row is never deleted.
-
-        Returns:
-            ``True`` when a row was removed.
-        """
+    async def _release(self, key: str, token: str) -> bool:
+        """Delete only the row matching this acquisition's token."""
         await self.ensure_table()
         affected = await self._runner.run(
-            f"DELETE FROM {self._qualified()} WHERE {self._key_column} = ? AND {self._holder_column} = ?",
-            [key, holder],
+            f"DELETE FROM {self._qualified()} WHERE {self._key_column} = ? AND {self._token_column} = ?",
+            [key, token],
         )
-        return bool(affected)
+        if type(affected) is not int or affected not in (0, 1):
+            raise RuntimeError("Invalid database lock write result")
+        return affected == 1
 
     async def snapshot(self, key: str) -> LockSnapshot:
         """Read the current state of a key.
@@ -550,19 +648,28 @@ class DatabaseLockManager:
             f"FROM {self._qualified()} WHERE {self._key_column} = ?",
             [key],
         )
-        now = self._clock()
-        if not isinstance(rows, list) or not rows:
+        now = self._now()
+        if not isinstance(rows, list):
+            raise TypeError("Invalid database lock query result")
+        if not rows:
             return LockSnapshot(
                 key=key, holder=None, expires_at=None, held=False, now=now
             )
 
         holder = rows[0].get("holder")
         expires_at = rows[0].get("expires_at")
-        expiry = float(expires_at) if expires_at is not None else 0.0
-        held = holder is not None and expiry > now
+        if not isinstance(holder, str) or not holder or expires_at is None:
+            raise RuntimeError("Invalid database lock row")
+        try:
+            expiry = float(expires_at)
+        except (TypeError, ValueError, OverflowError):
+            raise RuntimeError("Invalid database lock row") from None
+        if not math.isfinite(expiry):
+            raise RuntimeError("Invalid database lock row")
+        held = expiry > now
         return LockSnapshot(
             key=key,
-            holder=str(holder) if holder is not None else None,
+            holder=holder,
             expires_at=expiry,
             held=held,
             now=now,
@@ -579,9 +686,8 @@ class DatabaseLockManager:
     ) -> AsyncGenerator[DatabaseLockHandle, None]:
         """Hold a key for the duration of a block, or fail loudly.
 
-        Acquiring a lock this way never yields an unlocked section: when the
-        key belongs to somebody else the call raises, mirroring
-        :func:`quadkit.tasks.concurrency.locking.distributed_lock`.
+        A failed acquisition raises instead of yielding. The lease may still
+        expire after acquisition or while the block is running.
 
         Args:
             key: The lock key.
@@ -597,7 +703,8 @@ class DatabaseLockManager:
             TaskLockHeldError: The key is held by another holder.
         """
         owner = holder or default_holder_id()
-        if not await self.acquire(key, owner, ttl_seconds, **extra):
+        handle = await self.acquire(key, owner, ttl_seconds, **extra)
+        if handle is None:
             snapshot = await self.snapshot(key)
             raise TaskLockHeldError(
                 f"Lock {key!r} is held by another instance",
@@ -609,7 +716,6 @@ class DatabaseLockManager:
                 hint="Wait for the holder to finish (or for its lock to expire), then retry.",
             )
 
-        handle = DatabaseLockHandle(self, key, owner, ttl_seconds)
         try:
             yield handle
         finally:
@@ -643,14 +749,29 @@ class DatabaseLockManager:
             TaskLockHeldError: The key was still held when ``wait_seconds``
                 elapsed.
         """
+        if (
+            isinstance(wait_seconds, bool)
+            or not isinstance(wait_seconds, (int, float))
+            or not math.isfinite(wait_seconds)
+            or wait_seconds < 0
+        ):
+            raise ValueError("wait_seconds must be nonnegative and finite")
+        if (
+            isinstance(poll_interval, bool)
+            or not isinstance(poll_interval, (int, float))
+            or not math.isfinite(poll_interval)
+            or poll_interval <= 0
+        ):
+            raise ValueError("poll_interval must be positive and finite")
         owner = holder or default_holder_id()
         # The wait deadline is measured with the monotonic clock, not the
         # injectable one: a timeout must not be extendable by a clock that the
         # caller (or a test) can move.
         deadline = time.monotonic() + max(0.0, wait_seconds)
         while True:
-            if await self.acquire(key, owner, ttl_seconds, **extra):
-                return DatabaseLockHandle(self, key, owner, ttl_seconds)
+            handle = await self.acquire(key, owner, ttl_seconds, **extra)
+            if handle is not None:
+                return handle
             if time.monotonic() >= deadline:
                 snapshot = await self.snapshot(key)
                 raise TaskLockHeldError(
@@ -663,7 +784,9 @@ class DatabaseLockManager:
                     hint="Increase wait_seconds, or check whether the holder crashed "
                     "(its lock expires at locked_until).",
                 )
-            await asyncio.sleep(poll_interval)
+            await asyncio.sleep(
+                min(poll_interval, max(0.0, deadline - time.monotonic()))
+            )
 
     @asynccontextmanager
     async def guard(
@@ -698,8 +821,8 @@ class DatabaseLockManager:
                 ``False``.
         """
         owner = holder or default_holder_id()
-        acquired = await self.acquire(key, owner, ttl_seconds, **extra)
-        if not acquired:
+        handle = await self.acquire(key, owner, ttl_seconds, **extra)
+        if handle is None:
             if not skip_on_contention:
                 snapshot = await self.snapshot(key)
                 raise TaskLockHeldError(
@@ -711,7 +834,6 @@ class DatabaseLockManager:
             yield None
             return
 
-        handle = DatabaseLockHandle(self, key, owner, ttl_seconds)
         try:
             yield handle
         finally:
@@ -730,6 +852,7 @@ class DatabaseLockManager:
             "table": self._table,
             "key_column": self._key_column,
             "holder_column": self._holder_column,
+            "token_column": self._token_column,
             "until_column": self._until_column,
             "extra_columns": list(self._extra_columns),
             "surface": self._runner.surface,

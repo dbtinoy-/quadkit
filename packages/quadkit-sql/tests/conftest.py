@@ -18,8 +18,9 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # `quadkit.contracts` even though they live outside the tests
 # directory during development.
 PROJECT_ROOT = os.path.abspath(os.path.join(BASE_DIR, ".."))
-sys.path.insert(0, os.path.join(PROJECT_ROOT, "src"))
-sys.path.insert(0, os.path.join(PROJECT_ROOT, "..", "quadkit-contracts", "src"))
+if os.environ.get("QUADKIT_PUBLIC_WHEEL_ONLY") != "1":
+    sys.path.insert(0, os.path.join(PROJECT_ROOT, "src"))
+    sys.path.insert(0, os.path.join(PROJECT_ROOT, "..", "quadkit-contracts", "src"))
 
 # Import TestEnvironment lazily inside the fixture to avoid importing
 # optional test utilities (e.g., admin mocks) at module import time which

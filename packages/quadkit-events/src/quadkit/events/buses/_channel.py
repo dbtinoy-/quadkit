@@ -8,6 +8,7 @@ without importing from any other extension package.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from contextlib import asynccontextmanager
 from typing import Any, Generic, TypeVar
 
@@ -15,7 +16,7 @@ T = TypeVar("T")
 
 
 class _EventChannel(Generic[T]):
-    """Bounded async channel backed by :class:`asyncio.Queue`.
+    """Bounded async channel backed by a deque and :class:`asyncio.Condition`.
 
     Implements the interface expected by :class:`~quadkit.events.buses.event.EventBus`
     — ``send``, ``receiver()`` context manager, ``is_empty``, and ``close``.
@@ -28,9 +29,9 @@ class _EventChannel(Generic[T]):
 
     def __init__(self, capacity: int = 0) -> None:
         self.capacity = capacity
-        self._queue: asyncio.Queue[T] = asyncio.Queue(maxsize=capacity)
+        self._queue: deque[T] = deque()
         self._closed = False
-        self._lock = asyncio.Lock()
+        self._condition = asyncio.Condition()
 
     # ------------------------------------------------------------------
     # ChannelProtocol surface
@@ -45,26 +46,34 @@ class _EventChannel(Generic[T]):
         Raises:
             RuntimeError: If the channel has been closed.
         """
-        async with self._lock:
+        async with self._condition:
+            while (
+                not self._closed
+                and self.capacity > 0
+                and len(self._queue) >= self.capacity
+            ):
+                await self._condition.wait()
             if self._closed:
                 raise RuntimeError("Cannot send to a closed channel")
-        await self._queue.put(item)
+            self._queue.append(item)
+            self._condition.notify_all()
 
     async def receive(self) -> T:
-        """Dequeue the next item, blocking if the channel is empty.
-
-        Returns:
-            The next item.
-
-        Raises:
-            StopAsyncIteration: If the channel is closed and empty.
-        """
-        return await self._queue.get()
+        """Receive the next accepted item, or stop once closed and drained."""
+        async with self._condition:
+            while not self._queue:
+                if self._closed:
+                    raise StopAsyncIteration
+                await self._condition.wait()
+            item = self._queue.popleft()
+            self._condition.notify_all()
+            return item
 
     async def close(self) -> None:
-        """Close the channel; in-flight items can still be received."""
-        async with self._lock:
+        """Reject new sends, wake blocked waiters and retain accepted items."""
+        async with self._condition:
             self._closed = True
+            self._condition.notify_all()
 
     @property
     def closed(self) -> bool:
@@ -78,7 +87,7 @@ class _EventChannel(Generic[T]):
     @property
     def is_empty(self) -> bool:
         """``True`` when no items are currently queued."""
-        return self._queue.empty()
+        return not self._queue
 
     @property
     def is_closed(self) -> bool:
@@ -99,13 +108,7 @@ class _EventChannel(Generic[T]):
 
     async def __anext__(self) -> T:
         """Return the next item; raise :exc:`StopAsyncIteration` when closed and empty."""
-        while True:
-            if self._closed and self._queue.empty():
-                raise StopAsyncIteration
-            try:
-                return await asyncio.wait_for(self._queue.get(), timeout=0.05)
-            except TimeoutError:
-                continue  # Re-check closed+empty at top of loop
+        return await self.receive()
 
 
 __all__ = ["_EventChannel"]

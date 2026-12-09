@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING
 
 from quadkit.logging import get_logger
@@ -74,13 +75,15 @@ class StateMachine:
         self._initial_state = initial_state
         self._current = initial_state
         self._version = 0
+        self._operation_active = False
         self._persistence = persistence
         self._machine_id = machine_id
-        logger.debug(
-            "state_machine.created",
-            state_count=len(self._states),
-            persistence_enabled=persistence is not None,
-        )
+        with contextlib.suppress(Exception):
+            logger.debug(
+                "state_machine.created",
+                state_count=len(self._states),
+                persistence_enabled=persistence is not None,
+            )
 
     # ------------------------------------------------------------------
     # StateMachineProtocol
@@ -133,17 +136,38 @@ class StateMachine:
             StateError: When *event* is not permitted from the current state,
                 or when a guard returns ``False``.
             StateConcurrencyError: When persistence rejects the transition
-                because the persisted version does not match (concurrent
-                writer).
+                because the persisted version does not match (concurrent writer).
+            RuntimeError: When this instance already has an operation in progress.
+            ValueError: When the guard returns a non-boolean or the target is invalid.
         """
+        if self._operation_active:
+            raise RuntimeError("State machine operation already in progress")
+        self._operation_active = True
+        try:
+            return await self._transition(event)
+        finally:
+            self._operation_active = False
+
+    async def _transition(self, event: str) -> str:
         source_state = self._states[self._current]
         if event not in source_state.transitions:
             raise StateError(event, self._current)
 
         tr: Transition = source_state.transitions[event]
+        target = tr.target
+        if target not in self._states:
+            raise ValueError("State transition target is not configured")
+        # Capture this transition before the first await; mutable configuration
+        # must not redirect an already guarded or persisted operation.
+        guard = tr.guard
+        on_exit = source_state.on_exit
+        on_enter = self._states[target].on_enter
+        on_transition = tr.on_transition
 
-        if tr.guard is not None:
-            allowed = await tr.guard()
+        if guard is not None:
+            allowed = await guard()
+            if type(allowed) is not bool:
+                raise ValueError("State transition guard must return a boolean")
             if not allowed:
                 raise StateError(event, self._current)
 
@@ -158,11 +182,11 @@ class StateMachine:
             assert self._machine_id is not None  # noqa: S101  # persistence implies machine id
             expected_version = self._version
             try:
-                self._version = await self._persistence.append_transition(
+                next_version = await self._persistence.append_transition(
                     machine_id=self._machine_id,
                     from_state=previous,
                     event=event,
-                    to_state=tr.target,
+                    to_state=target,
                     expected_version=expected_version,
                 )
             except StateVersionConflictError as exc:
@@ -178,27 +202,31 @@ class StateMachine:
                     expected_version=expected_version,
                     actual_version=actual_version,
                 ) from exc
-            self._current = tr.target
-            if source_state.on_exit is not None:
-                await source_state.on_exit()
+            if type(next_version) is not int or next_version != expected_version + 1:
+                raise RuntimeError(
+                    "Invalid state transition acknowledgement; outcome unknown"
+                )
+            self._version = next_version
+            self._current = target
+            if on_exit is not None:
+                await on_exit()
         else:
-            if source_state.on_exit is not None:
-                await source_state.on_exit()
-            self._current = tr.target
+            if on_exit is not None:
+                await on_exit()
+            self._current = target
             self._version += 1
 
-        target_state = self._states[self._current]
+        with contextlib.suppress(Exception):
+            logger.debug(
+                "state_machine.transitioned",
+                version=self._version,
+            )
 
-        logger.debug(
-            "state_machine.transitioned",
-            version=self._version,
-        )
+        if on_enter is not None:
+            await on_enter()
 
-        if target_state.on_enter is not None:
-            await target_state.on_enter()
-
-        if tr.on_transition is not None:
-            await tr.on_transition(event, self._current)
+        if on_transition is not None:
+            await on_transition(event, self._current)
 
         return self._current
 
@@ -210,7 +238,19 @@ class StateMachine:
 
         Returns:
             Recovered current state name.
+
+        Raises:
+            RuntimeError: When this instance already has an operation in progress.
         """
+        if self._operation_active:
+            raise RuntimeError("State machine operation already in progress")
+        self._operation_active = True
+        try:
+            return await self._recover(machine_id)
+        finally:
+            self._operation_active = False
+
+    async def _recover(self, machine_id: str | None) -> str:
         if self._persistence is None:
             return self._current
 
@@ -219,29 +259,37 @@ class StateMachine:
             raise ValueError("machine_id is required to recover persisted state")
 
         transitions = await self._persistence.load_transitions(resolved_machine_id)
-        self._rebuild_from_transitions(transitions)
+        self._rebuild_from_transitions(transitions, resolved_machine_id)
         self._machine_id = resolved_machine_id
 
-        logger.debug(
-            "state_machine.recovered",
-            version=self._version,
-            transition_count=len(transitions),
-        )
+        with contextlib.suppress(Exception):
+            logger.debug(
+                "state_machine.recovered",
+                version=self._version,
+                transition_count=len(transitions),
+            )
         return self._current
 
     def _rebuild_from_transitions(
         self,
         transitions: Sequence[StateTransitionRecord],
+        machine_id: str,
     ) -> None:
         """Apply persisted transitions to rebuild in-memory state."""
         current = self._initial_state
         version = 0
         for record in transitions:
-            if record.from_state != current:
-                logger.warning(
-                    "state_machine.recovery_inconsistent_from_state",
-                    version=record.version,
-                )
+            transition = self._states[current].transitions.get(record.event)
+            if (
+                record.machine_id != machine_id
+                or type(record.version) is not int
+                or record.version != version + 1
+                or record.from_state != current
+                or record.to_state not in self._states
+                or transition is None
+                or transition.target != record.to_state
+            ):
+                raise RuntimeError("Invalid state transition history")
             current = record.to_state
             version = record.version
 

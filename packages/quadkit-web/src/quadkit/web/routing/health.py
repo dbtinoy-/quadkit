@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.core import HealthStatus
 from quadkit.logging import get_logger
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from starlette.requests import Request
 
     from quadkit.app.base import Application
-    from quadkit.web.di.provider import WebProvider
+    from quadkit.web.protocols import WebProviderProtocol
 
 logger = get_logger(__name__)
 
@@ -54,7 +54,7 @@ async def _probe_response(request: Request, probe_name: str) -> Response:
     return JSONResponse(result.to_dict(), status_code=_status_code_for(result.status))
 
 
-def register_health_route(provider: WebProvider, _app: Application) -> None:
+def register_health_route(provider: WebProviderProtocol, _app: Any) -> None:
     """Register comprehensive health check routes.
 
     Idempotent: skips registration when a route for the health path is

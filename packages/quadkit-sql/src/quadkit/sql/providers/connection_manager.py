@@ -188,7 +188,7 @@ class ConnectionManager(ABC):
                 self._require_usable()
                 try:
                     yield conn
-                except BaseException as exc:
+                except BaseException as exc:  # noqa: BLE001 — records the failure so cleanup can distinguish it, then propagates
                     failure = exc
             if failure is not None:
                 raise failure.with_traceback(failure.__traceback__)

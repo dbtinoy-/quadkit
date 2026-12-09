@@ -89,7 +89,7 @@ class SQLSessionStore:
         raw = serialization.dumps_str(values).encode()
         if len(raw) > 65536:
             raise ValueError("Session metadata exceeds 64 KiB")
-        return self._cipher.encrypt(raw).decode("ascii")
+        return str(self._cipher.encrypt(raw).decode("ascii"))
 
     def _decode(self, row: dict[str, Any]) -> UserSession:
         try:

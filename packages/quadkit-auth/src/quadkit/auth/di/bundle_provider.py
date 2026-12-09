@@ -16,6 +16,7 @@ from quadkit.auth.di.sub_providers.authentication_provider import (
 from quadkit.auth.di.sub_providers.authorization_provider import AuthorizationProvider
 from quadkit.auth.di.sub_providers.google_oauth_provider import GoogleOAuthProvider
 from quadkit.auth.di.sub_providers.mfa_provider import MFAProvider
+from quadkit.auth.di.sub_providers.oauth2_provider import OAuth2Provider
 from quadkit.auth.di.sub_providers.session_provider import SessionProvider
 from quadkit.auth.di.sub_providers.token_provider import TokenProvider
 from quadkit.auth.storage.session_store import SessionStore
@@ -59,8 +60,11 @@ class AuthBundleProvider(Provider):
             :class:`~quadkit.auth.di.AuthorizationProvider`.
         enable_passkeys: When ``True``, append
             :class:`~quadkit.auth.di.sub_providers.passkey_provider.PasskeyProvider`
-            to the sub-provider list (requires the WebAuthn extra to be
-            installed).
+            to the sub-provider list. That provider is currently a registered
+            placeholder: it declares no services, so enabling it changes
+            nothing a caller can use. Passkey verification logic exists in
+            :mod:`quadkit.auth.authn.passkeys`, but wiring it is unfinished and
+            this flag is not evidence that WebAuthn works.
         session_store: Explicit host-owned session backend, retained through
             eager and deferred sub-provider composition.
         user_store: Explicit host-owned identity store, or a store kind
@@ -159,6 +163,23 @@ class AuthBundleProvider(Provider):
             self._sub_providers.append(
                 GoogleOAuthProvider(config=cfg, google_oauth=google_oauth_config),
             )
+        # Any other configured provider (github, discord, …) is served by the
+        # generic OAuth2 integration, which reads every row in
+        # ``oauth2_providers``. Without this, those rows sat in the config and
+        # in the generated application.yaml while nothing ever consumed them —
+        # an operator could enable a provider and get no route. Google keeps
+        # its dedicated provider above; passing it to the generic one as well
+        # would register the same provider name twice.
+        if cfg is not None:
+            generic = {
+                name: row
+                for name, row in (getattr(cfg, "oauth2_providers", {}) or {}).items()
+                if name != "google" and isinstance(row, dict) and row
+            }
+            if generic:
+                self._sub_providers.append(
+                    OAuth2Provider(config=cfg, oauth2_providers=generic)
+                )
         if self._enable_passkeys:
             try:
                 from quadkit.auth.di.sub_providers.passkey_provider import (
@@ -242,7 +263,45 @@ class AuthBundleProvider(Provider):
                 )
         for provider in self._sub_providers:
             await provider.boot(container)
+        self._enforce_secure_production_defaults()
         logger.info("auth_bundle.booted")
+
+    def _enforce_secure_production_defaults(self) -> None:
+        """Fail fast when ephemeral in-memory stores are used in strict envs."""
+        env = getattr(self._config, "env", None)
+        if env is None:
+            return
+        try:
+            from quadkit.contracts.core.config import Environment
+            from quadkit.contracts.exceptions import ConfigurationError
+        except Exception:  # noqa: BLE001 — a failed optional import leaves the integration unwired
+            return
+        if env not in {Environment.PRODUCTION, Environment.STAGING}:
+            return
+
+        try:
+            from quadkit.auth.storage.in_memory_stores import InMemorySessionStore
+            from quadkit.auth.storage.token_store import InMemoryUserStore
+        except Exception:  # noqa: BLE001 — a failed optional import leaves the integration unwired
+            return
+
+        authn = getattr(self, "_authn", None)
+        user_store = getattr(authn, "user_store", None)
+        if isinstance(user_store, InMemoryUserStore):
+            raise ConfigurationError(
+                f"Ephemeral user store ({type(user_store).__name__}) is not allowed in "
+                f"{env}. Configure a durable host-owned user store for production/staging."
+            )
+
+        session = getattr(self, "_session", None)
+        session_store = getattr(session, "_resolved_session_store", None) or getattr(
+            session, "_session_store", None
+        )
+        if isinstance(session_store, InMemorySessionStore):
+            raise ConfigurationError(
+                f"Ephemeral session store ({type(session_store).__name__}) is not allowed in "
+                f"{env}. Configure a durable host-owned session store for production/staging."
+            )
 
     async def shutdown(self) -> None:
         """Shut down all auth sub-providers in reverse registration order."""

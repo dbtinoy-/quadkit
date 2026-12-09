@@ -6,7 +6,7 @@ Guards run during the handshake phase before connection is accepted.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.result import Err, Ok, Result
 from quadkit.web.security.guards import GuardRejection
@@ -31,7 +31,7 @@ async def execute_websocket_guards(
         Ok(None) if all guards pass, Err(GuardRejection) if any guard fails
     """
     for guard in guards:
-        can_proceed = await guard.can_activate(websocket)  # type: ignore[arg-type]
+        can_proceed = await guard.can_activate(cast("Any", websocket))
         if not can_proceed:
             await websocket.close(code=4003, reason="Forbidden")
             return Err(GuardRejection())

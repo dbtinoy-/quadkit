@@ -35,6 +35,7 @@ class AuditEventType(StrEnum):
 
     CREATED = "created"
     LLM_CALL = "llm_call"
+    REQUEST_ALLOWED = "request_allowed"
     MODEL_DENIED = "model_denied"
     BUDGET_EXCEEDED = "budget_exceeded"
     RATE_LIMITED = "rate_limited"

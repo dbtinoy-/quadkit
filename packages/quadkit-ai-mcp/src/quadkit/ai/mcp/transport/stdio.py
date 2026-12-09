@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from typing import Any
+from typing import Any, cast
 
 from quadkit.ai.mcp.transport.base import AbstractTransport
 from quadkit.contracts.mcp.exceptions import MCPTransportError
@@ -43,16 +43,23 @@ class StdioTransport(AbstractTransport):
         if self._running:
             return
 
+        loop = asyncio.get_running_loop()
+
         if self._reader is None:
             self._reader = asyncio.StreamReader()
-            loop = asyncio.get_event_loop()
             protocol = asyncio.StreamReaderProtocol(self._reader)
             await loop.connect_read_pipe(lambda: protocol, sys.stdin)
 
         if self._writer is None:
-            _transport, self._writer = await asyncio.open_connection(
-                sys.stdin.fileno(),  # type: ignore[arg-type]
-                sys.stdout.fileno(),
+            writer_transport, writer_protocol = await loop.connect_write_pipe(
+                asyncio.streams.FlowControlMixin,
+                sys.stdout,
+            )
+            self._writer = asyncio.StreamWriter(
+                cast("Any", writer_transport),
+                cast("Any", writer_protocol),
+                None,
+                loop,
             )
 
         self._running = True
@@ -123,7 +130,7 @@ class StdioTransport(AbstractTransport):
                     message="Invalid JSON: expected object payload",
                     transport_type="stdio",
                 )
-            return loads(decoded)
+            return cast("dict[str, Any] | None", loads(decoded))
 
         except MCPTransportError:
             raise

@@ -6,12 +6,14 @@ Suitable for production deployments requiring high reliability and message deliv
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.infra.tasks import TaskQueueProtocol
-from quadkit.result import Ok, Result
+from quadkit.result import Err, Ok, Result
 from quadkit.serialization import dumps, loads
-from quadkit.tasks.exceptions import TaskError
+from quadkit.tasks.exceptions import TaskError, TaskValidationError
 from quadkit.tasks.hooks import TaskEnqueuedHook
 
 # Optional RabbitMQ dependency
@@ -25,7 +27,16 @@ except ImportError:
 
 if TYPE_CHECKING:
     from quadkit.contracts.core import HookRegistryProtocol
+from quadkit.tasks.constants import DEFAULT_MAX_PAYLOAD_BYTES
 from quadkit.tasks.models.job import JobProtocol
+from quadkit.tasks.payload import validate_payload_size
+
+
+def _is_publish_ack(result: Any) -> bool:
+    """Recognize the broker's positive publisher confirmation frame."""
+    from aiormq import spec
+
+    return isinstance(result, spec.Basic.Ack)
 
 
 class RabbitMQTaskQueue(TaskQueueProtocol):
@@ -52,10 +63,16 @@ class RabbitMQTaskQueue(TaskQueueProtocol):
         ```
     """
 
+    # Class-level default so an instance built without ``__init__``
+    # still carries a bound.
+    max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES
+
     def __init__(
         self,
         amqp_url: str = "amqp://localhost:5672/",
         queue_name: str = "tasks",
+        *,
+        max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES,
     ):
         """Initialize RabbitMQ task queue
 
@@ -74,10 +91,12 @@ class RabbitMQTaskQueue(TaskQueueProtocol):
 
         self.amqp_url = amqp_url
         self.queue_name = queue_name
+        self.max_payload_bytes = max_payload_bytes
         # Use Any for these attributes to avoid tight dependency on aio-pika's concrete types
         self.connection: Any | None = None
         self.channel: Any | None = None
         self.queue: Any | None = None
+        self._connection_lock = asyncio.Lock()
         # Maps task_id → raw AMQP message for manual ack/nack
         self._in_flight: dict[str, Any] = {}
         self._hooks: HookRegistryProtocol | None = None
@@ -100,19 +119,28 @@ class RabbitMQTaskQueue(TaskQueueProtocol):
         Creates connection, channel, and declares queue if not already done.
         Uses robust connection for automatic reconnection.
         """
-        if not self.connection:
-            # Connect and cast to Any to avoid tight reliance on aio-pika stubs in the type-checking
-            self.connection = cast("Any", await aio_pika.connect_robust(self.amqp_url))
-            self.channel = cast("Any", await self.connection.channel())
+        async with self._connection_lock:
+            if self.connection is not None:
+                return
+            connection = await aio_pika.connect_robust(self.amqp_url)
+            try:
+                channel = await connection.channel(
+                    publisher_confirms=True, on_return_raises=True
+                )
+                queue = await channel.declare_queue(
+                    self.queue_name,
+                    durable=True,
+                    arguments={"x-max-priority": 255},
+                )
+            except BaseException:  # noqa: BLE001 — releases partially opened resources when initialization is cancelled
+                # Initialization is not published until complete; release partially
+                # opened resources even when initialization is cancelled.
+                with suppress(Exception):
+                    await connection.close()
+                raise
+            self.connection, self.channel, self.queue = connection, channel, queue
 
-            # Declare queue with priority support
-            self.queue = await cast("Any", self.channel).declare_queue(
-                self.queue_name,
-                durable=True,  # Survive broker restart
-                arguments={"x-max-priority": 255},  # Enable priority
-            )
-
-    async def enqueue(self, task: JobProtocol) -> Result[str, TaskError]:  # type: ignore[override]
+    async def enqueue(self, task: JobProtocol) -> Result[str, TaskError]:  # type: ignore[override]  # protocol uses Any/TaskQueueError; Result is invariant
         """Add a task to the queue, returning Ok(task_id) or Err(TaskError) on failure.
 
         Publishes task as a persistent AMQP message with priority.
@@ -123,13 +151,20 @@ class RabbitMQTaskQueue(TaskQueueProtocol):
         Returns:
             Ok containing the enqueued task id, or Err containing a TaskError.
         """
+        task_id = task.id
+        if not isinstance(task_id, str) or not task_id.strip():
+            return Err(TaskValidationError("Task ID must be a nonempty string"))
+        task_name, priority = task.name, task.priority
+        try:
+            validate_payload_size(task, self.max_payload_bytes)
+        except TaskValidationError as error:
+            return Err(error)
+        task_data: Any = dumps(task.to_dict())
+        body = task_data.encode() if isinstance(task_data, str) else task_data
         await self._ensure_connection()
 
         assert self.channel is not None  # noqa: S101  # set by _ensure_connection
         assert self.queue is not None  # noqa: S101  # set by _ensure_connection
-
-        task_data: Any = dumps(task.to_dict())
-        body = task_data.encode() if isinstance(task_data, str) else task_data
 
         # Use Any-typed constructors to avoid mypy call-arg mismatches with aio-pika stubs
         message_cls = cast("Any", aio_pika).Message
@@ -143,18 +178,21 @@ class RabbitMQTaskQueue(TaskQueueProtocol):
         message = message_cls(
             body=body,
             delivery_mode=delivery_mode,
-            priority=min(task.priority, 255),  # RabbitMQ max priority is 255
+            priority=min(priority, 255),  # RabbitMQ max priority is 255
         )
 
-        await cast("Any", self.channel).default_exchange.publish(
+        confirmation = await cast("Any", self.channel).default_exchange.publish(
             message,
             routing_key=self.queue_name,
+            mandatory=True,
         )
+        if not _is_publish_ack(confirmation):
+            raise RuntimeError("RabbitMQ publish outcome is unknown")
         await self._emit_action(
             "task.queued",
-            TaskEnqueuedHook(task_name=task.name, queue_name=self.queue_name),
+            TaskEnqueuedHook(task_name=task_name, queue_name=self.queue_name),
         )
-        return Ok(task.id)
+        return Ok(task_id)
 
     async def dequeue(self) -> JobProtocol | None:
         """Remove and return the next task from the queue
@@ -169,25 +207,38 @@ class RabbitMQTaskQueue(TaskQueueProtocol):
         assert self.queue is not None  # noqa: S101  # set by _ensure_connection
 
         try:
-            # Get one message with timeout
             message = await cast("Any", self.queue).get(timeout=1)
-            if message:
-                task_data = loads(message.body.decode())
-                task = JobProtocol.from_dict(task_data)
-                # Store message for explicit ack/nack — do NOT auto-ack here
-                self._in_flight[task.id] = message
-                return task
-        except Exception as e:
-            # aio-pika may or may not expose an 'exceptions.QueueEmpty' symbol in the installed stub; check at runtime.
+        except Exception as exc:  # noqa: BLE001 — re-raised unless it is the QueueEmpty this call expects
             if hasattr(aio_pika, "exceptions") and isinstance(
-                e,
-                aio_pika.exceptions.QueueEmpty,
+                exc, aio_pika.exceptions.QueueEmpty
             ):
-                pass
-            else:
-                raise
+                return None
+            raise
+        if message is None:
+            return None
 
-        return None
+        try:
+            task_data = loads(message.body.decode())
+            if not isinstance(task_data, dict):
+                raise TypeError("Invalid task delivery payload")
+            task_id = task_data.get("id")
+            if not isinstance(task_id, str) or not task_id.strip():
+                raise ValueError("Invalid task delivery ID")
+            task = JobProtocol.from_dict(task_data)
+            if task.id in self._in_flight:
+                raise RuntimeError("Duplicate in-flight task ID")
+        except Exception:  # noqa: BLE001 — release malformed or colliding broker delivery
+            # The release is best effort and must never replace the exception
+            # that explains why this delivery was refused. A nack fails when
+            # the channel has closed, which is exactly when a malformed payload
+            # is most likely; letting it propagate here would hide the decode
+            # or collision error behind a transport error and lose the only
+            # clue about what the broker actually sent.
+            with suppress(Exception):
+                await cast("Any", message).nack(requeue=True)
+            raise
+        self._in_flight[task.id] = message
+        return task
 
     async def ack(self, task_id: str) -> None:
         """Acknowledge successful processing of a dequeued task
@@ -199,8 +250,9 @@ class RabbitMQTaskQueue(TaskQueueProtocol):
             task_id: ID of the task to acknowledge
         """
         message = self._in_flight.pop(task_id, None)
-        if message is not None:
-            await cast("Any", message).ack()
+        if message is None:
+            raise RuntimeError("Task queue delivery missing")
+        await cast("Any", message).ack()
 
     async def nack(self, task_id: str, requeue: bool = True) -> None:
         """Negative-acknowledge a dequeued task, optionally requeuing it
@@ -213,8 +265,9 @@ class RabbitMQTaskQueue(TaskQueueProtocol):
             requeue: If True, requeue the message; if False, dead-letter it
         """
         message = self._in_flight.pop(task_id, None)
-        if message is not None:
-            await cast("Any", message).nack(requeue=requeue)
+        if message is None:
+            raise RuntimeError("Task queue delivery missing")
+        await cast("Any", message).nack(requeue=requeue)
 
     async def get_task_count(self) -> int:
         """Get the number of tasks in the queue
@@ -249,10 +302,12 @@ class RabbitMQTaskQueue(TaskQueueProtocol):
         are cleared so a later call reconnects instead of reusing the
         closed connection (a closed object is still truthy).
         """
-        if self.channel:
-            await cast("Any", self.channel).close()
-            self.channel = None
-        if self.connection:
-            await cast("Any", self.connection).close()
-            self.connection = None
-        self.queue = None
+        async with self._connection_lock:
+            if self.channel:
+                await cast("Any", self.channel).close()
+                self.channel = None
+                self._in_flight.clear()
+            if self.connection:
+                await cast("Any", self.connection).close()
+                self.connection = None
+            self.queue = None

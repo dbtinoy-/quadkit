@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from typing import Any, Self
+from typing import Any, Self, cast
 
 __all__ = ["FakeSpan", "FakeTracer"]
 
@@ -67,7 +67,7 @@ class FakeSpan:
     ) -> None:
         """Exit context manager, recording any exception."""
         if exc_val is not None:
-            self.record_exception(exc_val)  # type: ignore[arg-type]
+            self.record_exception(cast("Exception", exc_val))
             self.set_status("error")
 
 

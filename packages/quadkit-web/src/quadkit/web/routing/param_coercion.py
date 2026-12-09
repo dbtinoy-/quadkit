@@ -75,7 +75,7 @@ def _resolve_hints_individually(target: Any, globalns: Any) -> dict[str, Any]:
             resolved[name] = annotation
             continue
         try:
-            resolved[name] = typing._eval_type(  # type: ignore[attr-defined]
+            resolved[name] = typing._eval_type(  # type: ignore[attr-defined]  # reaching a private attribute the runtime has but the stubs omit
                 typing.ForwardRef(annotation), globalns, localns
             )
         except Exception:  # noqa: BLE001 — leave an unresolvable name as the string it was

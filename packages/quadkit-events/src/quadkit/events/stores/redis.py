@@ -13,7 +13,7 @@ import dataclasses
 from typing import TYPE_CHECKING, Any, cast
 
 from quadkit import serialization as json
-from quadkit.events.exceptions import ConcurrencyError
+from quadkit.events.exceptions import ConcurrencyError, EventStoreError
 from quadkit.events.stores.base import AbstractEventStore
 from quadkit.logging import get_logger
 
@@ -48,6 +48,9 @@ class RedisEventStore(AbstractEventStore):
         await store.append("order-123", [OrderCreated(...)])
         events = await store.read("order-123")
     """
+
+    # The store does not allocate a global, commit-ordered cursor.
+    sequence_cursor_commit_ordered = False
 
     def __init__(
         self,
@@ -111,16 +114,67 @@ class RedisEventStore(AbstractEventStore):
         raw = await self._store.get(self._index_key)
         if raw is None:
             return []
-        if isinstance(raw, str):
-            return cast("list[str]", json.loads(raw))
-        return list(raw)
+        try:
+            data = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+        except (ValueError, TypeError, UnicodeError) as exc:
+            raise EventStoreError("Invalid Redis event stream index") from exc
+        if not isinstance(data, list) or any(
+            not isinstance(item, str) for item in data
+        ):
+            raise EventStoreError("Invalid Redis event stream index")
+        if len(data) != len(set(data)):
+            raise EventStoreError("Invalid Redis event stream index")
+        return list(data)
+
+    async def _set(self, key: str, value: Any) -> None:
+        if await cast("Any", self._store).set(key, json.dumps_str(value)) is not None:
+            raise EventStoreError(
+                "Invalid event store write acknowledgement; outcome unknown"
+            )
+
+    async def _get_events(self, stream_id: str) -> tuple[list[dict[str, Any]], bool]:
+        raw = await self._store.get(self._events_key(stream_id))
+        if raw is None:
+            return [], False
+        try:
+            data = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+        except (ValueError, TypeError, UnicodeError) as exc:
+            raise EventStoreError("Invalid Redis event data") from exc
+        if not isinstance(data, list):
+            raise EventStoreError("Invalid Redis event data")
+        previous = 0
+        for event in data:
+            if not isinstance(event, dict):
+                raise EventStoreError("Invalid Redis event data")
+            version = event.get("version")
+            if (
+                type(version) is not int
+                or version <= 0
+                or (previous and version != previous + 1)
+            ):
+                raise EventStoreError("Invalid Redis event data")
+            previous = version
+        return cast("list[dict[str, Any]]", data), True
+
+    @staticmethod
+    def _validate_tail(
+        version: int, events: list[dict[str, Any]], exists: bool
+    ) -> None:
+        # Compaction may remove a prefix or all records, but it writes an
+        # explicit empty list and does not change the logical version.
+        if (version > 0 and not exists) or (
+            events and events[-1]["version"] != version
+        ):
+            raise EventStoreError(
+                "Redis event stream has inconsistent version and history"
+            )
 
     async def _register_stream(self, stream_id: str) -> None:
         """Add *stream_id* to the global index if not already present."""
         ids = await self._get_stream_ids()
         if stream_id not in ids:
             ids.append(stream_id)
-            await self._store.set(self._index_key, json.dumps(ids))
+            await self._set(self._index_key, ids)
 
     # ------------------------------------------------------------------
     # Core operations (abstract method implementations)
@@ -132,7 +186,10 @@ class RedisEventStore(AbstractEventStore):
         events: list[Event],
         expected_version: int | None = None,
     ) -> int:
-        """Append *events* to *stream_id* with optimistic concurrency control.
+        """Append *events* using a non-atomic optimistic version check.
+
+        Concurrent writers can overwrite each other despite matching expected
+        versions; external single-writer coordination is required.
 
         Args:
             stream_id: Unique stream identifier.
@@ -160,14 +217,9 @@ class RedisEventStore(AbstractEventStore):
                 actual_version=current_version,
             )
 
-        # Load existing serialised event dicts.
-        raw = await self._store.get(self._events_key(stream_id))
-        existing: list[dict[str, Any]] = []
-        if raw is not None:
-            existing = cast(
-                "list[dict[str, Any]]",
-                json.loads(raw) if isinstance(raw, str) else list(raw),
-            )
+        # This read/modify/write is not an atomic concurrency check.
+        existing, exists = await self._get_events(stream_id)
+        self._validate_tail(current_version, existing, exists)
 
         # Stamp each incoming event with its new sequential version and
         # serialise it for storage.
@@ -178,8 +230,8 @@ class RedisEventStore(AbstractEventStore):
             versioned: Event = event.with_version(new_version)
             serialized.append(self._serialize_event(versioned))
 
-        await self._store.set(self._events_key(stream_id), json.dumps(serialized))
-        await self._store.set(self._version_key(stream_id), json.dumps(new_version))
+        await self._set(self._events_key(stream_id), serialized)
+        await self._set(self._version_key(stream_id), new_version)
         await self._register_stream(stream_id)
 
         logger.debug(
@@ -208,14 +260,9 @@ class RedisEventStore(AbstractEventStore):
         Returns:
             Ordered list of :class:`~quadkit.events.messages.event.Event` objects.
         """
-        raw = await self._store.get(self._events_key(stream_id))
-        if raw is None:
-            return []
-
-        all_data: list[dict[str, Any]] = cast(
-            "list[dict[str, Any]]",
-            json.loads(raw) if isinstance(raw, str) else list(raw),
-        )
+        all_data, exists = await self._get_events(stream_id)
+        version = await self.get_stream_version(stream_id)
+        self._validate_tail(version, all_data, exists)
 
         events: list[Event] = [
             self._deserialize_event(d)
@@ -256,9 +303,13 @@ class RedisEventStore(AbstractEventStore):
         raw = await self._store.get(self._version_key(stream_id))
         if raw is None:
             return 0
-        if isinstance(raw, str):
-            return int(json.loads(raw))
-        return int(raw)
+        try:
+            value = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+        except (ValueError, TypeError, UnicodeError) as exc:
+            raise EventStoreError("Invalid Redis event stream version") from exc
+        if type(value) is not int or value < 0:
+            raise EventStoreError("Invalid Redis event stream version")
+        return value
 
     async def get_version(self, stream_id: str) -> int:
         """Public alias for :meth:`get_stream_version`.
@@ -282,8 +333,8 @@ class RedisEventStore(AbstractEventStore):
 
         Note: Cross-stream global ordering is *not* guaranteed by this
         implementation.  Streams are iterated in registration order and events
-        within each stream are returned in version order.  For strict
-        global ordering, use the PostgreSQL or MongoDB stores.
+        within each stream are returned in version order. This store does not
+        allocate global positions and is not a safe checkpoint cursor.
 
         Args:
             from_position: Events with ``sequence_number`` <= this value are
@@ -325,23 +376,15 @@ class RedisEventStore(AbstractEventStore):
         Returns:
             Number of events deleted.
         """
-        raw = await self._store.get(self._events_key(stream_id))
-        if raw is None:
-            return 0
-
-        all_data: list[dict[str, Any]] = cast(
-            "list[dict[str, Any]]",
-            json.loads(raw) if isinstance(raw, str) else list(raw),
-        )
+        all_data, exists = await self._get_events(stream_id)
+        version = await self.get_stream_version(stream_id)
+        self._validate_tail(version, all_data, exists)
 
         remaining = [d for d in all_data if d.get("version", 0) > up_to_version]
         deleted = len(all_data) - len(remaining)
 
         if deleted > 0:
-            await self._store.set(
-                self._events_key(stream_id),
-                json.dumps(remaining),
-            )
+            await self._set(self._events_key(stream_id), remaining)
             logger.debug(
                 "redis_events_compacted",
                 stream_id=stream_id,

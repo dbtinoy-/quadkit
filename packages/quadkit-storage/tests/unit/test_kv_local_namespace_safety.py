@@ -26,34 +26,15 @@ class TestNamespaceHelper:
         return LocalStorage(base_path=temp_dir)
 
     @pytest.mark.asyncio
-    async def test_none_and_empty_map_to_default(self, storage, temp_dir: Path) -> None:
-        assert storage._get_ns_dir(None) == (temp_dir / "default").resolve()
-        assert storage._get_ns_dir("") == (temp_dir / "default").resolve()
+    async def test_none_and_empty_map_to_global(self, storage, temp_dir: Path) -> None:
+        expected = temp_dir / ".quadkit-kv-v2" / "g"
+        assert storage._get_ns_dir(None) == expected
+        assert storage._get_ns_dir("") == expected
 
     @pytest.mark.asyncio
-    async def test_fully_stripped_maps_to_default(
-        self, storage, temp_dir: Path
-    ) -> None:
-        assert storage._get_ns_dir("!!!???") == (temp_dir / "default").resolve()
-
-    @pytest.mark.asyncio
-    async def test_path_metachars_map_to_default(self, storage, temp_dir: Path) -> None:
-        assert storage._get_ns_dir("..") == (temp_dir / "default").resolve()
-        assert storage._get_ns_dir(".") == (temp_dir / "default").resolve()
-
-    @pytest.mark.asyncio
-    async def test_traversal_filters_to_flat_name(
-        self, storage, temp_dir: Path
-    ) -> None:
-        ns_dir = storage._get_ns_dir("../../escape")
-        assert ns_dir == (temp_dir / "....escape").resolve()
-        assert "/" not in "".join(p for p in ns_dir.parts if p not in temp_dir.parts)
-
-    @pytest.mark.asyncio
-    async def test_legit_namespaces_unchanged(self, storage, temp_dir: Path) -> None:
-        assert storage._get_ns_dir("tenant-a") == (temp_dir / "tenant-a").resolve()
-        assert storage._get_ns_dir("style_2") == (temp_dir / "style_2").resolve()
-        assert storage._get_ns_dir("channel.7") == (temp_dir / "channel.7").resolve()
+    async def test_namespaces_are_encoded_without_collisions(self, storage, temp_dir: Path) -> None:
+        for namespace in ("!!!???", ".", "..", "../../escape", "tenant-a", "style_2", "channel.7"):
+            assert storage._get_ns_dir(namespace) == temp_dir / ".quadkit-kv-v2" / ("n" + namespace.encode().hex())
 
     @pytest.mark.asyncio
     async def test_escaped_target_is_not_relative_to_base(
@@ -121,7 +102,7 @@ class TestNamespaceContainment:
         await storage.set("k2", "v2", namespace="beta")
         await storage.clear(namespace="..")
         assert temp_dir.exists()
-        assert await storage.list_keys() == []
+        assert await storage.list_keys() == ["k0"]
         assert await storage.list_keys(namespace="alpha") == ["k1"]
         assert await storage.list_keys(namespace="beta") == ["k2"]
 

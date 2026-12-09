@@ -26,6 +26,7 @@ from contextlib import nullcontext as _nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from quadkit.concurrency.exceptions import ChannelClosedError
 from quadkit.contracts.core import HealthCheckResult, HealthStatus
 from quadkit.events.buses._dispatch import HandlerDispatchMixin
 from quadkit.events.buses.base import Bus, MiddlewareFunc
@@ -83,7 +84,7 @@ if TYPE_CHECKING:
     from quadkit.contracts.observability.tracing import TracerProtocol
 
 
-class EventBusImpl(HandlerDispatchMixin, Bus[Event, None], EventBusProtocol):  # type: ignore[type-var]
+class EventBusImpl(HandlerDispatchMixin, Bus[Event, None], EventBusProtocol):  # type: ignore[type-var]  # protocol mixin variance
     """Event bus for publishing domain events.
 
     Orchestrates subscription management, per-event-type BoundedChannel
@@ -255,7 +256,7 @@ class EventBusImpl(HandlerDispatchMixin, Bus[Event, None], EventBusProtocol):  #
         self._global_handlers.append(handler)
         self._handler_cache.clear()
 
-    def unsubscribe(self, event_type: type[Event], handler: Any) -> bool:  # type: ignore[override]
+    def unsubscribe(self, event_type: type[Event], handler: Any) -> bool:
         """Unsubscribe a handler from an event type.
 
         Args:
@@ -313,9 +314,28 @@ class EventBusImpl(HandlerDispatchMixin, Bus[Event, None], EventBusProtocol):  #
 
         with span if span is not None else _nullcontext():
             handlers = await self._get_handlers_for_event(event_type)
+            # Shutdown may start during asynchronous handler lookup: re-read
+            # the flag (a fresh local, so the type checker does not reuse the
+            # pre-await narrowing from the check at the top of publish).
+            closed_during_lookup: bool = self._closed
+            if closed_during_lookup:
+                return Err(EventError("Event bus is closed; event was not published"))
 
             if not handlers:
                 if self._config.allow_no_handlers:
+                    # Permit-and-record, not permit-and-forget. Publishing to
+                    # zero subscribers is legitimate pub/sub, but until now it
+                    # left no trace at all: an application whose handler failed
+                    # to register looked identical, from the publish site, to
+                    # one that was handling every event. A publish nobody saw is
+                    # the definition of event loss, so it goes in the log with
+                    # the event type -- otherwise the only way to discover it is
+                    # a missing side effect in production.
+                    logger.warning(
+                        "event_published_without_handlers",
+                        event_type=event_type.__name__,
+                        allow_no_handlers=True,
+                    )
                     return Ok(None)
                 return Err(
                     EventHandlerError(
@@ -326,7 +346,10 @@ class EventBusImpl(HandlerDispatchMixin, Bus[Event, None], EventBusProtocol):  #
                 )
 
             channel = self._ensure_channel_for(event_type)
-            await channel.send(event)
+            try:
+                await channel.send(event)
+            except ChannelClosedError:
+                return Err(EventError("Event bus is closed; event was not published"))
             await self._emit_published_hook(event)
         return Ok(None)
 
@@ -352,7 +375,7 @@ class EventBusImpl(HandlerDispatchMixin, Bus[Event, None], EventBusProtocol):  #
                     not channel.is_empty for channel in self._event_channels.values()
                 ),
                 "dispatch_error_count": len(errors),
-                "dispatch_errors": [str(error) for error in errors],
+                "dispatch_errors": [type(error).__name__ for error in errors],
             },
         )
 

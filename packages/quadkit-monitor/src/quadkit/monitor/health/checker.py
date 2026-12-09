@@ -174,7 +174,7 @@ class HealthChecker:
                 logger.warning(
                     "health_check_failed",
                     component=name,
-                    error=str(e),
+                    error_type=type(e).__name__,
                 )
                 results[name] = HealthCheckResult(
                     component=name,

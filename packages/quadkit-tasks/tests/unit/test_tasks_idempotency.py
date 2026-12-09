@@ -1,4 +1,5 @@
 """Test task idempotency."""
+
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
@@ -24,11 +25,13 @@ class TestIdempotency:
         manager = IdempotencyManager(storage)
 
         key1 = manager.generate_key(
-            "send_email", {"to": "user@test.com", "subject": "Hello"},
+            "send_email",
+            {"to": "user@test.com", "subject": "Hello"},
         )
 
         key2 = manager.generate_key(
-            "send_email", {"to": "user@test.com", "subject": "Hello"},
+            "send_email",
+            {"to": "user@test.com", "subject": "Hello"},
         )
 
         assert key1 == key2
@@ -49,9 +52,13 @@ class TestIdempotency:
     async def test_duplicate_task_returns_existing(self):
         """Test duplicate submission returns existing task."""
         storage = AsyncMock()
+        task_name, params = "process_payment", {"order_id": "123", "amount": 100}
+        key = IdempotencyManager(storage).generate_key(task_name, params, "client")
         storage.get.return_value = {
+            "format": manager_module._RECORD_FORMAT,
+            "fingerprint": manager_module._request_fingerprint(task_name, params),
             "task_id": "existing_123",
-            "idempotency_key": "key_abc",
+            "idempotency_key": key,
             "status": "submitted",
             "created_at": "2024-01-01T00:00:00",
             "result": None,
@@ -63,7 +70,7 @@ class TestIdempotency:
 
         # Submit task
         result = await manager.submit_task(
-            "process_payment", {"order_id": "123", "amount": 100},
+            "process_payment", {"order_id": "123", "amount": 100}, "client"
         )
 
         # Should return existing task
@@ -79,7 +86,9 @@ class TestIdempotency:
         storage = AsyncMock()
         storage.get.return_value = None  # No existing task
 
+        storage.set.return_value = None
         queue = AsyncMock()
+        queue.enqueue.return_value = Ok("backend-id")
         idempotency = IdempotencyManager(storage)
         manager = IdempotentTaskManager(queue, idempotency)
 
@@ -88,7 +97,7 @@ class TestIdempotency:
 
         # Should create new task
         assert result.status == "submitted"
-        assert result.task_id is not None
+        assert result.task_id == "backend-id"
 
         # Should enqueue
         queue.enqueue.assert_called_once()
@@ -104,7 +113,8 @@ class TestIdempotency:
 
         key = manager.generate_key("task", {}, client_key="my-custom-key-123")
 
-        assert key == "idempotency:my-custom-key-123"
+        assert key.startswith("idempotency:task:v2:")
+        assert "my-custom-key-123" not in key
 
     @pytest.mark.asyncio
     async def test_worker_skips_completed_task(self):
@@ -116,6 +126,8 @@ class TestIdempotency:
         # Mock idempotency manager that returns completed task
         storage = AsyncMock()
         storage.get.return_value = {
+            "format": manager_module._RECORD_FORMAT,
+            "fingerprint": manager_module._request_fingerprint("charge_payment", {}),
             "task_id": "existing_123",
             "idempotency_key": "charge:123",
             "status": "completed",
@@ -137,7 +149,9 @@ class TestIdempotency:
         )
 
         # Create job with idempotency key
-        job = JobProtocol(id="job-1", name="charge_payment", idempotency_key="charge:123")
+        job = JobProtocol(
+            id="job-1", name="charge_payment", idempotency_key="charge:123"
+        )
 
         # Execute job
         await worker._execute_job(job)
@@ -173,7 +187,10 @@ class TestIdempotencyRaceCondition:
 
         from unittest.mock import MagicMock
 
-        from quadkit.tasks.execution.manager import IdempotencyManager, IdempotentTaskManager
+        from quadkit.tasks.execution.manager import (
+            IdempotencyManager,
+            IdempotentTaskManager,
+        )
 
         # --- Stateful in-memory storage ---
         store: dict = {}
@@ -197,6 +214,7 @@ class TestIdempotencyRaceCondition:
             nonlocal enqueue_count
             await asyncio.sleep(0)  # yield → keeps the race window open past check
             enqueue_count += 1
+            return Ok(task.id)
 
         queue = MagicMock()
         queue.enqueue = count_enqueue
@@ -235,42 +253,19 @@ class TestIdempotencyStoreFailure:
         with pytest.raises(IdempotencyStoreError) as excinfo:
             await manager.check_duplicate("key_abc")
 
-        assert excinfo.value.message == "Idempotency store lookup failed"
+        assert excinfo.value.message == "Invalid idempotency record"
         assert "key_abc" not in str(excinfo.value)
         assert "connection refused" not in str(excinfo.value)
         assert excinfo.value.__cause__ is None
 
     @pytest.mark.asyncio
-    async def test_check_duplicate_ok_none_returns_none(self):
-        """Ok(None) from storage means no duplicate — returns None."""
+    @pytest.mark.parametrize("wrapped", [Ok(None), Ok({})])
+    async def test_wrapped_store_results_fail_closed(self, wrapped):
+        """The canonical store contract returns raw values, not Result wrappers."""
         storage = AsyncMock()
-        storage.get.return_value = Ok(None)
-        manager = IdempotencyManager(storage)
-
-        result = await manager.check_duplicate("key_abc")
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_check_duplicate_ok_record_returns_idempotency_result(self):
-        """Ok(record) from storage is returned as an IdempotencyResult."""
-        storage = AsyncMock()
-        storage.get.return_value = Ok(
-            {
-                "task_id": "existing_123",
-                "idempotency_key": "key_abc",
-                "status": "submitted",
-                "created_at": "2024-01-01T00:00:00",
-                "result": None,
-            }
-        )
-        manager = IdempotencyManager(storage)
-
-        result = await manager.check_duplicate("key_abc")
-
-        assert result is not None
-        assert result.task_id == "existing_123"
-        assert result.status == "submitted"
+        storage.get.return_value = wrapped
+        with pytest.raises(IdempotencyStoreError, match="Invalid idempotency record"):
+            await IdempotencyManager(storage).check_duplicate("key_abc")
 
     @pytest.mark.asyncio
     async def test_submit_task_fails_closed_on_store_err(self):
@@ -312,6 +307,8 @@ class TestIdempotencyStoreFailure:
         private_key = "PRIVATE_IDEMPOTENCY_KEY_SENTINEL"
         private_task_id = "PRIVATE_TASK_ID_SENTINEL"
         record = {
+            "format": manager_module._RECORD_FORMAT,
+            "fingerprint": manager_module._request_fingerprint("private-user-task", {}),
             "task_id": private_task_id,
             "idempotency_key": private_key,
             "status": "submitted",
@@ -319,7 +316,8 @@ class TestIdempotencyStoreFailure:
             "result": None,
         }
         storage = AsyncMock()
-        storage.get.return_value = Ok(record)
+        storage.get.return_value = record
+        storage.set.return_value = None
         manager = IdempotencyManager(storage)
 
         assert await manager.check_duplicate(private_key) is not None

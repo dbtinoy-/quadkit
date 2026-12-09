@@ -26,15 +26,27 @@ Note:
 from __future__ import annotations
 
 import contextlib
-import fcntl
+import errno
 import os
 from pathlib import Path
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
+if os.name != "nt":
+    import fcntl
+
+from quadkit._atomic import replace_with_retry
 from quadkit.logging import get_logger
 from quadkit.plugins.exceptions import PluginStateError
 from quadkit.serialization import JSONDecodeError, dumps_str, loads_str
+
+
+class _Msvcrt(Protocol):
+    LK_NBLCK: int
+    LK_UNLCK: int
+
+    def locking(self, descriptor: int, mode: int, length: int) -> None: ...
+
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -63,11 +75,11 @@ def _write_atomic(resolved: Path, data: dict[str, Any]) -> None:
     """Write ``data`` to ``resolved`` atomically via temp + fsync + replace."""
     temp = resolved.with_name(f"{resolved.name}.tmp-{os.getpid()}")
     try:
-        with temp.open("w") as fh:
+        with temp.open("w", encoding="utf-8") as fh:
             fh.write(dumps_str(data))
             fh.flush()
             os.fsync(fh.fileno())
-        temp.replace(resolved)
+        replace_with_retry(temp, resolved)
     except OSError:
         try:
             temp.unlink()
@@ -211,11 +223,41 @@ def _exclusive_lock(resolved: Path) -> Any:
 
     @contextlib.contextmanager
     def _locked() -> Iterator[None]:
-        with lock_path.open("a") as lock_fh:
-            fcntl.flock(lock_fh, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock_fh, fcntl.LOCK_UN)
+        with lock_path.open("a+b") as lock_fh:
+            if os.name == "nt":
+                import msvcrt
+
+                windows_lock = cast("_Msvcrt", msvcrt)
+                # Windows locks byte ranges mandatorily and needs at least
+                # one byte in the file; mirror the quadkit OS-lock adapter.
+                if lock_fh.seek(0, os.SEEK_END) == 0:
+                    lock_fh.seek(0, os.SEEK_SET)
+                    lock_fh.write(b"\0")
+                    lock_fh.flush()
+                    os.fsync(lock_fh.fileno())
+                while True:
+                    lock_fh.seek(0, os.SEEK_SET)
+                    try:
+                        windows_lock.locking(lock_fh.fileno(), windows_lock.LK_NBLCK, 1)
+                        break
+                    except OSError as exc:
+                        if exc.errno not in {
+                            errno.EACCES,
+                            errno.EAGAIN,
+                            errno.EDEADLK,
+                        }:
+                            raise
+                        time.sleep(0.05)
+                try:
+                    yield
+                finally:
+                    lock_fh.seek(0, os.SEEK_SET)
+                    windows_lock.locking(lock_fh.fileno(), windows_lock.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock_fh, fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(lock_fh, fcntl.LOCK_UN)
 
     return _locked()

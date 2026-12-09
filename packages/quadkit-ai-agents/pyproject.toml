@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-ai-agents"
-version = "0.0.50"
+version = "0.0.60"
 description = "Agent system for Quadkit Framework - AI agents with tools, strategies, and execution"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -33,31 +33,38 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "quadkit>=0.0.2",
-    "quadkit-contracts>=0.0.2",
+    "quadkit>=0.0.60",
+    "quadkit-contracts>=0.0.60",
     "typing-extensions>=4.0.0",
 ]
 authors = [
-    { name = "Quadkit Framework Team", email = "team@quadkit.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 maintainers = [
-    { name = "Quadkit Framework Team", email = "team@quadkit.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 
 [project.license]
 text = "Apache-2.0"
 
 [project.optional-dependencies]
+# `AgentsModule` needs an `LLMClientProtocol` in the container, and the only
+# thing that provides one is `LLMModule` from quadkit-ai-llm -- the README's
+# quickstart imports it directly. It is not a hard dependency because agents
+# can be handed a client the application already registered, so the base
+# install stays free of the provider SDKs; this extra is the quickstart.
+llm = [
+    "quadkit-ai-llm>=0.0.60",
+]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
-    "pytest-asyncio>=0.21.0",
+    "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
     "pytest-mock>=3.10.0",
 ]
 dev = [
-    "black>=23.0.0",
-    "ruff>=0.1.0",
+    "ruff>=0.8.0",
     "mypy>=1.0.0",
 ]
 
@@ -80,16 +87,18 @@ agents = "quadkit.ai.agents.module:AgentsModule"
 [project.entry-points."quadkit.config"]
 ai-agents = "quadkit.ai.agents.config:AgentConfig"
 
+[project.entry-points."quadkit.cli.contributors"]
+agents = "quadkit.ai.agents.cli.contributor:AgentsCliContributor"
+
 [dependency-groups]
 dev = [
-    "black>=23.0.0",
-    "ruff>=0.1.0",
+    "ruff>=0.8.0",
     "mypy>=1.0.0",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
-    "pytest-asyncio>=0.21.0",
+    "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
     "pytest-mock>=3.10.0",
 ]
@@ -120,7 +129,6 @@ python_version = "3.11"
 namespace_packages = true
 explicit_package_bases = true
 mypy_path = ["src"]
-disable_error_code = ["attr-defined", "unused-ignore", "unreachable", "no-untyped-def", "type-arg", "misc", "arg-type", "assignment", "return-value", "override", "call-arg", "no-any-return", "operator", "dict-item", "import-not-found"]
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
@@ -157,6 +165,8 @@ markers = [
 ]
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed", "/src/quadkit/ai/__init__.py"]
 packages = [
     "src/quadkit",
 ]

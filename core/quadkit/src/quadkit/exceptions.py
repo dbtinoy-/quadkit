@@ -59,7 +59,7 @@ class QuadkitException(QuadkitError):  # noqa: N818
         try:
             service = await container.resolve(MyService)
         except QuadkitException as e:
-            logger.error("resolution_failed", error=str(e))
+            logger.error("resolution_failed", error_type=type(e).__name__)
             raise
     """
 

@@ -127,7 +127,7 @@ class ObservabilityService:
             yield span
         except (
             Exception
-        ) as exc:  # context manager must capture all exceptions for tracing
+        ) as exc:  # noqa: BLE001 — records the exception on the span, then re-raises it; was: context manager must capture all exceptions for tracing
             span.record_exception(exc)
             raise
         finally:

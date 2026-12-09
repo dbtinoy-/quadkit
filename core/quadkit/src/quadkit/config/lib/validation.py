@@ -6,12 +6,40 @@ against a target deployment environment.
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 from quadkit.contracts.core.config import ConfigIssue, Environment
 from quadkit.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _accepts_env(validate_fn: Any) -> bool:
+    """Return True when *validate_fn* takes an ``env`` parameter.
+
+    Args:
+        validate_fn: A config's ``validate_for_environment`` method.
+
+    Returns:
+        ``True`` for the documented one-argument form, ``False`` for a
+        zero-argument implementation.
+    """
+    try:
+        params = inspect.signature(validate_fn).parameters
+    except (TypeError, ValueError):
+        return True
+    if not params:
+        return False
+    return any(
+        param.kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.VAR_POSITIONAL,
+        )
+        for param in params.values()
+    )
 
 
 def validate_all_configs(
@@ -47,12 +75,23 @@ def validate_all_configs(
                 # each config falls back to its own environment field —
                 # overriding it here with Environment.from_env() would
                 # ignore ``env: production`` declared in application.yaml.
-                issues = validate_fn(env)
+                #
+                # Implementations exist in both shapes: the documented
+                # ``validate_for_environment(env)`` and older zero-argument
+                # ``validate_for_environment()``. Probing the signature keeps
+                # both working — calling one with an unexpected keyword raised
+                # ``TypeError``, which this loop's broad handler logged at
+                # debug and then swallowed, so a mis-shaped implementation
+                # validated nothing and looked fine.
+                if _accepts_env(validate_fn):
+                    issues = validate_fn(env)
+                else:
+                    issues = validate_fn()
                 all_issues.extend(issues)
             except (TypeError, AttributeError, ValueError) as e:
                 logger.debug(
                     "config.validation.error",
-                    error=str(e),
+                    error_type=type(e).__name__,
                     config_type=type(config).__name__,
                 )
 

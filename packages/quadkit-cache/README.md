@@ -22,6 +22,7 @@ automatic key generation and Result support.
 uv add quadkit-cache
 # Optional extras
 uv add "quadkit-cache[redis,memcached,semantic]"
+uv add "quadkit-cache[codegen]"   # CLI code-generation templates (jinja2)
 ```
 
 ## Quick Start

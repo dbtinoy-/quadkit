@@ -101,6 +101,8 @@ class MongoDBEventStoreConfig(BaseConfig):
     database_name: str = Field("events")
     events_collection: str = Field("domain_events")
     snapshots_collection: str = Field("snapshots")
+    counters_collection: str = Field("counters")
+    auto_create_indexes: bool = Field(True)
     max_pool_size: int = Field(10, ge=1)
     server_selection_timeout: int = Field(30000)
 
@@ -332,7 +334,7 @@ class EventsConfig(BaseConfig):
     in this module, so runtime type resolution and dict→model coercion work.
     """
 
-    model_config: ClassVar[ConfigDict] = ConfigDict(  # type: ignore[typeddict-unknown-key]
+    model_config: ClassVar[ConfigDict] = ConfigDict(  # type: ignore[typeddict-unknown-key]  # pydantic-settings key on BaseConfig
         env_prefix=const.ENV_PREFIX,
         env_nested_delimiter=const.ENV_NESTED_DELIMITER,
         extra="ignore",

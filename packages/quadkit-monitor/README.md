@@ -16,8 +16,9 @@ quadkit-monitor provides metrics collection, distributed tracing, health checks,
 ```bash
 uv add quadkit-monitor
 # Optional extras
-uv add "quadkit-monitor[prometheus]"    # Prometheus + Grafana
-uv add "quadkit-monitor[opentelemetry]" # OTLP / Jaeger / Zipkin
+uv add "quadkit-monitor[prometheus]" # Prometheus + Grafana
+uv add "quadkit-monitor[otel]"        # OTLP / Jaeger / Zipkin
+uv add "quadkit-monitor[system]"      # host metrics via psutil
 ```
 
 ## Quick Start
@@ -63,6 +64,28 @@ Structured logging is not configured here. Use the core `QK_QUADKIT__LOGGING__*`
 (`/health` and `/metrics` by default) **without authentication** — the
 intentional default, because Kubernetes probes and Prometheus scrapers
 usually run inside a trusted network and cannot always carry credentials.
+
+### In production, the posture must be declared
+
+Because the default is open, production startup **refuses to boot** unless the
+deployment says which situation it is in. This is a `severity="error"`
+configuration issue, so it aborts before the process serves traffic rather
+than emitting a warning nobody reads.
+
+| Deployment shape | Setting |
+|---|---|
+| Probe/scraper on a trusted network | `QK_MONITOR__ENDPOINTS__TRUSTED_NETWORK=true` |
+| Bearer token required | `QK_MONITOR__ENDPOINTS__AUTH_TOKEN=<secret>` |
+| Exposed, but a gateway authenticates upstream | `QK_MONITOR__ENDPOINTS__ALLOW_UNAUTHENTICATED=true` |
+
+Setting a token also makes the mounted `/metrics` app and the health provider
+enforce it: the collector-backed scrape app is constructed with the configured
+token, so `Authorization: Bearer <token>` is checked in constant time and a
+missing or wrong token gets `401` with `WWW-Authenticate: Bearer`.
+
+Development, test and staging are not gated — the frictionless default stays.
+
+### Protecting the endpoints manually
 
 If these endpoints are reachable from outside that boundary, pass an
 `auth_token` to require `Authorization: Bearer <token>` on every request:

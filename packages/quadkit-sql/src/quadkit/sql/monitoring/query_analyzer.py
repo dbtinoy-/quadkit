@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 import re
 from typing import Any
 
+from quadkit.contracts.data.identifiers import Column, Table
 from quadkit.logging import get_logger
 
 logger = get_logger(__name__)
@@ -65,10 +66,18 @@ class IndexSuggestion:
     estimated_improvement: str  # "high", "medium", "low"
 
     def to_sql(self, dialect: str = "postgresql") -> str:
-        cols = ", ".join(self.columns)
-        idx_name = f"idx_{self.table}_{'_'.join(self.columns)}"
+        safe_table = Table(self.table)
+        safe_cols = [Column(c) for c in self.columns]
+        cols = ", ".join(str(c) for c in safe_cols)
+        raw_idx = f"idx_{self.table}_{'_'.join(self.columns)}"
+        # Keep index name identifier-safe
+        safe_idx = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in raw_idx)[
+            :63
+        ]
+        if not safe_idx:
+            safe_idx = "idx_suggested"
         concurrently = " CONCURRENTLY" if dialect == "postgresql" else ""
-        return f"CREATE INDEX{concurrently} {idx_name} ON {self.table} ({cols})"
+        return f"CREATE INDEX{concurrently} {safe_idx} ON {safe_table} ({cols})"
 
 
 @dataclass

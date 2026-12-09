@@ -135,8 +135,10 @@ def test_snapshot_update_exists_delete(tmp_path: Any) -> None:
     assert a.exists("s1") is False
     p = a.update("s1", {"a": 1})
     assert p == tmp_path / "s1.json"
-    # quadkit.serialization dumps compactly (indent is ignored by the framework serializer).
-    assert p.read_text() == '{"a":1}\n'
+    # Snapshots are written through quadkit.serialization with indent=2, so the
+    # stored file is a reviewable multi-line diff. It used to be one collapsed
+    # line because the framework serializer silently ignored ``indent``.
+    assert p.read_text() == '{\n  "a": 1\n}\n'
     assert a.exists("s1") is True
     assert a.delete("s1") is True
     assert a.delete("s1") is False

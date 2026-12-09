@@ -71,5 +71,5 @@ class AuthAdminProvider(Provider):
         except Exception as e:  # noqa: BLE001
             logger.warning(
                 "auth_admin_contributor.boot_failed",
-                error=str(e),
+                error_type=type(e).__name__,
             )

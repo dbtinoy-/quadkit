@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
+import math
 import time
 from typing import Any, Self
 
@@ -49,6 +50,15 @@ class InMemoryLock:
             locks_dict: Shared locks dictionary (from LockManager)
             locks_lock: Shared lock for accessing locks_dict (from LockManager)
         """
+        if not isinstance(key, str) or not key:
+            raise ValueError("key must be a nonempty string")
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise ValueError("timeout must be positive and finite")
         self.key = key
         self.timeout = timeout
         self.acquired = False
@@ -66,9 +76,11 @@ class InMemoryLock:
             True if the lock was acquired, False if the key is already held.
         """
         async with self._locks_lock:
+            if self.acquired:
+                raise RuntimeError("Lock handle is already acquired; release it first")
             # Clean up expired locks using monotonic time
             now = time.monotonic()
-            expired = [k for k, (expiry, _) in self._locks.items() if expiry < now]
+            expired = [k for k, (expiry, _) in self._locks.items() if expiry <= now]
             for k in expired:
                 del self._locks[k]
 
@@ -118,6 +130,13 @@ class InMemoryLock:
                     await lock.release()
             ```
         """
+        if timeout is not None and (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout < 0
+        ):
+            raise ValueError("wait timeout must be nonnegative and finite")
         deadline = time.monotonic() + timeout if timeout is not None else None
         delay = _LOCK_POLL_INITIAL_DELAY
         while True:
@@ -141,13 +160,14 @@ class InMemoryLock:
         holder's entry untouched and only frees this instance's own
         ``asyncio.Lock``.
         """
-        if self.acquired and self._lock:
-            async with self._locks_lock:
+        async with self._locks_lock:
+            if self.acquired and self._lock:
                 stored = self._locks.get(self.key)
                 if stored is not None and stored[1] is self._lock:
                     del self._locks[self.key]
                 self._lock.release()
-            self.acquired = False
+                self.acquired = False
+                self._lock = None
 
     async def __aenter__(self) -> Self:
         """Enter the lock, blocking until it is acquired.

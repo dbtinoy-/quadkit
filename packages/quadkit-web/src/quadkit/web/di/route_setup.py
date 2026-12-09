@@ -12,7 +12,6 @@ if TYPE_CHECKING:
 
     from quadkit.contracts.core.di import ContainerResolverProtocol
     from quadkit.web.config import WebConfig, WebProviderConfig
-    from quadkit.web.di.provider import WebProvider
     from quadkit.web.routing.manager import WebRouterManager
 
 logger = get_logger(__name__)
@@ -89,11 +88,8 @@ class RouteSetup:
         from quadkit.web.routing.health import register_health_route
 
         # app is a Starlette instance; the health helper accepts any ASGI
-        # application with a .routes attribute, so the nominal mismatch is safe.
-        register_health_route(
-            cast("WebProvider", self._router_manager.provider),
-            app,  # type: ignore[arg-type]  # Starlette vs Application nominal mismatch
-        )
+        # application with a .routes attribute.
+        register_health_route(self._router_manager.provider, app)
 
     # ------------------------------------------------------------------
     # Private helpers
@@ -174,11 +170,11 @@ class RouteSetup:
                     "web.contributor_mount_ok",
                     contributor_id=contributor.contributor_id,
                 )
-            except Exception as mount_exc:
+            except Exception as mount_exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 logger.error(
                     "web.contributor_mount_failed",
                     contributor_id=contributor.contributor_id,
-                    error=str(mount_exc),
+                    error_type=type(mount_exc).__name__,
                     exc_type=type(mount_exc).__name__,
                 )
 
@@ -249,7 +245,7 @@ class RouteSetup:
             logger.warning(
                 "web.static_files_mount_failed",
                 directory=static_config.directory,
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
 
     async def _register_asgi_handler(
@@ -267,10 +263,10 @@ class RouteSetup:
                 bypass_visibility=True,
             )
         except (AttributeError, UnresolvableDependencyError) as exc:
-            logger.warning("app_resolution_failed", error=str(exc))
+            logger.warning("app_resolution_failed", error_type=type(exc).__name__)
 
         if qk_app:
             if hasattr(qk_app, "set_asgi_handler"):
                 qk_app.set_asgi_handler(app)
             else:
-                qk_app._asgi_handler = app  # type: ignore[attr-defined]
+                qk_app._asgi_handler = app

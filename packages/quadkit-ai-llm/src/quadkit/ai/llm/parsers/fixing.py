@@ -132,7 +132,7 @@ class FormatFixingParser:
             fixed = response.content if hasattr(response, "content") else str(response)
             logger.debug("format_fixing_llm_response", length=len(fixed))
             return fixed
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             error_type = type(exc).__name__
             raise ParseError(
                 "LLM fix call failed",

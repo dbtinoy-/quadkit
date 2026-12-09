@@ -23,8 +23,9 @@ Example::
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
+from quadkit.contracts.infra.tasks import JobStatus
 from quadkit.logging import get_logger
 from quadkit.tasks.dlq.backend import DLQBackend, InMemoryDLQBackend
 from quadkit.tasks.dlq.core import FailureRecord
@@ -63,7 +64,9 @@ class PersistentDeadLetterQueue:
             retention_hours: Records older than this threshold are purged by
                 :meth:`purge`.  Defaults to 168 h (7 days).
         """
-        self._backend: DLQBackend = backend or InMemoryDLQBackend()
+        self._backend: DLQBackend = (
+            backend if backend is not None else InMemoryDLQBackend()
+        )
         self._retention_hours = retention_hours
         self._total_added = 0
         self._total_retried = 0
@@ -95,7 +98,10 @@ class PersistentDeadLetterQueue:
             attempt_count=job.retry_count,
             metadata=dict(metadata),
         )
-        await self._backend.add(job.id, record.to_dict())
+        # The backend protocol acknowledges a write only by returning None.
+        outcome: Any = await cast("Any", self._backend).add(job.id, record.to_dict())
+        if outcome is not None:
+            raise RuntimeError("Invalid dead-letter backend acknowledgement")
         self._total_added += 1
         logger.info("persistent_dlq.job_added")
 
@@ -105,7 +111,12 @@ class PersistentDeadLetterQueue:
         Returns:
             ``True`` if the record existed and was removed.
         """
-        return await self._backend.remove(job_id)
+        result = await self._backend.remove(job_id)
+        if type(result) is not bool:
+            raise RuntimeError(
+                "Invalid dead-letter removal acknowledgement; outcome unknown"
+            )
+        return result
 
     async def clear(self) -> int:
         """Remove all failure records.
@@ -113,7 +124,12 @@ class PersistentDeadLetterQueue:
         Returns:
             Number of records cleared.
         """
-        return await self._backend.clear()
+        result = await self._backend.clear()
+        if type(result) is not int or result < 0:
+            raise RuntimeError(
+                "Invalid dead-letter clear acknowledgement; outcome unknown"
+            )
+        return result
 
     # ------------------------------------------------------------------
     # Read operations
@@ -172,12 +188,24 @@ class PersistentDeadLetterQueue:
         record_data = await self._backend.get(job_id)
         if record_data is None:
             return None
-        await self._backend.remove(job_id)
+        # Validate and reconstruct before removal so bad stored data is not lost.
+        job = FailureRecord.from_dict(record_data).job
+        if job.id != job_id:
+            raise ValueError("Dead-letter record ID mismatch")
+        removed = await self._backend.remove(job_id)
+        if removed is False:
+            return None
+        if removed is not True:
+            raise RuntimeError("Invalid dead-letter removal acknowledgement")
+        job.status = JobStatus.PENDING
+        job.retry_count = 0
+        job.last_error = None
+        job.started_at = None
+        job.completed_at = None
+        job.result = None
         self._total_retried += 1
         logger.info("persistent_dlq.job_retry_requested")
-        # Reconstruct a minimal JobProtocol from the record — callers should re-fetch
-        # the full job from the queue if more attributes are needed.
-        return None  # Callers must resolve the job from the task queue.
+        return job
 
     # ------------------------------------------------------------------
     # Purge
@@ -192,15 +220,23 @@ class PersistentDeadLetterQueue:
         Returns:
             Number of records removed.
         """
-        cutoff_hours = older_than_hours or self._retention_hours
+        cutoff_hours = (
+            self._retention_hours if older_than_hours is None else older_than_hours
+        )
         cutoff = time.time() - (cutoff_hours * 3600)
         all_records = await self._backend.list_all()
         removed = 0
         for record in all_records:
             if record.get("failed_at", float("inf")) < cutoff:
                 job_id = record.get("job_id")
-                if job_id and await self._backend.remove(job_id):
-                    removed += 1
+                if job_id:
+                    outcome = await self._backend.remove(job_id)
+                    if type(outcome) is not bool:
+                        raise RuntimeError(
+                            "Invalid dead-letter removal acknowledgement; outcome unknown"
+                        )
+                    if outcome:
+                        removed += 1
         self._total_purged += removed
         if removed:
             logger.info("PersistentDLQ: purged %d old records", removed)

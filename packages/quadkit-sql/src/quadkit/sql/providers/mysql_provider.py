@@ -35,19 +35,29 @@ class MySQLProvider(DatabaseDriver):
     """
 
     name = "mysql"
+    host: Any
+    port: Any
+    username: Any
+    password: Any
+    database: Any
 
     def __init__(self, connection_string: str, **kwargs: Any) -> None:
+        if aiomysql is None:
+            raise ImportError(
+                "aiomysql is required for MySQL support. "
+                "Install with: pip install quadkit-sql[mysql]"
+            )
         super().__init__(connection_string, **kwargs)
 
     async def _create_connection(self) -> Any:
         """Create MySQL connection"""
         # Parse connection string for aiomysql
         conn_kwargs = {
-            "host": self.host,  # type: ignore[attr-defined]
-            "port": self.port or 3306,  # type: ignore[attr-defined]
-            "user": self.username,  # type: ignore[attr-defined]
-            "password": self.password,  # type: ignore[attr-defined]
-            "db": self.database,  # type: ignore[attr-defined]
+            "host": self.host,
+            "port": self.port or 3306,
+            "user": self.username,
+            "password": self.password,
+            "db": self.database,
             "autocommit": True,  # We'll handle transactions manually
         }
         # Filter out None values

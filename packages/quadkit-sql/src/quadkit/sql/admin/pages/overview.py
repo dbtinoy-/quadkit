@@ -37,14 +37,14 @@ class SqlOverviewPage:
         try:
             async with self._db.scoped_context():
                 connected = True
-        except Exception:
+        except Exception:  # noqa: BLE001 — an unreachable database renders as disconnected
             connected = False
 
         if self._migration_manager is not None:
             try:
                 migrations = await self._migration_manager.get_applied_migrations()
                 migration_count = len(migrations)
-            except Exception:
+            except Exception:  # noqa: BLE001 — an unreadable migration count shows 0 rather than failing the page
                 migration_count = 0
 
         return PageContent(

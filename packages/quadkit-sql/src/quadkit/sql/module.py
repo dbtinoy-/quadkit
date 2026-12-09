@@ -86,7 +86,7 @@ class DatabaseModule(Module):
         )
 
     @classmethod
-    def scope(cls, *repositories: type) -> DynamicModule:  # type: ignore[override]
+    def scope(cls, *repositories: type, **kwargs: Any) -> DynamicModule:
         """Scope repository classes into a feature module.
 
         Registers the given repository classes as providers and exports them

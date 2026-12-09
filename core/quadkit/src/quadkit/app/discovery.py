@@ -100,7 +100,9 @@ def discover_injectables(
                     modules_to_scan.append(importlib.import_module(modname))
                 except (ImportError, ModuleNotFoundError, AttributeError) as e:
                     logger.debug(
-                        "discovery.module.import_failed", module=modname, error=str(e)
+                        "discovery.module.import_failed",
+                        module=modname,
+                        error_type=type(e).__name__,
                     )
 
         for module in modules_to_scan:
@@ -112,7 +114,7 @@ def discover_injectables(
                         "discovery.getattr_failed",
                         module=module.__name__,
                         attr=attr_name,
-                        error=str(e),
+                        error_type=type(e).__name__,
                     )
                     continue
                 if not (

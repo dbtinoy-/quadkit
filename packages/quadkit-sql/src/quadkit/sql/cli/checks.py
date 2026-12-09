@@ -38,7 +38,7 @@ async def check_database_connection(
             ):
                 raise TypeError("Provider returned an invalid health result")
             return result
-    except Exception as exc:  # Health boundary; cancellation must propagate.
+    except Exception as exc:  # noqa: BLE001 — any driver failure reports UNHEALTHY; cancellation is not an Exception and still propagates
         logger.warning(
             "sql_cli_connectivity_check_failed", error_type=type(exc).__name__
         )

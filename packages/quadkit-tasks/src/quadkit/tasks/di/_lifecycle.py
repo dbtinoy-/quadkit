@@ -64,6 +64,29 @@ class _TaskLifecycleMixin(_TaskAttrsMixin):
         if contributor is not None:
             await contributor.on_admin_boot(container)
 
+        from quadkit.contracts.data import DatabaseProviderProtocol
+        from quadkit.tasks.backends.postgres import PostgresTaskQueue
+
+        queues = [self.queue, *(queue for _, queue in self._queue_services)]
+        postgres_queues = [
+            queue for queue in queues if isinstance(queue, PostgresTaskQueue)
+        ]
+        postgres_provider_injected = any(
+            not queue.has_provider for queue in postgres_queues
+        )
+        if postgres_provider_injected:
+            database_provider = await container.resolve_optional(
+                DatabaseProviderProtocol
+            )
+            if database_provider is None:
+                raise RuntimeError(
+                    "PostgreSQL task backend requires a registered "
+                    "DatabaseProviderProtocol"
+                )
+            for queue in postgres_queues:
+                if not queue.has_provider:
+                    queue.set_provider(database_provider)
+
         hooks = await container.resolve_optional(HookRegistryProtocol)
         _wire_queue_hooks(self.queue, hooks)
         for _, queue in self._queue_services:
@@ -90,7 +113,7 @@ class _TaskLifecycleMixin(_TaskAttrsMixin):
                 "tasks_named_queues_connected",
                 count=len(self._queue_services),
             )
-        elif not self._explicit_queue:
+        elif not self._explicit_queue or postgres_provider_injected:
             await _connect_queue("default", self.queue)
 
         # Upgrade to CacheBackendResultStore if a CacheBackendProtocol is available.
@@ -164,7 +187,7 @@ class _TaskLifecycleMixin(_TaskAttrsMixin):
 
         if self.enable_scheduler and self.scheduler is not None:
             self.scheduler_task = create_tracked_task(
-                self.scheduler.start_scheduler(self._enqueue_job),
+                self.scheduler.start_scheduler(self.queue.enqueue),
                 self._background_tasks,
                 name="task_provider_scheduler",
             )
@@ -286,7 +309,7 @@ class _TaskLifecycleMixin(_TaskAttrsMixin):
                 category=HealthCheckCategory.READINESS,
             )
 
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             # Intentionally broad: health checks should report failure rather than raising.
             error_type = safe_error_type(exc)
             logger.error("task_provider_health_check_failed", error_type=error_type)

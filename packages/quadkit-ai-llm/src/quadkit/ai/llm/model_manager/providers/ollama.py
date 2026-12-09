@@ -91,7 +91,7 @@ class OllamaModelManager(AbstractModelManager):
                 error=f"Network error loading model ({error_type})",
                 retryable=True,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             error_type = type(e).__name__
             logger.error(
                 "ollama_model_load_failed",

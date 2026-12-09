@@ -56,6 +56,7 @@ from quadkit.contracts import (
     ProviderPriority,
 )
 from quadkit.di.module import Module
+from quadkit.di.module.dynamic import DynamicModule
 from quadkit.di.provider import Provider
 from quadkit.logging import (
     get_logger,
@@ -78,17 +79,17 @@ if TYPE_CHECKING:
 class MCPConnection:
     """Immutable description of one external MCP server connection.
 
-    Do not construct directly — use the :meth:`stdio` or :meth:`sse` class
-    methods.
+    Do not construct directly — use the :meth:`stdio`, :meth:`sse`, or
+    :meth:`streamable_http` class methods.
 
     Attributes:
         name: Unique identifier for this connection used by
               :class:`MCPClientRegistry`.
-        transport_type: ``"stdio"`` or ``"sse"``.
+        transport_type: ``"stdio"``, ``"sse"``, or ``"streamable_http"``.
         command: (stdio only) Subprocess command to launch the MCP server.
-        url: (sse only) Base HTTP URL of the MCP server.
+        url: (sse / streamable_http only) Base HTTP URL of the MCP server.
         env: (stdio only) Optional extra environment variables.
-        headers: (sse only) Optional extra HTTP headers.
+        headers: (sse / streamable_http only) Optional extra HTTP headers.
         request_timeout: Per-request timeout in seconds (default 30).
         startup_timeout: (stdio only) Wait timeout for process start (default 10).
     """
@@ -183,15 +184,58 @@ class MCPConnection:
             request_timeout=request_timeout,
         )
 
+    @classmethod
+    def streamable_http(
+        cls,
+        url: str,
+        *,
+        name: str,
+        headers: dict[str, str] | None = None,
+        request_timeout: float = 30.0,
+    ) -> MCPConnection:
+        """Create a connection to a Streamable HTTP MCP server (spec 2025-03-26).
+
+        Uses a single POST endpoint that returns either ``application/json``
+        or ``text/event-stream``; session state is tracked via the
+        ``Mcp-Session-Id`` response header.
+
+        Args:
+            url: URL of the MCP endpoint (e.g. ``http://localhost:8080/mcp``).
+            name: Unique name for use with :class:`MCPClientRegistry`.
+            headers: Optional extra HTTP headers (e.g. auth tokens).
+            request_timeout: Per-request timeout in seconds.
+
+        Returns:
+            A configured ``MCPConnection`` describing this streamable-HTTP server.
+
+        Example::
+
+            MCPConnection.streamable_http(
+                "http://localhost:8080/mcp",
+                name="remote",
+                headers={"Authorization": "Bearer secret"},
+            )
+        """
+        if not url:
+            raise ValueError("url must not be empty for streamable_http connections")
+        return cls(
+            name=name,
+            transport_type="streamable_http",
+            url=url,
+            headers=headers,
+            request_timeout=request_timeout,
+        )
+
     def build_transport(self) -> Any:
         """Instantiate and return the appropriate transport for this connection.
 
         Returns:
-            A :class:`~quadkit.ai.mcp.client.StdioClientTransport` or
-            :class:`~quadkit.ai.mcp.client.SSEClientTransport` instance.
+            A :class:`~quadkit.ai.mcp.client.StdioClientTransport`,
+            :class:`~quadkit.ai.mcp.client.SSEClientTransport`, or
+            :class:`~quadkit.ai.mcp.client.StreamableHttpClientTransport` instance.
 
         Raises:
-            ValueError: If *transport_type* is not ``"stdio"`` or ``"sse"``.
+            ValueError: If *transport_type* is not a supported value.
         """
         if self.transport_type == "stdio":
             return StdioClientTransport(
@@ -205,9 +249,18 @@ class MCPConnection:
                 headers=self.headers,
                 request_timeout=self.request_timeout,
             )
+        if self.transport_type == "streamable_http":
+            from quadkit.ai.mcp.client._transports import StreamableHttpClientTransport
+
+            return StreamableHttpClientTransport(
+                self.url,
+                headers=self.headers,
+                request_timeout=self.request_timeout,
+            )
         raise ValueError(
             f"Unknown MCPConnection transport_type: {self.transport_type!r}. "
-            "Use MCPConnection.stdio() or MCPConnection.sse()."
+            "Use MCPConnection.stdio(), MCPConnection.sse(), or "
+            "MCPConnection.streamable_http()."
         )
 
     def build_client(self) -> MCPClient:
@@ -377,8 +430,13 @@ class MCPClientModule(Module):
         self._connections: list[MCPConnection] = connections or []
 
     @classmethod
-    def configure(cls, connections: list[MCPConnection]) -> MCPClientModule:  # type: ignore[override]
-        """Create an ``MCPClientModule`` for the given connections.
+    def configure(cls, connections: list[MCPConnection]) -> DynamicModule:
+        """Create a root ``DynamicModule`` for the given connections.
+
+        Same shape as every other module's ``configure`` — the compiler
+        accepts module classes and ``DynamicModule`` descriptors only, so
+        returning a legacy instance made ``Application.add_modules`` crash
+        at collect (the playground's generated composition root hit this).
 
         Args:
             connections: List of :class:`MCPConnection` objects describing
@@ -386,7 +444,7 @@ class MCPClientModule(Module):
                          *name*.
 
         Returns:
-            An ``MCPClientModule`` ready to be added to the application.
+            A ``DynamicModule`` ready to be added to the application.
 
         Raises:
             ValueError: If *connections* is empty or contains duplicate names.
@@ -396,7 +454,7 @@ class MCPClientModule(Module):
             MCPClientModule.configure(
                 connections=[
                     MCPConnection.stdio(["npx", "github-mcp"], name="github"),
-                    MCPConnection.sse("http://localhost:9000/mcp", name="local"),
+                    MCPConnection.sse("http://localhost:8000/mcp", name="local"),
                 ],
             )
         """
@@ -406,9 +464,15 @@ class MCPClientModule(Module):
         duplicates = {n for n in names if names.count(n) > 1}
         if duplicates:
             raise ValueError(f"Duplicate MCPConnection names: {sorted(duplicates)}")
-        return cls(connections=list(connections))
+        return DynamicModule(
+            module=cls,
+            providers=[MCPClientProvider(connections=list(connections))],
+            # The registry is what services inject; exporting it keeps
+            # ``resolve_optional(MCPClientRegistry)`` visible at the root.
+            exports=[MCPClientRegistry],
+        )
 
-    def providers(self) -> list:  # type: ignore[override]
+    def providers(self) -> list[Provider]:  # type: ignore[override]  # overrides a base signature deliberately; the narrowing is the point
         """Return the DI providers for this module."""
         return [MCPClientProvider(connections=self._connections)]
 

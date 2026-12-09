@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 pytest_asyncio: Any | None = None
 try:
-    import pytest_asyncio
+    import pytest_asyncio  # optional dependency fallback
 except ImportError:
     pytest_asyncio = None
 
@@ -23,14 +23,15 @@ fixture_decorator: Callable[..., _Any] = (
 )
 
 try:
-    from quadkit.sql.abstractions.connection import (  # type: ignore[attr-defined]
-        ConnectionPool,
-        DatabaseConnection,
-    )
+    from quadkit.sql.abstractions.connection import DatabaseConnection
 except ImportError:
     # Fallback if quadkit-sql is not available
-    ConnectionPool: Any = Any  # type: ignore[no-redef]
-    DatabaseConnection: Any = Any  # type: ignore[no-redef]
+    DatabaseConnection: Any = Any  # type: ignore[no-redef]  # optional quadkit-sql fallback
+
+# No ConnectionPool class exists upstream (pools implement
+# ConnectionPoolProtocol); the pool mock below is intentionally unspec'd
+# because it also provides convenience methods beyond the protocol surface.
+ConnectionPool: Any = Any
 from quadkit.testing.clients.db import (
     DatabaseTestBed,
     DatabaseTestClient,
@@ -56,7 +57,7 @@ async def test_database_client() -> AsyncGenerator[DatabaseTestClient, None]:
 @pytest.fixture
 def mock_connection() -> DatabaseConnection:
     """Fixture for mock database connection"""
-    mock_conn = Mock(spec=DatabaseConnection)
+    mock_conn: Any = Mock()  # unspec'd: also exposes fetchone/fetchall aliases
 
     # Mock async methods
     mock_conn.execute = AsyncMock()
@@ -75,13 +76,13 @@ def mock_connection() -> DatabaseConnection:
     mock_transaction.__aexit__ = AsyncMock(return_value=None)
     mock_conn.transaction = Mock(return_value=mock_transaction)
 
-    return mock_conn
+    return cast("DatabaseConnection", mock_conn)
 
 
 @pytest.fixture
 def mock_connection_pool() -> ConnectionPool:
     """Fixture for mock connection pool"""
-    mock_pool = Mock(spec=ConnectionPool)
+    mock_pool: Any = Mock()  # unspec'd: also exposes acquire/release/get_stats
 
     # Mock async methods
     mock_pool.get_connection = AsyncMock()

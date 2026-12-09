@@ -222,13 +222,12 @@ class TestSeedManagerLifecycle:
     async def test_failed_seed_aborts_and_is_not_recorded(
         self, sqlite_manager, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import quadkit.sql.seeds.manager as mgr  # noqa: PLC0415
 
         seeds_dir = sqlite_manager.seeds_dir
         seeds_dir.mkdir()
         (seeds_dir / "01_bad.sql").write_text("INSERT INTO missing_table VALUES (1);")
 
-        with pytest.raises(Exception):
+        with pytest.raises(Exception, match=r"missing_table|no such table"):
             await sqlite_manager.run()
         assert await sqlite_manager.get_applied_seeds() == set()
 
@@ -247,7 +246,9 @@ class TestSeedManagerClose:
     async def test_async_context_manager_closes_on_exit(self, tmp_path: Path) -> None:
         db = tmp_path / "ctx.db"
         manager: SeedManager
-        async with SeedManager(f"sqlite+aiosqlite:///{db}", tmp_path / "seeds") as manager:
+        async with SeedManager(
+            f"sqlite+aiosqlite:///{db}", tmp_path / "seeds"
+        ) as manager:
             await manager.initialize()
             pool_before = manager.engine.pool
         assert manager.engine.pool is not pool_before
@@ -258,8 +259,29 @@ class TestSeedManagerClose:
     ) -> None:
         db = tmp_path / "err.db"
         pool_before: object | None = None
-        with pytest.raises(RuntimeError, match="boom"):
-            async with SeedManager(f"sqlite+aiosqlite:///{db}", tmp_path / "seeds") as mgr:
+        with pytest.raises(RuntimeError, match="boom"):  # noqa: PT012
+            async with SeedManager(
+                f"sqlite+aiosqlite:///{db}", tmp_path / "seeds"
+            ) as mgr:
                 pool_before = mgr.engine.pool
                 raise RuntimeError("boom")
         assert mgr.engine.pool is not pool_before
+
+
+class TestSeedTrustBoundary:
+    def test_seed_modules_document_trust_boundary(self) -> None:
+        import quadkit.sql.seeds as seeds_pkg
+        import quadkit.sql.seeds.api as seeds_api
+        import quadkit.sql.seeds.manager as seeds_manager
+
+        for mod in (seeds_pkg, seeds_api, seeds_manager):
+            doc = (mod.__doc__ or "").lower()
+            assert "trust" in doc, f"{mod.__name__} must document seed trust boundary"
+            assert "untrusted" in doc, (
+                f"{mod.__name__} must warn against untrusted input"
+            )
+
+        manager_doc = (seeds_manager.SeedManager.__doc__ or "").lower()
+        assert "trusted" in manager_doc
+        assert "not" in manager_doc
+        assert "sandbox" in manager_doc

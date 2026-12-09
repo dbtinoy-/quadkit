@@ -28,7 +28,7 @@ def test_no_print_statements_in_core() -> None:
             rel_path = file_path.relative_to(src_dir.parent)
 
             try:
-                with open(file_path) as f:
+                with open(file_path, encoding="utf-8") as f:
                     content = f.read()
                 tree = ast.parse(content)
             except SyntaxError:

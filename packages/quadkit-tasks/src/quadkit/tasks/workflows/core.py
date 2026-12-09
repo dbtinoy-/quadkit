@@ -122,7 +122,12 @@ class TaskChain(Workflow):
         state_store: WorkflowStateStore | None = None,
         workflow_id: str | None = None,
     ) -> None:
-        self.steps = steps
+        names = [step.name for step in steps]
+        if any(not isinstance(name, str) or not name.strip() for name in names) or len(
+            set(names)
+        ) != len(names):
+            raise ValueError("Task chain step names must be nonempty and unique")
+        self.steps = list(steps)
         self.stop_on_error = stop_on_error
         self._state_store = state_store
         self._workflow_id = workflow_id
@@ -145,23 +150,40 @@ class TaskChain(Workflow):
         start = time.monotonic()
         current_data = input_data
 
-        # Resume support: skip already-completed steps from a prior run.
-        completed_step_names: set[str] = set()
-        if self._state_store and self._workflow_id:
-            saved = await self._state_store.load_state(self._workflow_id)
-            if saved is not None:
-                completed_step_names = {s.step_name for s in saved.steps if s.success}
-                result.steps = list(saved.steps)
-                # Seed current_data from the last successful step's output.
-                successful = [s for s in saved.steps if s.success]
-                if successful:
-                    current_data = successful[-1].data
-                logger.info(
-                    "workflow.resuming",
-                    skipped_step_count=len(completed_step_names),
-                )
-
         try:
+            # The public step list may have changed since construction.
+            names = [step.name for step in self.steps]
+            if any(
+                not isinstance(name, str) or not name.strip() for name in names
+            ) or len(set(names)) != len(names):
+                raise ValueError("Task chain step names must be nonempty and unique")
+            # Only an ordered prefix can be safely used as chain input.
+            completed_step_names: set[str] = set()
+            if self._state_store and self._workflow_id:
+                saved = await self._state_store.load_state(self._workflow_id)
+                if saved is not None:
+                    if saved.workflow_id != workflow_id:
+                        raise ValueError("Workflow checkpoint identity mismatch")
+                    valid_names = {step.name for step in self.steps}
+                    if any(type(step.success) is not bool for step in saved.steps):
+                        raise ValueError("Workflow checkpoint has invalid step success")
+                    if any(step.step_name not in valid_names for step in saved.steps):
+                        raise ValueError("Workflow checkpoint contains unknown steps")
+                    successful = [s for s in saved.steps if s.success]
+                    names = [s.step_name for s in successful]
+                    if names != [step.name for step in self.steps[: len(names)]]:
+                        raise ValueError(
+                            "Workflow checkpoint is not a completed prefix"
+                        )
+                    completed_step_names = set(names)
+                    result.steps = list(saved.steps)
+                    if successful:
+                        current_data = successful[-1].data
+                    logger.info(
+                        "workflow.resuming",
+                        skipped_step_count=len(completed_step_names),
+                    )
+
             for step in self.steps:
                 if step.name in completed_step_names:
                     continue
@@ -182,8 +204,6 @@ class TaskChain(Workflow):
                         duration_ms=(time.monotonic() - step_start) * 1000,
                     )
                     result.steps.append(step_result)
-                    if self._state_store:
-                        await self._state_store.save_state(workflow_id, result)
                 except Exception as exc:  # noqa: BLE001 — step-failure boundary
                     # ANY handler error (incl. timeouts via wait_for and
                     # non-stdlib exceptions) fails this step, not the whole
@@ -216,6 +236,11 @@ class TaskChain(Workflow):
                         if self._state_store:
                             await self._state_store.save_state(workflow_id, result)
                         break
+                else:
+                    # A checkpoint failure is an infrastructure failure, not a
+                    # handler failure; do not invoke on_error or advance steps.
+                    if self._state_store:
+                        await self._state_store.save_state(workflow_id, result)
 
             if result.status != WorkflowStatus.FAILED:
                 result.status = WorkflowStatus.COMPLETED
@@ -225,7 +250,7 @@ class TaskChain(Workflow):
             if self._state_store:
                 await self._state_store.save_state(workflow_id, result)
             return Ok(result)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "workflow_task_chain_failed",
                 error_type=safe_error_type(exc),
@@ -332,7 +357,7 @@ class TaskGroup(Workflow):
             if self._state_store:
                 await self._state_store.save_state(workflow_id, result)
             return Ok(result)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "workflow_task_group_failed",
                 error_type=safe_error_type(exc),
@@ -402,7 +427,7 @@ class TaskChord(Workflow):
                 group_result.error = f"Callback step failed ({safe_error_type(exc)})"
 
             return Ok(group_result)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "workflow_task_chord_failed",
                 error_type=safe_error_type(exc),
@@ -476,7 +501,7 @@ class BranchStep(Workflow):
                         total_duration_ms=(time.monotonic() - start) * 1000,
                     )
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "workflow_branch_step_failed",
                 error_type=safe_error_type(exc),

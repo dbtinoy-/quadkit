@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import functools
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -35,10 +35,13 @@ def workflow(
     """
 
     def decorator(func: F) -> F:
-        func.__workflow__ = True  # type: ignore[attr-defined]
-        func.__workflow_name__ = name or func.__name__  # type: ignore[attr-defined]
-        func.__workflow_timeout__ = timeout  # type: ignore[attr-defined]
-        func.__workflow_retries__ = retries  # type: ignore[attr-defined]
+        # `F` is bound to Callable, so attribute writes need a dynamic target;
+        # the metadata contract is read back via getattr/hasattr by the engine.
+        target = cast("Any", func)
+        target.__workflow__ = True
+        target.__workflow_name__ = name or func.__name__
+        target.__workflow_timeout__ = timeout
+        target.__workflow_retries__ = retries
 
         @functools.wraps(func)
         async def wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -55,7 +58,7 @@ def workflow(
             if hasattr(func, attr):
                 setattr(wrapper, attr, getattr(func, attr))
 
-        return wrapper  # type: ignore[return-value]
+        return cast("F", wrapper)
 
     return decorator
 
@@ -85,9 +88,10 @@ def saga_step(
     """
 
     def decorator(func: F) -> F:
-        func.__saga_step__ = True  # type: ignore[attr-defined]
-        func.__saga_step_name__ = name or func.__name__  # type: ignore[attr-defined]
-        func.__saga_compensation__ = compensation  # type: ignore[attr-defined]
+        target = cast("Any", func)
+        target.__saga_step__ = True
+        target.__saga_step_name__ = name or func.__name__
+        target.__saga_compensation__ = compensation
 
         @functools.wraps(func)
         async def wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -97,7 +101,7 @@ def saga_step(
             if hasattr(func, attr):
                 setattr(wrapper, attr, getattr(func, attr))
 
-        return wrapper  # type: ignore[return-value]
+        return cast("F", wrapper)
 
     return decorator
 

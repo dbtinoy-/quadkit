@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, ClassVar, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from quadkit.contracts.data.identifiers import Column
 from quadkit.contracts.data.identifiers import Table as SQLTable
@@ -22,8 +22,44 @@ from quadkit.sql.query.sql_types import (
     WindowExpression,
 )
 
+if TYPE_CHECKING:
 
-class _CoreMixin:
+    class _CoreMixinBase:
+        _conflict_action: Any
+        _conflict_columns: Any
+        _conflict_update_columns: Any
+        _ctes: Any
+        _data: Any
+        _dialect: Any
+        _distinct: Any
+        _distinct_on: Any
+        _group_by: Any
+        _havings: Any
+        _joins: Any
+        _limit: Any
+        _lock_mode: Any
+        _lock_no_wait: Any
+        _lock_skip_locked: Any
+        _mode: Any
+        _offset: Any
+        _or_wheres: Any
+        _orders: Any
+        _raw_orders: Any
+        _raw_selects: Any
+        _raw_wheres: Any
+        _returning: Any
+        _selects: Any
+        _set_operations: Any
+        _subquery_wheres: Any
+        _table: Any
+        _wheres: Any
+        _windows: Any
+        build: Any
+else:
+    _CoreMixinBase = object
+
+
+class _CoreMixin(_CoreMixinBase):
     """Core init, DML, locking, and execute methods for AsyncQueryBuilder."""
 
     _operator_registry: ClassVar[QueryOperatorRegistry] = QueryOperatorRegistry()
@@ -260,7 +296,7 @@ class _CoreMixin:
         Returns:
             Query results (depends on query mode).
         """
-        query = self.build()  # type: ignore[attr-defined]
+        query = self.build()
         if self._mode == "select" or self._returning:
             return await conn.fetch(query.sql, *query.params)
         return await conn.execute(query.sql, *query.params)
@@ -274,7 +310,7 @@ class _CoreMixin:
         Returns:
             Single row as dict, or None.
         """
-        query = self.build()  # type: ignore[attr-defined]
+        query = self.build()
         row = await conn.fetchrow(query.sql, *query.params)
         return dict(row) if row else None
 
@@ -287,5 +323,5 @@ class _CoreMixin:
         Returns:
             Single scalar value.
         """
-        query = self.build()  # type: ignore[attr-defined]
+        query = self.build()
         return await conn.fetchval(query.sql, *query.params)

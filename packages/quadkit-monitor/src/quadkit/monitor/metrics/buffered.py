@@ -110,7 +110,9 @@ class BufferedMetricRecorder:
                     logger.debug("buffered_metric_skipped", name=entry.name)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
-                    "buffered_metric_flush_error", name=entry.name, error=str(exc)
+                    "buffered_metric_flush_error",
+                    name=entry.name,
+                    error_type=type(exc).__name__,
                 )
         if count:
             logger.debug("buffered_metrics_flushed", count=count)

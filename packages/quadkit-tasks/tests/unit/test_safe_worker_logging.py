@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock, MagicMock, call
 import pytest
 
 import quadkit.tasks.backends.postgres as postgres_module
-import quadkit.tasks.execution._concurrency as concurrency_module
-import quadkit.tasks.scheduling.scheduler as scheduler_module
 from quadkit.tasks.backends.postgres import PostgresTaskQueue
+import quadkit.tasks.execution._concurrency as concurrency_module
 from quadkit.tasks.execution.pool import WorkerPool
 from quadkit.tasks.execution.worker import TaskWorker, TaskWorkerServices
+import quadkit.tasks.scheduling.scheduler as scheduler_module
 from quadkit.tasks.scheduling.scheduler import TaskScheduler
 from quadkit.tasks.scheduling.templates import JobTemplateProtocol
 
@@ -20,19 +20,11 @@ _PRIVATE_ID = "PRIVATE_JOB_ID_SENTINEL"
 _PRIVATE_ERROR = "PRIVATE_ERROR_SENTINEL /srv/private/users/42"
 
 
-class _AsyncScope:
-    async def __aenter__(self) -> _AsyncScope:
-        return self
-
-    async def __aexit__(self, *_args: object) -> None:
-        return None
-
-
 class _Provider:
     def __init__(self, execute: AsyncMock | None = None) -> None:
-        self.connection = SimpleNamespace(execute=execute or AsyncMock())
-        self.scoped_context = MagicMock(side_effect=_AsyncScope)
-        self.get_scoped_connection = AsyncMock(return_value=self.connection)
+        self.execute = execute or AsyncMock(
+            return_value=SimpleNamespace(success=True, rows=[], row_count=0)
+        )
 
 
 @pytest.mark.asyncio
@@ -60,25 +52,14 @@ async def test_postgres_queue_logs_actions_without_task_ids(
 
 
 @pytest.mark.asyncio
-async def test_postgres_row_count_warning_logs_only_error_type(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    logger = MagicMock()
-    monkeypatch.setattr(postgres_module, "logger", logger)
+async def test_postgres_row_count_uses_structured_provider_result() -> None:
+    """The provider's row_count is used directly, without parsing driver text."""
+    provider = _Provider(
+        AsyncMock(return_value=SimpleNamespace(success=True, rows=[], row_count=3))
+    )
+    queue = PostgresTaskQueue(provider=provider)
 
-    class _BadRowCount:
-        def __str__(self) -> str:
-            return f"invalid count for {_PRIVATE_ID}: {_PRIVATE_ERROR}"
-
-    queue = PostgresTaskQueue(provider=_Provider(AsyncMock(return_value=_BadRowCount())))
-    await queue.requeue_stalled()
-
-    assert logger.warning.call_count == 2
-    for call in logger.warning.call_args_list:
-        assert call.args == ("affected_rows_count_parse_failed",)
-        assert call.kwargs == {"error_type": "ValueError"}
-    assert _PRIVATE_ID not in repr(logger.mock_calls)
-    assert _PRIVATE_ERROR not in repr(logger.mock_calls)
+    assert await queue.requeue_stalled() == 3
 
 
 @pytest.mark.asyncio

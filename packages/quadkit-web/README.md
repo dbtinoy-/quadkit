@@ -114,6 +114,7 @@ middleware, guards, per-route rate limits — in the
 | `[templates]` | Jinja2 template rendering |
 | `[websocket]` | `websockets` — WebSocket support |
 | `[client]` | HTTP client |
+| `[uploads]` | `python-multipart` — multipart file uploads |
 | `[test]` / `[docs]` / `[dev]` / `[all]` | tooling bundles |
 
 ## Public API entry points
@@ -159,6 +160,21 @@ same-named models from different modules do not overwrite each other. Requests
 use validation schemas; responses (including list items) use serialization
 schemas, respecting fields excluded by model serialization. Conflicts with an
 already registered, different component fail rather than silently replacing it.
+
+In this source tree, bare Pydantic `{"type":"null"}` branches are expressed as
+OpenAPI 3.0 null-only schemas, including inside optional references, arrays,
+mappings and unions. The capability is marked by
+`OpenAPIGenerator.supports_pydantic_null_branch_oas30_v1`. Typed non-null scalar
+`const` nodes (such as Pydantic single-value string, integer, finite number and boolean
+`Literal`s) without an existing enum become equivalent singleton `enum` schemas; the
+marker is `supports_pydantic_scalar_literal_oas30_v1`. These conversions only visit
+schema positions in Pydantic model components, not values in defaults, examples or
+explicit operation metadata, and do not enforce runtime responses.
+
+This is deliberately narrow: null `const`, incompatible or untyped constants, constants
+with an existing enum, complex values, decorated null schemas and other unsupported JSON
+Schema keywords remain untouched and may still make an OpenAPI 3.0 document invalid.
+Validate the complete generated document and actual responses.
 
 This metadata documents the declared models: it does not validate or redact an
 arbitrary returned dict, install authentication, or replace explicit handler
@@ -238,10 +254,13 @@ thereby validated or redacted.
 
 ## Stability
 
-Version `0.0.50` in the `0.x` series, versioned independently of the
+This source-tree version may not yet be published; verify availability on
+PyPI before using the example pins below.
+
+Version `0.0.60` in the `0.x` series, versioned independently of the
 other distributions; APIs may change between minor versions until
-1.0 — pin an exact version (`quadkit-web==0.0.50`) or a tight range
-(`>=0.0.50,<0.1.0`). Full policy:
+1.0 — pin an exact version (`quadkit-web==0.0.60`) or a tight range
+(`>=0.0.60,<0.1.0`). Full policy:
 [stability and compatibility](https://oridecon.dev/quadkit/ecosystem/compatibility/).
 
 ## Links

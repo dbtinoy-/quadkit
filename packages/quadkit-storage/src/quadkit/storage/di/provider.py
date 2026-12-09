@@ -311,7 +311,7 @@ class StorageProvider(Provider):
                 logger.warning(
                     "storage_ep_load_failed",
                     entry_point=ep.name,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
                 continue
             if not (isinstance(candidate, type) and issubclass(candidate, _Provider)):
@@ -333,7 +333,7 @@ class StorageProvider(Provider):
                     "storage_ep_register_failed",
                     entry_point=ep.name,
                     provider=candidate.__name__,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
 
     async def _health_check_driver(self, driver: BlobStoreProtocol, name: str) -> None:
@@ -386,7 +386,7 @@ class StorageProvider(Provider):
         elif hasattr(self, "_driver") and hasattr(self._driver, "exists"):
             try:
                 await self._driver.exists("_health_check")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — exception boundary: classify and raise a typed error
                 raise RuntimeError("Storage startup health check failed") from e
 
     async def shutdown(self) -> None:
@@ -401,7 +401,9 @@ class StorageProvider(Provider):
                         else:
                             close()
                     except Exception as e:  # noqa: BLE001 — one driver's close failure must not skip closing the rest
-                        logger.warning("storage_shutdown_error", error=str(e))
+                        logger.warning(
+                            "storage_shutdown_error", error_type=type(e).__name__
+                        )
         elif hasattr(self, "_driver") and hasattr(self._driver, "close"):
             try:
                 close = self._driver.close
@@ -410,7 +412,7 @@ class StorageProvider(Provider):
                 else:
                     close()
             except Exception as e:  # noqa: BLE001 — best-effort shutdown
-                logger.warning("storage_shutdown_error", error=str(e))
+                logger.warning("storage_shutdown_error", error_type=type(e).__name__)
 
     async def health_check(self, timeout: float = 5.0) -> HealthCheckResult:
         """Health check for storage."""

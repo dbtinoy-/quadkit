@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from quadkit.logging import get_logger
 from quadkit.primitives import clock as ambient_clock
@@ -102,7 +102,7 @@ class DatabaseHealthChecker:
                     logger.debug(
                         "Engine dispose failed during health check fallback: %s",
                         e,
-                        exc_info=True,
+                        error_type=type(first_exc).__name__,
                     )
 
                 try:
@@ -135,7 +135,7 @@ class DatabaseHealthChecker:
             status = "critical"
             message = f"Database connection timeout after {timeout}s"
         except Exception as e:  # noqa: BLE001 — health checks must never raise; any failure is a critical status
-            logger.exception("Database health check failed")
+            logger.error("Database health check failed", error_type=type(e).__name__)
             status = "critical"
             message = f"Database connection failed: {e!s}"
         finally:
@@ -146,7 +146,7 @@ class DatabaseHealthChecker:
 
         return HealthStatus(
             component=component,
-            status=status,  # type: ignore[arg-type]
+            status=cast("Any", status),
             message=message,
             timestamp=self._get_datetime(),
             details={"response_time": response_time, "timeout": timeout},
@@ -196,12 +196,12 @@ class DatabaseHealthChecker:
             AttributeError,
         ) as e:
             # Log full traceback for diagnostics then return critical status
-            logger.exception("Connection pool health check failed")
+            logger.error("Connection pool health check failed")
             details = {"error": str(e)}
 
         return HealthStatus(
             component=component,
-            status=status,  # type: ignore[arg-type]
+            status=cast("Any", status),
             message=message,
             timestamp=self._get_datetime(),
             details=details,
@@ -242,7 +242,7 @@ class DatabaseHealthChecker:
                 health_checks.append(
                     HealthStatus(
                         component="query_performance",
-                        status=status,  # type: ignore[arg-type]
+                        status=cast("Any", status),
                         message=message,
                         timestamp=self._get_datetime(),
                         details={
@@ -279,7 +279,7 @@ class DatabaseHealthChecker:
                 health_checks.append(
                     HealthStatus(
                         component="transaction_performance",
-                        status=status,  # type: ignore[arg-type]
+                        status=cast("Any", status),
                         message=message,
                         timestamp=self._get_datetime(),
                         details={

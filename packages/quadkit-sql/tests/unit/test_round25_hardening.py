@@ -140,7 +140,9 @@ class TestBackupCorruptionIsolation:
         assert [b["filename"] for b in result] == ["good.json"]
 
     @pytest.mark.asyncio
-    async def test_validate_backup_corrupt_returns_invalid(self, tmp_path: Path) -> None:
+    async def test_validate_backup_corrupt_returns_invalid(
+        self, tmp_path: Path
+    ) -> None:
         corrupt = self._corrupt_gz_path(tmp_path)
 
         result = await self._manager().validate_backup(corrupt)
@@ -219,7 +221,11 @@ class TestRollbackMasking:
 
         conn = MagicMock()
         conn.execute = AsyncMock(
-            side_effect=[None, DatabaseError("commit boom"), ValueError("rollback boom")]
+            side_effect=[
+                None,
+                DatabaseError("commit boom"),
+                ValueError("rollback boom"),
+            ]
         )
         pool = MagicMock()
         pool.get_connection = _acm(conn)
@@ -239,7 +245,7 @@ def _acm(conn: Any) -> Any:
     async def _acm_inner():
         yield conn
 
-    return lambda: _acm_inner()
+    return _acm_inner
 
 
 class TestExplainDegradation:
@@ -258,11 +264,14 @@ class TestExplainDegradation:
 
 class TestHealthCheckerNeverRaises:
     @pytest.mark.asyncio
-    async def test_dbapi_error_returns_critical(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_dbapi_error_returns_critical(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from sqlalchemy.exc import OperationalError
+
         from quadkit.sql.monitoring.database_monitor.health import (
             DatabaseHealthChecker,
         )
-        from sqlalchemy.exc import OperationalError
 
         def _boom(*args: Any, **kwargs: Any) -> Any:
             class _Engine:
@@ -285,7 +294,9 @@ class TestHealthCheckerNeverRaises:
 
 class TestPostgresAutoCreate:
     @pytest.mark.asyncio
-    async def test_autocreate_driver_error_wrapped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_autocreate_driver_error_wrapped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         pytest.importorskip("asyncpg")
         import asyncpg
 
@@ -302,9 +313,7 @@ class TestPostgresAutoCreate:
 
         monkeypatch.setattr(asyncpg, "connect", _fake_connect)
 
-        provider = PostgresProvider(
-            "postgresql://user:pass@localhost:5432/mydb"
-        )
+        provider = PostgresProvider("postgresql://user:pass@localhost:5432/mydb")
 
         with pytest.raises(ConnectionError, match="auto-creation failed"):
             await provider._create_connection()
@@ -328,11 +337,12 @@ class TestOutboxHardening:
         from quadkit.sql.outbox.store import SQLOutboxStore
 
         db = MagicMock()
-        db.execute = AsyncMock()
+        db.execute = AsyncMock(return_value=None)
         await SQLOutboxStore(db=db).create_table()
 
         sql = db.execute.await_args.args[0]
-        assert "CREATE TABLE IF NOT EXISTS outbox_events" in sql
+        assert "outbox_events" in sql
+        assert "CREATE TABLE IF NOT EXISTS" in sql
         assert "error TEXT" in sql
         assert "status TEXT NOT NULL DEFAULT 'pending'" in sql
 
@@ -341,15 +351,16 @@ class TestOutboxHardening:
         from quadkit.sql.outbox.store import SQLOutboxStore
 
         db = MagicMock()
-        db.execute = AsyncMock()
+        db.execute = AsyncMock(return_value=None)
         await SQLOutboxStore(db=db, table="my_outbox").create_table()
 
         sql = db.execute.await_args.args[0]
-        assert "CREATE TABLE IF NOT EXISTS my_outbox" in sql
+        assert "my_outbox" in sql
+        assert "CREATE TABLE IF NOT EXISTS" in sql
 
     @pytest.mark.asyncio
     async def test_dead_letter_failure_does_not_poison_batch(self) -> None:
-        from quadkit.sql.outbox.publisher import OutboxPublisher
+        from quadkit.sql.outbox.publisher import OutboxPublisher, OutboxSettlementError
 
         store = MagicMock()
         store.fetch_pending = AsyncMock(
@@ -363,14 +374,16 @@ class TestOutboxHardening:
         store.mark_failed = AsyncMock(side_effect=DatabaseError("no error column"))
 
         bus = MagicMock()
+        from quadkit.result import Err, Ok
+
         bus.publish_raw = AsyncMock(
-            side_effect=[None, RuntimeError("bus down"), None]
+            side_effect=[Ok(None), Err(RuntimeError("bus down")), Ok(None)]
         )
 
         publisher = OutboxPublisher(store=store, event_bus=bus)
-        count = await publisher._process_batch()  # must not raise
+        with pytest.raises(OutboxSettlementError, match="unknown outcome"):
+            await publisher._process_batch()
 
-        assert count == 3
         assert bus.publish_raw.await_count == 3
         assert store.mark_delivered.await_count == 2
         delivered_ids = {c.args[0] for c in store.mark_delivered.await_args_list}

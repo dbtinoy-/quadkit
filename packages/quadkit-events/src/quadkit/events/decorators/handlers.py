@@ -34,6 +34,7 @@ from typing import (
     Any,
     ParamSpec,
     TypeVar,
+    cast,
 )
 
 from quadkit.contracts.domain import DomainEvent
@@ -104,7 +105,7 @@ def set_handler_info(handler: Callable, info: HandlerInfo) -> None:
         info: The HandlerInfo to attach.
     """
     # Attach metadata to handler (using private attribute for internal use)
-    handler._handler_info = info  # type: ignore[attr-defined]
+    cast("Any", handler)._handler_info = info
 
 
 def get_all_handlers(handler_type: str | None = None) -> list[HandlerInfo]:

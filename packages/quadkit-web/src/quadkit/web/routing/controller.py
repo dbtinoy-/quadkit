@@ -8,7 +8,7 @@ from typing import Any, Generic, TypeVar
 from quadkit.contracts.exceptions.domain import DomainError
 from quadkit.contracts.web.protocols import CRUDServiceProtocol
 from quadkit.logging import get_logger
-from quadkit.result import Ok, Result
+from quadkit.result import Err, Ok, Result
 from quadkit.web.exceptions import (
     NotFoundError,
 )
@@ -87,7 +87,7 @@ class GenericController(Controller, Generic[T]):
         """
         result = await self.service.list_items(limit=limit, offset=offset, **filters)
         if not result.is_ok():
-            return result  # type: ignore[return-value]
+            return Err(result.unwrap_err())
         items = result.unwrap()
         return Ok(
             {
@@ -103,7 +103,7 @@ class GenericController(Controller, Generic[T]):
         """Get single item by ID."""
         result = await self.service.get(item_id)
         if not result.is_ok():
-            return result  # type: ignore[return-value]
+            return Err(result.unwrap_err())
         item = result.unwrap()
         if not item:
             raise NotFoundError(f"{self.resource_name.title()} not found")
@@ -124,7 +124,7 @@ class GenericController(Controller, Generic[T]):
         """Update existing item."""
         result = await self.service.update(item_id, data)
         if not result.is_ok():
-            return result  # type: ignore[return-value]
+            return Err(result.unwrap_err())
         item = result.unwrap()
         if not item:
             raise NotFoundError(f"{self.resource_name.title()} not found")

@@ -12,6 +12,11 @@ from quadkit.primitives import clock as ambient_clock
 from quadkit.serialization import dumps, loads
 
 
+def _validate_ttl(ttl: int | None) -> None:
+    if ttl is not None and (type(ttl) is not int or not 0 < ttl <= 2_147_483_647):
+        raise ValueError("ttl must be None or a positive integer up to 2147483647")
+
+
 class MemoryStateStore(StateStoreProtocol):
     """In-memory state store with optional LRU eviction.
 
@@ -30,6 +35,8 @@ class MemoryStateStore(StateStoreProtocol):
                 store is full and a new key is written the least-recently-used
                 entry is evicted first.  ``None`` (default) disables eviction.
         """
+        if max_size is not None and (type(max_size) is not int or max_size < 1):
+            raise ValueError("max_size must be a positive integer or None")
         self.max_size = max_size
         #: Entries dropped to make room for new ones. Expired entries that
         #: happen to be reaped during a write are not evictions — they were
@@ -62,7 +69,7 @@ class MemoryStateStore(StateStoreProtocol):
         expired = [
             k
             for k, v in self._data.items()
-            if v.get("expires_at") is not None and now > v["expires_at"]
+            if v.get("expires_at") is not None and now >= v["expires_at"]
         ]
         for k in expired:
             del self._data[k]
@@ -74,7 +81,7 @@ class MemoryStateStore(StateStoreProtocol):
 
         entry = self._data[key]
         now = ambient_clock.timestamp()
-        if entry.get("expires_at") is not None and now > entry["expires_at"]:
+        if entry.get("expires_at") is not None and now >= entry["expires_at"]:
             del self._data[key]
             return None
 
@@ -84,10 +91,11 @@ class MemoryStateStore(StateStoreProtocol):
 
         return self._deserialize_value(entry["value"])
 
-    async def set(self, key: str, value: Any, ttl: int | None = None) -> bool:  # type: ignore[override]
+    async def set(self, key: str, value: Any, ttl: int | None = None) -> None:
         """Set a value with optional TTL, evicting the LRU entry if at capacity."""
+        _validate_ttl(ttl)
         now = ambient_clock.timestamp()
-        expires_at = now + ttl if ttl else None
+        expires_at = now + ttl if ttl is not None else None
         serialized_value = self._serialize_value(value)
 
         if key in self._data:
@@ -106,13 +114,13 @@ class MemoryStateStore(StateStoreProtocol):
 
             self._data[key] = {"value": serialized_value, "expires_at": expires_at}
 
-        return True
-
     async def delete(self, key: str) -> bool:
         """Delete a value by key."""
-        existed = key in self._data
-        self._data.pop(key, None)
-        return existed
+        entry = self._data.pop(key, None)
+        if entry is None:
+            return False
+        expires_at = entry.get("expires_at")
+        return expires_at is None or ambient_clock.timestamp() < expires_at
 
     async def exists(self, key: str) -> bool:
         """Check if a key exists and has not expired."""
@@ -120,19 +128,22 @@ class MemoryStateStore(StateStoreProtocol):
             return False
         entry = self._data[key]
         now = ambient_clock.timestamp()
-        if entry.get("expires_at") is not None and now > entry["expires_at"]:
+        if entry.get("expires_at") is not None and now >= entry["expires_at"]:
             del self._data[key]
             return False
         return True
 
     async def expire(self, key: str, ttl: int) -> bool:
         """Set a new expiration on an existing, non-expired key."""
+        _validate_ttl(ttl)
+        if ttl is None:
+            raise ValueError("ttl must be a positive integer")
         entry = self._data.get(key)
         if entry is None:
             return False
         now = ambient_clock.timestamp()
         expires_at = entry.get("expires_at")
-        if expires_at is not None and now > expires_at:
+        if expires_at is not None and now >= expires_at:
             del self._data[key]
             return False
         entry["expires_at"] = now + ttl
@@ -149,7 +160,7 @@ class MemoryStateStore(StateStoreProtocol):
         expires_at = entry.get("expires_at")
         if expires_at is None:
             return -1
-        if now > expires_at:
+        if now >= expires_at:
             del self._data[key]
             return -2
         return max(0, int(expires_at - now))
@@ -160,6 +171,7 @@ class MemoryStateStore(StateStoreProtocol):
 
     async def set_many(self, items: dict[str, Any], ttl: int | None = None) -> None:
         """Persist several key-value pairs in one call."""
+        _validate_ttl(ttl)
         for key, value in items.items():
             await self.set(key, value, ttl)
 
@@ -172,7 +184,7 @@ class MemoryStateStore(StateStoreProtocol):
         result = {}
         for key in keys:
             value = await self.get(key)
-            if value is not None:
+            if value is not None or await self.exists(key):
                 result[key] = value
         return result
 

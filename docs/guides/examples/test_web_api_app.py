@@ -42,5 +42,5 @@ async def test_model_body_validation_errors_are_422():
         response.assert_status(422)
         # RFC 7807 problem body with one entry per invalid field
         errors = response.json["errors"]
-        assert errors[0]["field"] == "payload.title"
+        assert errors[0]["field"] == "title"
         assert errors[0]["code"] == "missing"

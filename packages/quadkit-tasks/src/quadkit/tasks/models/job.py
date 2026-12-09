@@ -102,7 +102,7 @@ class JobProtocol:
         priority: Execution priority (higher = more important)
         max_retries: Maximum retry attempts on failure
         timeout: Execution timeout in seconds
-        depends_on: List of job IDs this job depends on
+        depends_on: Dependency metadata; built-in workers do not enforce ordering
         status: Current job status
         created_at: Timestamp when job was created
         started_at: Timestamp when job started executing
@@ -227,6 +227,8 @@ class JobProtocol:
             "timeout": self.timeout,
             "depends_on": self.depends_on,
             "idempotency_key": self.idempotency_key,
+            "correlation_id": self.correlation_id,
+            "causation_id": self.causation_id,
             "status": self.status.value,
             "created_at": self.created_at,
             "started_at": self.started_at,

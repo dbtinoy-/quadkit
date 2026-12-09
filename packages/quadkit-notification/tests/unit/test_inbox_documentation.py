@@ -18,7 +18,10 @@ import pytest
 )
 async def test_inbox_example_runs(filename: str, heading: str) -> None:
     docs = Path(__file__).resolve().parents[2] / "docs"
-    text = (docs / filename).read_text(encoding="utf-8")
+    path = docs / filename
+    if not path.is_file():
+        pytest.skip("package documentation is not included in this export")
+    text = path.read_text(encoding="utf-8")
     section = text.split(heading, 1)[1].split("\n## ", 1)[0]
     code = section.split("```python\n", 1)[1].split("```", 1)[0]
     namespace: dict[str, object] = {}

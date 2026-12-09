@@ -118,7 +118,7 @@ class RetryMiddleware(AbstractMiddleware[Message, Any]):
                         self._on_retry(message, e, attempt + 1)
                     except (RuntimeError, ValueError, TypeError, AttributeError):
                         with contextlib.suppress(OSError, ValueError, TypeError):
-                            logger.exception("on_retry callback failed")
+                            logger.error("on_retry callback failed")
         # Should not reach here, but just in case
         if last_exception:
             raise last_exception

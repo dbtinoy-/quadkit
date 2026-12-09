@@ -25,7 +25,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import pkgutil
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.logging import get_logger
 
@@ -117,7 +117,7 @@ def register_discovered_types(
 
         if schema_registry is not None:
             try:
-                schema_registry.register(cls)  # type: ignore[attr-defined]
+                cast("Any", schema_registry).register(cls)
                 logger.debug("Registered event type %s with schema registry", name)
             except (ValueError, AttributeError) as exc:
                 logger.warning(

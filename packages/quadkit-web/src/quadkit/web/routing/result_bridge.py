@@ -251,6 +251,10 @@ class ResultResponseMapper:
                 if serialized:
                     pd = dataclasses.replace(pd, errors=serialized)
         else:
+            # Reached when ``error`` is a domain value rather than an
+            # Exception — there is no traceback or driver text to leak, only
+            # the domain's own message.
+            # response-disclosure: domain error value, not a caught exception
             pd = ProblemDetail(status=status, detail=str(error))
 
         return JSONResponse(

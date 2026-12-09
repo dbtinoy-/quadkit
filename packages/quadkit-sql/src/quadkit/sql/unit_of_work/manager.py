@@ -61,7 +61,7 @@ class SimpleTransactionManager:
                 DatabaseConnectionError,
                 DatabaseTimeoutError,
             ):
-                logger.exception("Transaction failed")
+                logger.error("Transaction failed")
                 # Attempt rollback and log if rollback itself fails
                 try:
                     await conn.execute("ROLLBACK")
@@ -70,7 +70,7 @@ class SimpleTransactionManager:
                         logger.debug(
                             "Rollback failed during transaction: %s",
                             rollback_exc,
-                            exc_info=True,
+                            error_type=type(rollback_exc).__name__,
                         )
                 raise
             finally:

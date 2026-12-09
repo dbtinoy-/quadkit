@@ -45,7 +45,7 @@ class PostgresQueries(str, Enum):
                event_data, metadata, stream_id, stream_version, timestamp
         FROM {table}
         WHERE global_sequence > $1
-          AND ABS(HASHTEXT(stream_id)) % $3 = $4
+          AND ABS(HASHTEXT(stream_id)::bigint) % $3 = $4
         ORDER BY global_sequence ASC
         LIMIT $2
     """

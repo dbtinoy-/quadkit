@@ -27,6 +27,20 @@ uv add "quadkit-sql[mysql]"
 uv add "quadkit-sql[sqlite]"
 ```
 
+## Safety & behavior notes
+
+`quadkit-sql` has powerful data-access primitives. Use them with explicit scoping and trusted-SQL boundaries.
+
+- **Scoping is not automatic security:** tenant/RLS filters help, but they are not a substitute for independently reviewed authorization and database-enforced controls.
+- **Raw SQL escape hatches are trusted:** `RawSpecification` and `RawSQL` require `trusted=True`; `SessionExecutor`/`SessionmakerExecutor` require `trusted=True` (or trusted `RawSQL`). Never build raw SQL fragments from untrusted input.
+- **Caching is scope-sensitive:** `CachedRepository` requires `scope_key` or explicit `allow_unscoped=True`; scope identity is part of cache keys.
+- **Read/write semantics matter:** repository methods may raise typed errors, apply tenant/RLS/soft-delete predicates, or have backend-specific behavior. Review method contracts before using in protected paths.
+
+SQL behavior varies by provider and transaction scope. Validate driver
+semantics, migrations, concurrency and recovery against the actual deployment;
+a successful unit test or a configured provider does not establish durability
+or authorization.
+
 ## Generated health checks are unfinished probes
 
 The SQL-owned `health` generator emits a `quadkit.monitor.health.HealthCheck`
@@ -55,20 +69,19 @@ text into the failure result. Caller cancellation propagates. The caller owns
 provider/application lifecycle; this callback neither reads database URLs nor
 creates a replacement provider. It does **not** verify migration state.
 
-**Explicit runner integration (local CLI0.0.50 source):** from an importable
-application project, run `quadkit system health --app my_api.app:app --check
+**Explicit runner integration:** from an importable application project,
+run `quadkit system health --app my_api.app:app --check
 sql:database_connection --strict` (as one shell command). The CLI starts the
 selected fresh Application, passes its container to this async callback and stops
 it afterwards. Normal provider boot may have side effects; use an approved
-environment. This path is demonstrated with flat/modular generated anonymous-
-action applications and local SQLite, not installed wheels or every backend.
-It does not register generated custom probe classes or verify migrations. Other
-CLI health contributions still need their own canonical-contract evidence.
+environment. It does not register generated custom probe classes or verify
+migrations. Probe coverage status for maintainers lives in
+`docs/OPERATIONS.md` (monorepo only — package docs are not published).
 
 ## Quick Start
 
 ```python
-from quadkit import Application, StandardModule
+from quadkit import Application
 from quadkit.di.module import Module, module
 from quadkit.sql import DatabaseModule
 from quadkit.sql.config import DatabaseConfig

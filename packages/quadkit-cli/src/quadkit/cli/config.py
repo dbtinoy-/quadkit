@@ -7,7 +7,7 @@ from typing import ClassVar
 try:
     import tomllib
 except ImportError:
-    import tomli as tomllib  # type: ignore[no-redef]
+    import tomli as tomllib  # type: ignore[no-redef]  # conditional import: the stdlib/fallback branch of the same module
 
 from quadkit.cli import constants as cli_const
 from quadkit.config import BaseConfig
@@ -35,9 +35,15 @@ class ConfigManager:
         if not cls.config_path.exists():
             return CLIConfig()
 
-        with open(cls.config_path, "rb") as f:
-            data = tomllib.load(f)
-            return CLIConfig(**data.get("cli", {}))
+        try:
+            with open(cls.config_path, "rb") as f:
+                data = tomllib.load(f)
+        except tomllib.TOMLDecodeError as e:
+            raise ValueError(
+                f"Malformed CLI config at {cls.config_path}: {e}. "
+                "Fix the file or delete it to fall back to defaults."
+            ) from e
+        return CLIConfig(**data.get("cli", {}))
 
     @classmethod
     def save(cls, config: CLIConfig) -> None:
@@ -53,7 +59,7 @@ class ConfigManager:
         try:
             import tomllib
         except ImportError:
-            import tomli as tomllib  # type: ignore[no-redef]
+            import tomli as tomllib  # type: ignore[no-redef]  # conditional import: the stdlib/fallback branch of the same module
 
         existing_data: dict[str, object] = {}
         if cls.config_path.exists():
@@ -86,7 +92,7 @@ class ConfigManager:
                 tomli_w.dump(existing_data, f)
         except ImportError:
             # Fallback: manual TOML serialization
-            with open(cls.config_path, "w") as f:
+            with open(cls.config_path, "w", encoding="utf-8") as f:
                 for section_name, section_data in existing_data.items():
                     if isinstance(section_data, dict):
                         f.write(f"[{section_name}]\n")

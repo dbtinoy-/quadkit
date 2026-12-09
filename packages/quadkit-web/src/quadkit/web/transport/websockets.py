@@ -17,8 +17,8 @@ class WebSocket:
     async def accept(self, subprotocol: str | None = None) -> None:
         await self._starlette.accept(subprotocol=subprotocol)
 
-    async def close(self, code: int = 1000) -> None:
-        await self._starlette.close(code=code)
+    async def close(self, code: int = 1000, reason: str | None = None) -> None:
+        await self._starlette.close(code=code, reason=reason)
 
     async def receive_text(self) -> str:
         return await self._starlette.receive_text()

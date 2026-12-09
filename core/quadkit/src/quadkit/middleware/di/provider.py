@@ -92,7 +92,7 @@ class MiddlewareProvider(Provider):
                     "middleware_ep_load_failed",
                     entry_point=ep.name,
                     group=_EP_GROUP,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
                 continue
 
@@ -116,7 +116,7 @@ class MiddlewareProvider(Provider):
                     "middleware_ep_register_failed",
                     entry_point=ep.name,
                     provider=candidate.__name__,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
 
     async def boot(self, container: BootContainerProtocol) -> None:

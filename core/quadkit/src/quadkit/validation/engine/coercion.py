@@ -11,7 +11,7 @@ import dataclasses
 import datetime as dt
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Literal, Union, get_args
+from typing import Any, Literal, Union, cast, get_args
 from uuid import UUID
 
 # Common truthy/falsy string representations
@@ -98,7 +98,7 @@ def _coerce_dict_value(v: Any, candidates: list[type]) -> Any:
     best_result: Any = v
     for model_type in candidates:
         try:
-            result = model_type.model_validate(v)  # type: ignore[attr-defined]
+            result = cast("Any", model_type).model_validate(v)
         except Exception:  # noqa: S112
             continue
         # Score by field overlap (higher = more specific match)

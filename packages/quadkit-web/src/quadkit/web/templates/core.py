@@ -22,9 +22,9 @@ logger = get_logger(__name__)
 try:
     from jinja2 import Environment, FileSystemLoader, select_autoescape
 except ImportError:
-    Environment = None  # type: ignore[assignment, misc]
-    FileSystemLoader = None  # type: ignore[assignment, misc]
-    select_autoescape = None  # type: ignore[assignment]
+    Environment = None  # type: ignore[misc, assignment]  # optional jinja2 fallback
+    FileSystemLoader = None  # type: ignore[misc, assignment]  # optional jinja2 fallback
+    select_autoescape = None  # type: ignore[assignment]  # optional jinja2 fallback
 
 
 class Jinja2Templates:

@@ -49,10 +49,10 @@ class ApprovalStep:
         name: Unique step identifier within the chain.
         approver: Sync or async callable that performs the approval check.
             Must return ``True`` (approved) or ``False`` (rejected).  A
-            callable that raises counts as rejected (fail-closed).
+            callable that raises or returns a non-boolean counts as rejected.
         condition: Optional sync or async callable evaluated before
             *approver*.  When it returns ``False`` the step is skipped;
-            when it raises the step still runs (fail-closed).  When
+            when it raises or returns a non-boolean the step still runs. When
             ``None`` the step always runs.
         metadata: Arbitrary key-value pairs propagated to notifications
             and audit logs.

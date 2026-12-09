@@ -14,12 +14,15 @@ from typing import TYPE_CHECKING, Any
 import uuid
 
 from quadkit.contracts.data.identifiers import table as _sql_table
-from quadkit.logging import get_logger, safe_error_type
-from quadkit.result import Ok, Result
-from quadkit.serialization import dumps, loads
+from quadkit.logging import get_logger
+from quadkit.result import Err, Ok, Result
+from quadkit.serialization import dumps_str, loads
 from quadkit.tasks.config import PostgresTaskConfig
+from quadkit.tasks.constants import DEFAULT_MAX_PAYLOAD_BYTES
+from quadkit.tasks.exceptions import TaskValidationError
 from quadkit.tasks.hooks import TaskEnqueuedHook
 from quadkit.tasks.models.job import JobProtocol
+from quadkit.tasks.payload import validate_payload_size
 
 if TYPE_CHECKING:
     from quadkit.contracts.core import HookRegistryProtocol
@@ -52,10 +55,16 @@ class PostgresTaskQueue:
             ``RuntimeError`` at runtime.
     """
 
+    # Class-level default so an instance built without ``__init__``
+    # still carries a bound.
+    max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES
+
     def __init__(
         self,
         config: PostgresTaskConfig | dict[str, Any] | None = None,
         provider: DatabaseProviderProtocol | None = None,
+        *,
+        max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES,
     ):
         if isinstance(config, dict):
             config = PostgresTaskConfig(**config)
@@ -65,12 +74,26 @@ class PostgresTaskQueue:
         self.config = config
         self._provider = provider
         self._hooks: HookRegistryProtocol | None = None
+        self.max_payload_bytes = max_payload_bytes
         # Validate and quote the table name once; ``_sql_table`` is LRU-cached
         # so repeated calls with the same name return the same object.
         # ``Table.__str__()`` yields a dialect-quoted identifier safe for SQL
         # f-string interpolation (e.g. ``"tasks"`` not bare ``tasks``).
         self._table = _sql_table(config.table)
         self._table_ensured = False
+        self._worker_id = f"queue-{uuid.uuid4().hex}"
+
+    async def _execute(self, sql: str, params: list[Any] | None = None) -> Any:
+        """Execute provider-owned SQL and reject failed result objects."""
+        if self._provider is None:
+            raise RuntimeError(
+                "DatabaseProviderProtocol is required. "
+                "Pass provider to PostgresTaskQueue constructor."
+            )
+        result = await self._provider.execute(sql, params)
+        if not result.success:
+            raise RuntimeError("PostgreSQL task queue operation failed")
+        return result
 
     async def _ensure_table(self) -> None:
         """Create the queue table if it does not exist (idempotent).
@@ -88,24 +111,35 @@ class PostgresTaskQueue:
                 "Pass provider to PostgresTaskQueue constructor."
             )
         table = self._table
-        async with self._provider.scoped_context():
-            conn = await self._provider.get_scoped_connection()
-            await conn.execute(
-                f"""
-                CREATE TABLE IF NOT EXISTS {table} (
-                    id TEXT PRIMARY KEY,
-                    payload JSONB NOT NULL,
-                    priority INTEGER NOT NULL DEFAULT 0,
-                    status TEXT NOT NULL DEFAULT 'pending',
-                    available_at TIMESTAMP NOT NULL DEFAULT NOW(),
-                    enqueued_at TIMESTAMP NOT NULL DEFAULT NOW(),
-                    locked_at TIMESTAMP,
-                    locked_by TEXT,
-                    attempts INTEGER NOT NULL DEFAULT 0
-                )
-                """  # noqa: S608 -- dialect-quoted Table identifier from validated config
+        await self._execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS {table} (
+                id TEXT PRIMARY KEY,
+                payload JSONB NOT NULL,
+                priority INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'pending',
+                available_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                enqueued_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                locked_at TIMESTAMP,
+                locked_by TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0
             )
+            """  # noqa: S608 -- dialect-quoted Table identifier from validated config
+        )
         self._table_ensured = True
+
+    @property
+    def has_provider(self) -> bool:
+        """Whether a database provider has been injected."""
+        return self._provider is not None
+
+    def set_provider(self, provider: DatabaseProviderProtocol) -> None:
+        """Attach the SQL provider during task-provider boot wiring."""
+        if self._table_ensured:
+            raise RuntimeError("Cannot replace a provider after queue initialization")
+        if self._provider is not None and self._provider is not provider:
+            raise RuntimeError("PostgreSQL task queue already has a different provider")
+        self._provider = provider
 
     def set_hook_registry(self, hooks: HookRegistryProtocol | None) -> None:
         """Attach an optional hook registry after provider boot wiring."""
@@ -136,15 +170,13 @@ class PostgresTaskQueue:
         task_id = str(uuid.uuid4())
         table = self._table
 
-        async with self._provider.scoped_context():
-            conn = await self._provider.get_scoped_connection()
-            await conn.execute(
-                f"""
-                INSERT INTO {table} (id, payload, priority)
-                VALUES ($1, $2::jsonb, $3)
-                """,  # noqa: S608 -- dialect-quoted Table identifier from validated config
-                [task_id, dumps(payload), priority],
-            )
+        await self._execute(
+            f"""
+            INSERT INTO {table} (id, payload, priority)
+            VALUES ($1, $2::jsonb, $3)
+            """,  # noqa: S608 -- dialect-quoted Table identifier from validated config
+            [task_id, dumps_str(payload), priority],
+        )
 
         logger.debug("task.enqueued")
         return task_id
@@ -163,37 +195,36 @@ class PostgresTaskQueue:
         await self._ensure_table()
         table = self._table
 
-        async with self._provider.scoped_context():
-            conn = await self._provider.get_scoped_connection()
-
-            # Note: DatabaseProviderProtocol doesn't support FOR UPDATE SKIP LOCKED
-            # directly. This is a limitation that requires future enhancement.
-            result = await conn.execute(
-                f"""
-                WITH candidate AS (
-                    SELECT id FROM {table}
-                    WHERE status = 'pending' AND available_at <= NOW()
-                    ORDER BY priority DESC, enqueued_at ASC
-                    LIMIT 1
-                )
-                UPDATE {table} t
-                SET status = 'in_progress', locked_at = NOW(), attempts = attempts + 1
-                FROM candidate
-                WHERE t.id = candidate.id
-                RETURNING t.id, t.payload, t.priority
-                """,  # noqa: S608 -- dialect-quoted Table identifier from validated config
+        result = await self._execute(
+            f"""
+            WITH candidate AS (
+                SELECT id FROM {table}
+                WHERE status = 'pending' AND available_at <= NOW()
+                ORDER BY priority DESC, enqueued_at ASC
+                FOR UPDATE SKIP LOCKED
+                LIMIT 1
             )
+            UPDATE {table} t
+            SET status = 'in_progress', locked_at = NOW(), locked_by = $1,
+                attempts = attempts + 1
+            FROM candidate
+            WHERE t.id = candidate.id AND t.status = 'pending'
+            RETURNING t.id, t.payload, t.priority
+            """,  # noqa: S608 -- dialect-quoted Table identifier from validated config
+            [self._worker_id],
+        )
+        if not result.rows:
+            return None
 
-            rows = result.rows if hasattr(result, "rows") else []
-            if not rows:
-                return None
-
-            row = rows[0]
-            return {
-                "id": str(row["id"]),
-                "payload": loads(row["payload"]),
-                "priority": row["priority"],
-            }
+        row = result.rows[0]
+        payload = row["payload"]
+        if isinstance(payload, (bytes, str)):
+            payload = loads(payload)
+        return {
+            "id": str(row["id"]),
+            "payload": payload,
+            "priority": row["priority"],
+        }
 
     async def _ack(self, job_id: str) -> None:
         """Acknowledge a task as completed: delete it from the table."""
@@ -205,12 +236,10 @@ class PostgresTaskQueue:
 
         table = self._table
 
-        async with self._provider.scoped_context():
-            conn = await self._provider.get_scoped_connection()
-            await conn.execute(
-                f"DELETE FROM {table} WHERE id = $1",  # noqa: S608 -- dialect-quoted Table identifier from validated config
-                [job_id],
-            )
+        await self._execute(
+            f"DELETE FROM {table} WHERE id = $1",  # noqa: S608 -- dialect-quoted Table identifier from validated config
+            [job_id],
+        )
 
         logger.debug("task.acknowledged")
 
@@ -233,37 +262,34 @@ class PostgresTaskQueue:
         table = self._table
 
         if not requeue:
-            async with self._provider.scoped_context():
-                conn = await self._provider.get_scoped_connection()
-                await conn.execute(
-                    f"""
-                    UPDATE {table}
-                    SET status = 'failed', locked_by = NULL, locked_at = NULL
-                    WHERE id = $1
-                    """,  # noqa: S608 -- dialect-quoted Table identifier from validated config
-                    [job_id],
-                )
+            await self._execute(
+                f"""
+                UPDATE {table}
+                SET status = 'failed', locked_by = NULL, locked_at = NULL
+                WHERE id = $1
+                """,  # noqa: S608 -- dialect-quoted Table identifier from validated config
+                [job_id],
+            )
             logger.debug("task.nacked", requeued=False)
             return
 
-        async with self._provider.scoped_context():
-            conn = await self._provider.get_scoped_connection()
-            await conn.execute(
-                f"""
-                UPDATE {table}
-                SET status = 'pending', available_at = NOW() + $2 * INTERVAL '1 second', locked_by = NULL, locked_at = NULL
-                WHERE id = $1
-                """,  # noqa: S608 -- dialect-quoted Table identifier from validated config
-                [job_id, delay_seconds],
-            )
+        await self._execute(
+            f"""
+            UPDATE {table}
+            SET status = 'pending', available_at = NOW() + $2 * INTERVAL '1 second',
+                locked_by = NULL, locked_at = NULL
+            WHERE id = $1
+            """,  # noqa: S608 -- dialect-quoted Table identifier from validated config
+            [job_id, delay_seconds],
+        )
 
         logger.debug("task.nacked", requeued=True, delay_seconds=delay_seconds)
 
     async def requeue_stalled(self, visibility_timeout_seconds: int = 60) -> int:
         """Requeue tasks that have been in_progress beyond visibility timeout.
 
-        Moves tasks with attempts > max_attempts to 'failed', and requeues others
-        by setting them to 'pending' and making them available immediately.
+        Tasks at or above ``max_attempts`` become terminally failed; lower
+        attempt counts are returned to ``pending`` and made available now.
 
         Returns:
             Number of tasks affected (requeued + marked failed).
@@ -274,47 +300,29 @@ class PostgresTaskQueue:
                 "Pass provider to PostgresTaskQueue constructor."
             )
 
+        if visibility_timeout_seconds < 0:
+            raise ValueError("visibility_timeout_seconds must be non-negative")
+
         table = self._table
-
-        async with self._provider.scoped_context():
-            conn = await self._provider.get_scoped_connection()
-
-            res_failed = await conn.execute(
-                f"""
-                UPDATE {table}
-                SET status = 'failed'
-                WHERE status = 'in_progress'
-                  AND locked_at <= NOW() - $1 * INTERVAL '1 second'
-                  AND attempts > $2
-                """,  # noqa: S608 -- dialect-quoted Table identifier from validated config
-                [visibility_timeout_seconds, self.config.max_attempts],
-            )
-
-            res_requeued = await conn.execute(
-                f"""
-                UPDATE {table}
-                SET status = 'pending', locked_by = NULL, locked_at = NULL, available_at = NOW()
-                WHERE status = 'in_progress'
-                  AND locked_at <= NOW() - $1 * INTERVAL '1 second'
-                  AND attempts <= $2
-                """,  # noqa: S608 -- dialect-quoted Table identifier from validated config
-                [visibility_timeout_seconds, self.config.max_attempts],
-            )
-
-        def _count(result: Any) -> int:
-            if hasattr(result, "row_count"):
-                row_count: int = result.row_count
-                return row_count
-            try:
-                return int(str(result).rsplit(maxsplit=1)[-1])
-            except (ValueError, IndexError) as exc:
-                logger.warning(
-                    "affected_rows_count_parse_failed",
-                    error_type=safe_error_type(exc),
-                )
-                return 0
-
-        return _count(res_failed) + _count(res_requeued)
+        result = await self._execute(
+            f"""
+            UPDATE {table}
+            SET status = CASE
+                    WHEN attempts >= $2 THEN 'failed'
+                    ELSE 'pending'
+                END,
+                locked_by = NULL,
+                locked_at = NULL,
+                available_at = CASE
+                    WHEN attempts >= $2 THEN available_at
+                    ELSE NOW()
+                END
+            WHERE status = 'in_progress'
+              AND locked_at <= NOW() - $1 * INTERVAL '1 second'
+            """,  # noqa: S608 -- dialect-quoted Table identifier from validated config
+            [visibility_timeout_seconds, self.config.max_attempts],
+        )
+        return int(result.row_count)
 
     async def get_task_count(self) -> int:
         """Return the number of pending tasks available for processing."""
@@ -326,13 +334,10 @@ class PostgresTaskQueue:
 
         table = self._table
 
-        async with self._provider.scoped_context():
-            conn = await self._provider.get_scoped_connection()
-            result = await conn.execute(
-                f"SELECT COUNT(*) FROM {table} WHERE status = 'pending' AND available_at <= NOW()",  # noqa: S608 -- dialect-quoted Table identifier from validated config
-            )
-            rows = result.rows if hasattr(result, "rows") else []
-            return int(rows[0]["count"]) if rows else 0
+        result = await self._execute(
+            f"SELECT COUNT(*) FROM {table} WHERE status = 'pending' AND available_at <= NOW()"  # noqa: S608 -- dialect-quoted Table identifier from validated config
+        )
+        return int(result.rows[0]["count"]) if result.rows else 0
 
     async def clear(self) -> None:
         """Delete all tasks from the queue table."""
@@ -344,9 +349,9 @@ class PostgresTaskQueue:
 
         table = self._table
 
-        async with self._provider.scoped_context():
-            conn = await self._provider.get_scoped_connection()
-            await conn.execute(f"DELETE FROM {table}")  # noqa: S608 -- dialect-quoted Table identifier from validated config
+        await self._execute(
+            f"DELETE FROM {table}"  # noqa: S608 -- dialect-quoted Table identifier from validated config
+        )
 
     async def get_task_status(self, job_id: str) -> str | None:
         """Return the status string for the given job ID, or None if not found."""
@@ -358,19 +363,19 @@ class PostgresTaskQueue:
 
         table = self._table
 
-        async with self._provider.scoped_context():
-            conn = await self._provider.get_scoped_connection()
-            result = await conn.execute(
-                f"SELECT status FROM {table} WHERE id = $1",  # noqa: S608 -- dialect-quoted Table identifier from validated config
-                [job_id],
-            )
-            rows = result.rows if hasattr(result, "rows") else []
-            return rows[0]["status"] if rows else None
+        result = await self._execute(
+            f"SELECT status FROM {table} WHERE id = $1",  # noqa: S608 -- dialect-quoted Table identifier from validated config
+            [job_id],
+        )
+        return result.rows[0]["status"] if result.rows else None
 
     async def close(self) -> None:
-        """Close the database provider connection."""
-        if self._provider is not None:
-            await self._provider.disconnect()
+        """Release queue-local resources without closing the injected provider.
+
+        Provider lifecycle belongs to its owner (normally the SQL DI provider),
+        which may be shared by repositories and other application services.
+        """
+        return
 
     async def enqueue(self, task: JobProtocol) -> Result[str, TaskError]:
         """Enqueue a JobProtocol object, returning Ok(task_id) or Err(TaskError) on failure.
@@ -381,6 +386,12 @@ class PostgresTaskQueue:
         Returns:
             Ok containing the job ID, or Err containing a TaskError for recoverable failures.
         """
+        # Refuse an oversized payload before it reaches the row. Postgres
+        # stores it as jsonb and re-reads it on every poll.
+        try:
+            validate_payload_size(task, self.max_payload_bytes)
+        except TaskValidationError as error:
+            return Err(error)
         task_id = await self._enqueue(task.to_dict(), priority=task.priority)
         await self._emit_action(
             "task.queued",
@@ -411,10 +422,8 @@ class PostgresTaskQueue:
         if self._provider is None:
             return False
         try:
-            async with self._provider.scoped_context():
-                conn = await self._provider.get_scoped_connection()
-                await conn.execute("SELECT 1")
-            return True
+            result = await self._execute("SELECT 1")
+            return bool(result.success)
         except Exception:  # noqa: BLE001 — best-effort health probe
             # Driver-level errors (asyncpg/psycopg connection failures, ...)
             # must report False, not propagate.

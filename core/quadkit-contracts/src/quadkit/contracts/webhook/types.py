@@ -29,7 +29,7 @@ class WebhookSubscription:
         event_types: Set of event type names to deliver. None = all events.
         active: Whether the subscription is currently active.
         description: Human-readable label for the subscription.
-        tenant_id: Optional multi-tenant scoping.
+        tenant_id: Optional tenant identifier for tenant-scoped dispatch.
         created_at: When the subscription was created.
         metadata: Arbitrary key-value context.
     """
@@ -45,13 +45,9 @@ class WebhookSubscription:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def __repr__(self) -> str:
-        return (
-            f"WebhookSubscription(subscription_id={self.subscription_id!r}, "
-            f"url={self.url!r}, secret='***', event_types={self.event_types!r}, "
-            f"active={self.active!r}, description={self.description!r}, "
-            f"tenant_id={self.tenant_id!r}, created_at={self.created_at!r}, "
-            f"metadata={self.metadata!r})"
-        )
+        # URLs, metadata (including previous secrets), and all other fields can
+        # carry application secrets or personal data. Avoid inspecting them.
+        return "WebhookSubscription(<redacted>)"
 
 
 @dataclass(frozen=True)
@@ -64,6 +60,9 @@ class WebhookEvent:
         payload: JSON-serializable event data.
         occurred_at: When the original event occurred.
         source: Originating service or module.
+        tenant_id: Optional trusted routing scope. None requests unscoped
+            dispatch unless the delivery service requires a tenant. It is
+            routing metadata, not automatically included in the sent payload.
     """
 
     event_id: str
@@ -71,6 +70,7 @@ class WebhookEvent:
     payload: dict[str, Any]
     occurred_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     source: str = ""
+    tenant_id: str | None = None
 
 
 @dataclass(frozen=True)

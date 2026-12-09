@@ -375,7 +375,7 @@ class PasswordPolicy(PasswordPolicyProtocol):
             return PasswordPolicy._DEFAULT_COMMON_PASSWORDS
 
         try:
-            with Path(file_path).open() as f:
+            with Path(file_path).open(encoding="utf-8") as f:
                 return {line.strip().lower() for line in f if line.strip()}
         except FileNotFoundError:
             return set()

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.ai.agents.exceptions import BudgetExceededError
 from quadkit.contracts.ai.agents import AgentError, AgentResponse
@@ -43,7 +43,8 @@ async def check_request_governance(
             provider=provider,
             user_id=user_id,
         )
-        if not allowed:
+        # Unwrap GovernanceDecision (dataclass) — its truthiness is always True.
+        if not getattr(allowed, "allowed", allowed):
             self._metrics.record_governance_denied(agent.name)
             logger.warning("agent_governance_denied")
             await self._publish_event(
@@ -252,8 +253,15 @@ async def execute_strategy(
     tools: list[Any],
     guard_pipeline: GuardPipelineProtocol | None,
     kwargs: dict[str, Any],
+    user_id: str | None = None,
 ) -> Result[AgentResponse, AgentError]:
-    """Execute the strategy under tracing, normalizing failures to Err."""
+    """Execute the strategy under tracing, normalizing failures to Err.
+
+    When governance is configured, the strategy receives a
+    :class:`~quadkit.ai.agents.executor.governed_llm.GovernedLLMClient`
+    so every model call is re-checked mid-loop (plan 05 §4 d2); a breach
+    surfaces here as the typed ``Err(BudgetExceededError)``.
+    """
     from quadkit.ai.agents.strategies.guard_hook import (
         ToolObservationBlockedError,
         ToolObservationGuardError,
@@ -267,13 +275,38 @@ async def execute_strategy(
         ) as span:
             strategy_history = [{"role": m.role, "content": m.content} for m in history]
 
+            llm = self._llm
+            if self._governance is not None:
+                from quadkit.ai.agents.executor.governed_llm import (
+                    GovernedLLMClient,
+                )
+
+                async def _on_denied(reason: str) -> None:
+                    self._metrics.record_governance_denied(agent.name)
+                    await self._publish_event(
+                        "AgentExecutionFailed",
+                        {
+                            "agent_name": agent.name,
+                            "error": reason,
+                            "error_type": "BudgetExceededError",
+                        },
+                    )
+
+                llm = GovernedLLMClient(
+                    self._llm,
+                    self._governance,
+                    user_id=user_id,
+                    cost_estimator=self._cost_estimator,
+                    on_denied=_on_denied,
+                )
+
             strategy_kwargs = dict(kwargs)
             strategy_kwargs.pop("tool_registry", None)  # passed explicitly below
             result = await strategy.execute(
                 message=message,
                 tools=tools,
                 history=strategy_history,
-                llm=self._llm,
+                llm=llm,
                 system_prompt=agent.system_prompt,
                 temperature=getattr(agent, "temperature", 0.7),
                 tool_registry=kwargs.get("tool_registry"),
@@ -315,6 +348,22 @@ async def execute_strategy(
             AgentError(message_text, details={"error_type": error_type}),
         )
 
+    except BudgetExceededError as exc:
+        # A mid-loop governance breach is typed — keep it typed (plan 05 §4
+        # exit gate 3): Err(BudgetExceededError), never a generic strategy
+        # failure.
+        error_type = safe_error_type(exc)
+        self._metrics.record_error(agent.name, error_type)
+        await self._publish_event(
+            "AgentExecutionFailed",
+            {
+                "agent_name": agent.name,
+                "error": str(exc) or "Budget exceeded",
+                "error_type": error_type,
+            },
+        )
+        return Err(exc)
+
     except Exception as exc:  # noqa: BLE001 - strategy failures are logged, never raised
         error_type = safe_error_type(exc)
         logger.error(
@@ -339,6 +388,10 @@ async def execute_strategy(
 
     if not result.is_ok():
         error = result.unwrap_err()
+        if isinstance(error, BudgetExceededError):
+            # A strategy may return the typed breach instead of raising it —
+            # keep Err(BudgetExceededError) (exit gate 3).
+            return cast("Result[AgentResponse, AgentError]", result)
         error_type = safe_error_type(error)
         self._metrics.record_error(agent.name, error_type)
         await self._publish_event(
@@ -356,7 +409,7 @@ async def execute_strategy(
             ),
         )
 
-    return result
+    return cast("Result[AgentResponse, AgentError]", result)
 
 
 async def check_output_guard(

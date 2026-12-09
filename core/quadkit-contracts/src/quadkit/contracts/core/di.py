@@ -31,7 +31,7 @@ class ContainerRegistrarProtocol(Protocol):
         self,
         service_type: type[T],
         factory: Any,
-        validate: bool = True,
+        validate: bool | None = None,
     ) -> None:
         """Register a transient service."""
         ...
@@ -44,7 +44,7 @@ class ContainerRegistrarProtocol(Protocol):
         *,
         name: str | None = None,
         factory: Any | None = None,
-        validate: bool = True,
+        validate: bool | None = None,
     ) -> None: ...
 
     @overload
@@ -55,7 +55,7 @@ class ContainerRegistrarProtocol(Protocol):
         *,
         name: str | None = None,
         factory: Any | None = None,
-        validate: bool = True,
+        validate: bool | None = None,
     ) -> None: ...
 
     def singleton(
@@ -65,7 +65,7 @@ class ContainerRegistrarProtocol(Protocol):
         *,
         name: str | None = None,
         factory: Any | None = None,
-        validate: bool = True,
+        validate: bool | None = None,
     ) -> None:
         """Register a singleton service (shared instance).
 
@@ -78,7 +78,11 @@ class ContainerRegistrarProtocol(Protocol):
                 under this name instead of ``service_type``. Resolve via
                 ``Annotated[T, Named(name)]``.
             factory: Factory callable for lazy creation.
-            validate: Whether to validate protocol conformance.
+            validate: Whether to validate protocol conformance. ``None``
+                (the default) defers to the container's
+                ``validate_on_register``, the same rule ``transient`` and
+                ``scoped`` follow -- the three lifetimes must not disagree
+                about how a default is decided.
         """
         ...
 
@@ -86,7 +90,7 @@ class ContainerRegistrarProtocol(Protocol):
         self,
         service_type: type[T],
         factory: Any,
-        validate: bool = True,
+        validate: bool | None = None,
         *,
         name: str | None = None,
     ) -> None:

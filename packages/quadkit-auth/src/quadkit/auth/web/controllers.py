@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import ValidationError as PydanticValidationError
 from starlette.requests import Request
 
 from quadkit.auth import constants as const
@@ -45,6 +45,9 @@ from quadkit.auth.exceptions import (
     UsernameExistsError,
 )
 from quadkit.auth.models.user import User
+from quadkit.contracts.exceptions.domain import (
+    ValidationError as DomainValidationError,
+)
 from quadkit.contracts.web import post
 from quadkit.result import Result
 from quadkit.web import Controller
@@ -86,7 +89,10 @@ class AuthController(Controller):
         body = await _read_json_object(request)
         try:
             payload = LoginRequest(**body)
-        except ValidationError as exc:
+        except (PydanticValidationError, DomainValidationError) as exc:
+            # LoginRequest is a quadkit DomainModel (raises the domain
+            # ValidationError), not a pydantic model — catching only
+            # pydantic's turned every schema violation into a 500.
             raise BadRequestError(f"Invalid login payload: {exc}") from exc
 
         result: Result[
@@ -127,7 +133,8 @@ class AuthController(Controller):
         body = await _read_json_object(request)
         try:
             payload = RegisterRequest(**body)
-        except ValidationError as exc:
+        except (PydanticValidationError, DomainValidationError) as exc:
+            # Same dual-catch as login: RegisterRequest is a DomainModel.
             raise BadRequestError(f"Invalid registration payload: {exc}") from exc
 
         result = await self.auth_service.register_user(payload)

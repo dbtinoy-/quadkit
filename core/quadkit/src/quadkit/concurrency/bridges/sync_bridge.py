@@ -8,7 +8,7 @@ import inspect
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Coroutine
 
 T = TypeVar("T")
 
@@ -55,7 +55,7 @@ class SyncBridge:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             # No loop in this thread, safe to use asyncio.run
-            return asyncio.run(coro)  # type: ignore[arg-type]
+            return asyncio.run(cast("Coroutine[Any, Any, T]", coro))
 
         if loop.is_running():
             # Already running, must offload to a thread.  This is common in
@@ -63,7 +63,7 @@ class SyncBridge:
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
 
                 def _run_in_new_loop(c: Awaitable[T]) -> T:
-                    return asyncio.run(c)  # type: ignore[arg-type]
+                    return asyncio.run(cast("Coroutine[Any, Any, T]", c))
 
                 future = pool.submit(_run_in_new_loop, coro)
                 return future.result()
@@ -89,7 +89,10 @@ class SyncBridge:
             )
         if not SyncBridge.is_async(func) and not inspect.iscoroutine(func):
             return cast("T", func(*args, **kwargs))
-        return SyncBridge.run(func, *args, **kwargs)  # type: ignore[arg-type]
+        # func is async here (is_async or a coroutine): keep T bound.
+        return SyncBridge.run(
+            cast("Callable[..., Awaitable[T]]", func), *args, **kwargs
+        )
 
     @staticmethod
     def _is_async_context() -> bool:

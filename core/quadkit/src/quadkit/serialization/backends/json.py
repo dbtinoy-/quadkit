@@ -8,6 +8,41 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+#: The only indent width both backends can produce.
+#:
+#: orjson exposes a fixed two-space indent (``OPT_INDENT_2``) and no arbitrary
+#: width. stdlib json accepts any width, so accepting a width here that orjson
+#: cannot emit would make the same call produce different bytes depending on
+#: which backend is installed -- the kind of divergence that only shows up in
+#: the environment that did not run the tests.
+_SUPPORTED_INDENT = 2
+
+
+def _checked_indent(indent: Any) -> int | None:
+    """Validate an ``indent`` argument shared by both backends.
+
+    Args:
+        indent: The requested width, or ``None`` for compact output.
+
+    Returns:
+        ``2`` when indentation was requested, ``None`` for compact output.
+
+    Raises:
+        ValueError: If the width is not ``None`` or ``2``, so an unsupported
+            request fails loudly instead of being silently ignored or silently
+            honoured by one backend only.
+    """
+    if indent is None or indent is False:
+        return None
+    if indent is True or indent == _SUPPORTED_INDENT:
+        return _SUPPORTED_INDENT
+    raise ValueError(
+        f"indent={indent!r} is not supported: JSON output can be compact or "
+        f"indented by {_SUPPORTED_INDENT} spaces, which is the only width both "
+        "the orjson and stdlib backends can produce"
+    )
+
+
 # Try to use orjson for JSON operations, but fall back to the standard library if it's not
 try:
     import orjson  # noqa: TID251
@@ -23,10 +58,16 @@ try:
 
         Args:
             obj: Object to serialize
-            **kwargs: Additional options (supports sort_keys)
+            **kwargs: Additional options: ``sort_keys`` and ``indent``.
 
         Returns:
-            JSON bytes
+            JSON bytes.
+
+        Raises:
+            ValueError: If ``indent`` is not ``None`` or ``2``. orjson only
+                supports a fixed two-space indent, and silently ignoring any
+                other width would make the two backends disagree: the stdlib
+                fallback would honour ``indent=4`` and orjson would not.
 
         Note:
             Uses orjson.dumps with sensible defaults:
@@ -36,8 +77,11 @@ try:
         option = orjson.OPT_NON_STR_KEYS | orjson.OPT_SERIALIZE_NUMPY
         if kwargs.get("sort_keys"):
             option |= orjson.OPT_SORT_KEYS
+        indent = _checked_indent(kwargs.get("indent"))
+        if indent is not None:
+            option |= orjson.OPT_INDENT_2
 
-        return orjson.dumps(obj, default=_default_encoder, option=option)
+        return bytes(orjson.dumps(obj, default=_default_encoder, option=option))
 
     def loads(data: bytes | str, **_kwargs: Any) -> Any:
         """Deserialize JSON bytes or string to object using orjson.
@@ -78,9 +122,19 @@ except ImportError:
         # Set sensible defaults
         kwargs.setdefault("default", default_encoder)
         kwargs.setdefault("ensure_ascii", False)
-        # Produce compact JSON like orjson (no spaces after separators) to
-        # keep outputs consistent between backends and tests.
-        kwargs.setdefault("separators", (",", ":"))
+        # Same acceptance rule as the orjson backend: a width orjson cannot
+        # produce must not be produced here either, or the two backends
+        # disagree depending on what is installed.
+        indent = _checked_indent(kwargs.pop("indent", None))
+        if indent is None:
+            # Compact output must match orjson's: no space after separators.
+            kwargs.setdefault("separators", (",", ":"))
+        else:
+            # Indented output must also match orjson's, which *does* put a
+            # space after the colon. The compact separators would strip it and
+            # make the same call produce different bytes per backend.
+            kwargs["indent"] = indent
+            kwargs.setdefault("separators", (",", ": "))
 
         return _stdlib_json.dumps(obj, **kwargs).encode("utf-8")
 
@@ -155,7 +209,7 @@ class OrjsonSerializer:
         import orjson  # noqa: TID251
 
         option = orjson.OPT_NON_STR_KEYS | orjson.OPT_SERIALIZE_NUMPY
-        return orjson.dumps(obj, default=self._default_handler, option=option)
+        return bytes(orjson.dumps(obj, default=self._default_handler, option=option))
 
     def loads(self, data: bytes | str) -> Any:
         """Deserialize JSON bytes or string to object using orjson."""

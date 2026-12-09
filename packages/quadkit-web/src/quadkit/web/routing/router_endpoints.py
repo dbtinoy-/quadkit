@@ -68,7 +68,10 @@ class RouterEndpointMixin(RouterSignatureMixin):
                         )
                         return
                     except (LookupError, RuntimeError, AttributeError) as exc:
-                        logger.debug("controller_sync_resolve_failed", error=str(exc))
+                        logger.debug(
+                            "controller_sync_resolve_failed",
+                            error_type=type(exc).__name__,
+                        )
                 # Fall back to async
                 try:
                     try:
@@ -89,7 +92,7 @@ class RouterEndpointMixin(RouterSignatureMixin):
                     pass
         except (LookupError, RuntimeError, AttributeError) as exc:
             logger.debug(
-                "controller_cache_failed", error=str(exc)
+                "controller_cache_failed", error_type=type(exc).__name__
             )  # Skip caching if it fails
 
     def _create_endpoint(
@@ -124,7 +127,7 @@ class RouterEndpointMixin(RouterSignatureMixin):
                 # Fall through to per-request resolution
             except (LookupError, RuntimeError, AttributeError) as exc:
                 logger.debug(
-                    "singleton_check_failed", error=str(exc)
+                    "singleton_check_failed", error_type=type(exc).__name__
                 )  # Fall back to per-request resolution
 
         async def endpoint(request: Request) -> Any:
@@ -145,7 +148,11 @@ class RouterEndpointMixin(RouterSignatureMixin):
                         controller_cls
                     )
                 except Exception as _resolve_err:  # noqa: BLE001 — controller resolution may raise any DI error; log before re-raising
-                    logger.exception("Failed to resolve controller %s", controller_cls)
+                    logger.error(
+                        "Failed to resolve controller",
+                        controller=str(controller_cls),
+                        error_type=type(_resolve_err).__name__,
+                    )
                     raise
 
                 # 3. Get handler and pre-computed metadata

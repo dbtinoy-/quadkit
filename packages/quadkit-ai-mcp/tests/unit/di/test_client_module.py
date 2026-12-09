@@ -18,10 +18,13 @@ class TestMCPClientModule:
     """Test MCPClientModule functionality."""
 
     def test_module_creation(self) -> None:
-        """Test module can be created."""
+        """Test configure yields the compiler's DynamicModule shape."""
+        from quadkit.di.module import DynamicModule
+
         conn = MCPConnection.sse("http://localhost:8000/mcp", name="test")
         module = MCPClientModule.configure([conn])
-        assert module is not None
+        assert isinstance(module, DynamicModule)
+        assert module.module is MCPClientModule
 
     def test_module_with_connections(self) -> None:
         """Test module creation with connections."""
@@ -31,9 +34,13 @@ class TestMCPClientModule:
 
     @pytest.mark.asyncio
     async def test_module_providers(self) -> None:
-        """Test module returns correct providers."""
+        """Test module returns correct providers.
+
+        ``configure`` yields a root ``DynamicModule`` (the compiler's
+        shape); the legacy instance keeps its ``providers()`` helper.
+        """
         conn = MCPConnection.sse("http://localhost:8000/mcp", name="test")
-        module = MCPClientModule.configure([conn])
+        module = MCPClientModule([conn])
         providers = module.providers()
         assert len(providers) == 1
 

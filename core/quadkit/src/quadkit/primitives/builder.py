@@ -7,6 +7,7 @@ supporting both manual builder implementation and automatic builder generation.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Coroutine
 import copy
 from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar, get_type_hints
 
@@ -35,16 +36,19 @@ class AbstractBuilder(ABC, Generic[T]):
         return copy.deepcopy(self)
 
     @abstractmethod
-    def build(self) -> T:
+    def build(self) -> T | Coroutine[Any, Any, T]:
         """Construct the final object from the builder state.
 
+        Sync builders return ``T`` directly; builders whose construction
+        awaits async work (e.g. container assembly) return a coroutine.
+
         Returns:
-            The constructed object of type T.
+            The constructed object of type T, or a coroutine of one.
         """
         ...
 
 
-def builder_field(field_or_func: str | Callable[..., Any]) -> Callable[..., Any]:
+def builder_field(field_or_func: str | Callable[..., Any]) -> str | Callable[..., Any]:
     """Decorator or helper to define builder methods.
 
     Can be used as a decorator on a method to mark it as a builder field,
@@ -52,12 +56,12 @@ def builder_field(field_or_func: str | Callable[..., Any]) -> Callable[..., Any]
     """
     if callable(field_or_func):
         # Used as decorator
-        func = field_or_func
-        func.__is_builder_field__ = True  # type: ignore[attr-defined]
-        return func
+        func: Any = field_or_func
+        func.__is_builder_field__ = True
+        return field_or_func
 
     # Used with field name (less common, usually for auto-gen)
-    return field_or_func  # type: ignore[return-value]
+    return field_or_func
 
 
 def buildable(cls: type[T]) -> type[T]:
@@ -127,7 +131,8 @@ def buildable(cls: type[T]) -> type[T]:
         return GeneratedBuilder()
 
     # Add builder method to class
-    cls.builder = staticmethod(builder)  # type: ignore[attr-defined]
+    cls_any: Any = cls
+    cls_any.builder = staticmethod(builder)
 
     # Dynamically add with_ methods
     hints = get_type_hints(cls.__init__)
@@ -135,12 +140,14 @@ def buildable(cls: type[T]) -> type[T]:
         if param_name == "return":
             continue
 
-        def create_with_method(name: str) -> GeneratedBuilder:
+        def create_with_method(
+            name: str,
+        ) -> Callable[[GeneratedBuilder, Any], GeneratedBuilder]:
             def with_method(self: GeneratedBuilder, value: Any) -> GeneratedBuilder:
                 self._params[name] = value
                 return self
 
-            return with_method  # type: ignore[return-value]
+            return with_method
 
         setattr(GeneratedBuilder, f"with_{param_name}", create_with_method(param_name))
 

@@ -7,7 +7,7 @@ DI container so the router is injectable throughout the application.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.ai.routing import (
     InferenceLoggerProtocol,
@@ -23,11 +23,11 @@ from quadkit.logging import (
 
 if TYPE_CHECKING:
     from quadkit.ai.llm.selection.core import ModelSelector
+    from quadkit.contracts.ai import LLMClientProtocol
     from quadkit.contracts.core.di import (
         ContainerRegistrarProtocol,
         ContainerResolverProtocol,
     )
-    from quadkit.contracts.data import DatabaseProviderProtocol
 
 from quadkit.ai.llm.routing import (
     DatabaseInferenceLogger,
@@ -38,6 +38,7 @@ from quadkit.ai.llm.routing import (
     LLMRouter,
 )
 from quadkit.ai.llm.routing.di_factories import create_routing_clients
+from quadkit.contracts.data import DatabaseProviderProtocol
 
 logger = get_logger(__name__)
 
@@ -94,6 +95,46 @@ class LLMRoutingProvider(Provider):
         self.database_provider = database_provider
         self._model_selector = model_selector
         self._router: LLMRouter | None = None
+        self._clients: dict[str, LLMClientProtocol] = {}
+
+    def _build_quota_backend(
+        self,
+        db: DatabaseProviderProtocol | None,
+    ) -> QuotaBackendProtocol:
+        """Choose the quota backend for the given DB provider (None → memory)."""
+        if self.config.quota.backend == "database" and db is not None:
+            logger.info("llm.routing: using database quota backend")
+            return DatabaseQuotaBackend(db=db)
+        logger.info("llm.routing: using in-memory quota backend")
+        return InMemoryQuotaBackend()
+
+    def _build_inference_logger(
+        self,
+        db: DatabaseProviderProtocol | None,
+    ) -> InferenceLoggerProtocol:
+        """Choose the inference logger for the given DB provider (None → memory)."""
+        if self.config.logging.backend == "database" and db is not None:
+            logger.info("llm.routing: using database inference logger")
+            return DatabaseInferenceLogger(
+                db=db,
+                store_content=self.config.logging.store_content,
+            )
+        logger.info("llm.routing: using in-memory inference logger")
+        return InMemoryInferenceLogger(max_size=self.config.logging.max_entries)
+
+    def _build_router(
+        self,
+        quota_backend: QuotaBackendProtocol,
+        inference_logger: InferenceLoggerProtocol,
+    ) -> LLMRouter:
+        """Compose the router from the current clients and backends."""
+        return LLMRouter(
+            config=self.config,
+            clients=self._clients,
+            quota_backend=quota_backend,
+            inference_logger=inference_logger,
+            model_selector=self._model_selector,
+        )
 
     async def register(self, container: ContainerRegistrarProtocol) -> None:
         """Build and register the LLMRouter with the DI container.
@@ -104,38 +145,14 @@ class LLMRoutingProvider(Provider):
         logger.info("llm.routing: registering multi-provider router")
 
         container.singleton(LLMConfig, self.config)
-        clients = create_routing_clients(self.config)
+        self._clients = create_routing_clients(self.config)
 
-        quota_backend: QuotaBackendProtocol
-        if self.config.quota.backend == "database" and self.database_provider:
-            quota_backend = DatabaseQuotaBackend(db=self.database_provider)
-            logger.info("llm.routing: using database quota backend")
-        else:
-            quota_backend = InMemoryQuotaBackend()
-            logger.info("llm.routing: using in-memory quota backend")
-
-        inference_logger: InferenceLoggerProtocol
-        if self.config.logging.backend == "database" and self.database_provider:
-            inference_logger = DatabaseInferenceLogger(
-                db=self.database_provider,
-                store_content=self.config.logging.store_content,
-            )
-            logger.info("llm.routing: using database inference logger")
-        else:
-            inference_logger = InMemoryInferenceLogger(
-                max_size=self.config.logging.max_entries,
-            )
-            logger.info("llm.routing: using in-memory inference logger")
-
-        router = LLMRouter(
-            config=self.config,
-            clients=clients,
-            quota_backend=quota_backend,
-            inference_logger=inference_logger,
-            model_selector=self._model_selector,
-        )
+        quota_backend = self._build_quota_backend(self.database_provider)
+        inference_logger = self._build_inference_logger(self.database_provider)
+        router = self._build_router(quota_backend, inference_logger)
         self._router = router
 
+        container.singleton(QuotaBackendProtocol, lambda: quota_backend)
         container.singleton(LLMRouterProtocol, lambda: router)
         container.singleton("llm_router", lambda: router)
         container.singleton(InferenceLoggerProtocol, lambda: inference_logger)
@@ -145,11 +162,58 @@ class LLMRoutingProvider(Provider):
         )
 
     async def boot(self, container: ContainerResolverProtocol) -> None:
-        """Boot phase — no-op for this provider.
+        """Upgrade to database backends once the DB provider is resolvable.
+
+        ``register()`` runs before the database provider is instantiated, so a
+        caller that asked for ``quota.backend`` / ``logging.backend ==
+        "database"`` but did not hand this provider a ``DatabaseProviderProtocol``
+        starts on in-memory backends. During boot — where resolution is allowed —
+        resolve the DB provider and rebind the router so telemetry and quota
+        persist. A missing provider is not fatal: the router keeps its in-memory
+        backends.
 
         Args:
             container: The DI container resolver.
         """
+        if self.database_provider is not None:
+            return
+        if (
+            self.config.quota.backend != "database"
+            and self.config.logging.backend != "database"
+        ):
+            return
+        try:
+            db = await container.resolve_optional(DatabaseProviderProtocol)
+        except Exception as exc:  # noqa: BLE001 - optional telemetry must not fail boot
+            logger.warning(
+                "llm.routing: cannot resolve database provider; keeping in-memory backends",
+                error_type=type(exc).__name__,
+            )
+            return
+        if db is None:
+            logger.warning(
+                "llm.routing: database backend requested but no "
+                "DatabaseProviderProtocol is registered; keeping in-memory backends",
+            )
+            return
+
+        try:
+            quota_backend = self._build_quota_backend(db)
+            inference_logger = self._build_inference_logger(db)
+            router = self._build_router(quota_backend, inference_logger)
+            container.bind(cast("Any", QuotaBackendProtocol), quota_backend)
+            container.bind(cast("Any", InferenceLoggerProtocol), inference_logger)
+            container.bind(cast("Any", LLMRouterProtocol), router)
+            cast("Any", container).bind("llm_router", router)
+        except Exception as exc:  # noqa: BLE001 - keep the in-memory router on failure
+            logger.warning(
+                "llm.routing: failed to upgrade to database backends; keeping in-memory",
+                error_type=type(exc).__name__,
+            )
+            return
+        self.database_provider = db
+        self._router = router
+        logger.info("llm.routing: rebound to database quota + inference logger")
 
     async def shutdown(self) -> None:
         """Close all routing clients on application shutdown."""

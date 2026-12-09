@@ -106,7 +106,7 @@ class PersistentTokenRevocationStore:
 
         key = self._make_key(token_id)
         await self._cache.set(key, "1", ttl=ttl)
-        logger.info("token_revoked", token_id=token_id, ttl=ttl)
+        logger.info("token_revoked", ttl=ttl)
 
     async def is_revoked(self, token_id: str) -> bool:
         """Return ``True`` if *token_id* is present in the revocation list.

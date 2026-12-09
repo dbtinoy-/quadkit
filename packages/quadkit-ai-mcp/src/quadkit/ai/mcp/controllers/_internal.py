@@ -40,7 +40,12 @@ def _build_input_schema(handler: Any) -> dict[str, Any]:
     # cannot be resolved.
     try:
         hints: dict[str, Any] = typing.get_type_hints(handler)
-    except Exception:  # noqa: BLE001 — unresolvable hints degrade to raw annotations
+    except (
+        NameError,
+        AttributeError,
+        TypeError,
+        RecursionError,
+    ):  # unresolvable hints degrade to raw annotations
         hints = {}
 
     properties: dict[str, Any] = {}

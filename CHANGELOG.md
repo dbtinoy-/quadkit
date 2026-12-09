@@ -8,6 +8,26 @@ and the project adheres to
 
 ## [Unreleased]
 
+## [0.0.60] — 2026-11-30
+
+### Added
+
+- **The public set grows to 25 distributions.** `quadkit-vector` and the
+  `quadkit-ai` family — `quadkit-ai`, `quadkit-ai-guard`,
+  `quadkit-ai-governance`, `quadkit-ai-memory`, `quadkit-ai-rag` and
+  `quadkit-ai-evaluation` — join the published line alongside the core five
+  (`quadkit-contracts`, `quadkit`, `quadkit-web`, `quadkit-cli`,
+  `quadkit-testing`). Every one of the 25 publishes as `0.0.60`.
+- Each distribution ships `docs/SECURITY.md` in its **sdist**, stating the
+  threat model, the trust boundaries and the validation status it can
+  actually claim. The wheel carries the library and `py.typed`, not the
+  documents — install from the sdist if you want them beside the code.
+
+### Changed
+
+- The support matrix and stability pages name the full 25-distribution set;
+  they previously described the 18-distribution line.
+
 ## [0.0.50] — 2026-11-09
 
 ### Added

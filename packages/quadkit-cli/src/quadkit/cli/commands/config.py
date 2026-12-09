@@ -21,6 +21,7 @@ from quadkit.cli.commands.config_utils import (
 )
 from quadkit.cli.exceptions import ConfigNotFoundError
 from quadkit.cli.lib import find_config, load_config_yaml_async, save_config_yaml_async
+from quadkit.cli.lib.redact import scrub_text
 from quadkit.cli.output import OutputManager
 from quadkit.cli.registry.config import (
     has_errors,
@@ -158,7 +159,7 @@ def init(
             out.success(f"Created configuration file: {output}")
             out.info("Run 'quadkit config validate' to check your configuration.")
         except OSError as error:
-            out.error(f"Failed to create configuration file: {error}")
+            out.error(f"Failed to create configuration file: {scrub_text(str(error))}")
             raise typer.Exit(1) from None
 
     asyncio.run(_run())
@@ -211,7 +212,7 @@ def validate(
             out.table(["Field", "Error"], rows)
             raise typer.Exit(1) from None
         except Exception as e:  # noqa: BLE001 — any validation failure is a CLI error
-            out.error(f"Configuration validation failed: {e}")
+            out.error(f"Configuration validation failed: {scrub_text(str(e))}")
             raise typer.Exit(1) from None
 
     asyncio.run(_run())
@@ -238,12 +239,12 @@ def schema(
 
             schema = QuadkitConfig.model_json_schema()
             content = json.dumps(schema, indent=2).decode("utf-8")
-            async with aiofiles.open(output, "w") as file_handle:
+            async with aiofiles.open(output, "w", encoding="utf-8") as file_handle:
                 await file_handle.write(content)
 
             out.success(f"Configuration schema exported to {output}")
         except Exception as error:  # noqa: BLE001 — any export failure is a CLI error
-            out.error(f"Failed to export schema: {error}")
+            out.error(f"Failed to export schema: {scrub_text(str(error))}")
             raise typer.Exit(1) from None
 
     asyncio.run(_run())
@@ -279,7 +280,7 @@ def doctor(
         try:
             await load_config_yaml_async(config_path)
         except yaml.YAMLError as e:
-            out.error(f"Invalid YAML: {e}")
+            out.error(f"Invalid YAML: {scrub_text(str(e))}")
             raise typer.Exit(1) from None
 
         config_data = await load_config_yaml_async(config_path)
@@ -354,7 +355,7 @@ def env_cmd(
 
         env_vars: dict[str, str] = {}
 
-        async with aiofiles.open(config_path) as f:
+        async with aiofiles.open(config_path, encoding="utf-8") as f:
             raw_content = await f.read()
 
         matches = re.findall(r"\$\{([^}:]+)(?::[^}]*)?\}", raw_content)
@@ -479,7 +480,7 @@ def env_example(
             )
             raise typer.Exit(1)
 
-        async with aiofiles.open(config_path) as f:
+        async with aiofiles.open(config_path, encoding="utf-8") as f:
             raw_content = await f.read()
         # Collect VAR and optional inline default from ${VAR:default} syntax
         matches = re.findall(r"\$\{([^}:]+)(?::([^}]*))?\}", raw_content)
@@ -498,7 +499,7 @@ def env_example(
             placeholder = seen[var] if seen[var] else f"<{var.lower()}>"
             lines.append(f"{var}={placeholder}\n")
 
-        async with aiofiles.open(output_path, "w") as f:
+        async with aiofiles.open(output_path, "w", encoding="utf-8") as f:
             await f.write("".join(lines))
         out.success(f"Generated {output} with {len(seen)} variable(s)")
 

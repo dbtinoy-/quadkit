@@ -139,7 +139,7 @@ class ProviderRegistry(Registry[str, ProviderInfo]):
         logger.info("Initialized %d built-in providers", len(registry))
         return registry
 
-    def register(  # type: ignore[override]
+    def register(  # type: ignore[override]  # extended registry API vs base Registry
         self,
         name: str,
         client_class: type[object],

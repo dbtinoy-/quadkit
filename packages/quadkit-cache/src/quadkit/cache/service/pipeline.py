@@ -29,7 +29,7 @@ _BACKEND_ERRORS = (
 class PipelineMixin:
     """Mixin providing batch/pipeline cache operations for CacheService.
 
-    Requires the host class to provide ``_get_namespaced_key``,
+    Requires the host class to provide ``_apply_request_scope``,
     ``_get_backend``, ``_metrics_lock``, and ``_metrics``.
     """
 
@@ -37,6 +37,15 @@ class PipelineMixin:
     # the actual values are set by CacheService.__init__.
     _metrics_lock: asyncio.Lock
     _metrics: dict[str, int]
+
+    if TYPE_CHECKING:
+        from quadkit.contracts.infra.cache import CacheBackendProtocol
+
+        def _apply_request_scope(
+            self, key: str, request_scoped: bool = False
+        ) -> str: ...
+        def _get_backend(self, name: str | None = None) -> CacheBackendProtocol: ...
+        def _add_ttl_jitter(self, ttl: int | None) -> int | None: ...
 
     async def get_many(
         self,
@@ -53,8 +62,8 @@ class PipelineMixin:
             Dictionary of key-value pairs found in cache.
         """
         try:
-            namespaced_keys = [self._get_namespaced_key(k) for k in keys]  # type: ignore[attr-defined]
-            backend_instance = self._get_backend(backend)  # type: ignore[attr-defined]
+            namespaced_keys = [self._apply_request_scope(k) for k in keys]
+            backend_instance = self._get_backend(backend)
             namespaced_result = await backend_instance.get_many(namespaced_keys)
             # Backends report batch results via Result — unwrap the Ok payload
             # (a Result object is not iterable / indexable).
@@ -99,11 +108,10 @@ class PipelineMixin:
         """
         try:
             namespaced_items = {
-                self._get_namespaced_key(k): v  # type: ignore[attr-defined]
-                for k, v in items.items()
+                self._apply_request_scope(k): v for k, v in items.items()
             }
-            backend_instance = self._get_backend(backend)  # type: ignore[attr-defined]
-            actual_ttl = self._add_ttl_jitter(ttl)  # type: ignore[attr-defined]
+            backend_instance = self._get_backend(backend)
+            actual_ttl = self._add_ttl_jitter(ttl)
             success = await backend_instance.set_many(namespaced_items, actual_ttl)
             if hasattr(success, "is_ok"):
                 return bool(success.is_ok())
@@ -134,8 +142,8 @@ class PipelineMixin:
             ``True`` if successful, ``False`` otherwise.
         """
         try:
-            namespaced_keys = [self._get_namespaced_key(k) for k in keys]  # type: ignore[attr-defined]
-            backend_instance = self._get_backend(backend)  # type: ignore[attr-defined]
+            namespaced_keys = [self._apply_request_scope(k) for k in keys]
+            backend_instance = self._get_backend(backend)
             result = await backend_instance.delete_many(namespaced_keys)
             if hasattr(result, "is_ok"):
                 return bool(result.is_ok())

@@ -124,7 +124,7 @@ class SchemaMigrator:
         except Exception as e:  # noqa: BLE001 — migration catch-all; records failure status and continues
             result.status = MigrationStatus.FAILED
             result.errors.append({"error": str(e)})
-            logger.exception("Migration failed")
+            logger.error("Migration failed", error_type=type(e).__name__)
 
         result.completed_at = datetime.now(UTC)
         result.duration_seconds = (
@@ -185,7 +185,7 @@ class SchemaMigrator:
         except Exception as e:  # noqa: BLE001 — migration catch-all; records failure status and continues
             result.status = MigrationStatus.FAILED
             result.errors.append({"error": str(e)})
-            logger.exception("Migration failed")
+            logger.error("Migration failed", error_type=type(e).__name__)
 
         result.completed_at = datetime.now(UTC)
         result.duration_seconds = (

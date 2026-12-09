@@ -17,7 +17,38 @@ validation is opt-in via ``SecurityConfig.allowed_hosts``).
 
 from __future__ import annotations
 
+import ipaddress
+import re
 from typing import TYPE_CHECKING
+
+_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+
+
+def _valid_dns(host: str) -> bool:
+    return 0 < len(host) <= 253 and all(
+        _DNS_LABEL.fullmatch(label) for label in host.split(".")
+    )
+
+
+def _valid_ipv6(host: str) -> bool:
+    if "%" in host:
+        return False
+    try:
+        ipaddress.IPv6Address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _valid_port(port: str) -> bool:
+    return (
+        bool(port)
+        and len(port) <= 5
+        and port.isascii()
+        and port.isdigit()
+        and int(port) <= 65535
+    )
+
 
 if TYPE_CHECKING:
     from starlette.types import ASGIApp, Receive, Scope, Send
@@ -68,11 +99,21 @@ class HostValidationMiddleware:
                 suffix = host[1:]
                 apex_allowed = True
             else:
+                if host.startswith("[") and host.endswith("]"):
+                    host = host[1:-1]
+                    if not _valid_ipv6(host):
+                        raise ValueError(
+                            "allowed_hosts contains an invalid IPv6 address"
+                        )
+                if not (_valid_dns(host) or _valid_ipv6(host)):
+                    raise ValueError("allowed_hosts contains an invalid hostname")
                 exact.add(host)
                 continue
             if not suffix:
                 msg = f"allowed_hosts entry {entry!r} has an empty domain suffix"
                 raise ValueError(msg)
+            if not _valid_dns(suffix):
+                raise ValueError("allowed_hosts contains an invalid domain suffix")
             suffixes.append((suffix, apex_allowed))
         self._allowed_hosts = exact
         self._allowed_suffixes = tuple(suffixes)
@@ -94,22 +135,32 @@ class HostValidationMiddleware:
     @staticmethod
     def _extract_host(scope: Scope) -> str | None:
         """Return the lower-cased hostname (port stripped) or ``None``."""
-        host: str | None = None
-        for name, value in scope.get("headers", []):
-            if name.lower() == b"host":
-                host = value.decode("latin-1").strip().lower()
-                break
-        if host is None:
+        matches = [
+            value for name, value in scope.get("headers", []) if name.lower() == b"host"
+        ]
+        if len(matches) != 1:
             return None
-        if host.startswith("["):  # IPv6 literal
-            if "]" in host:
-                return host[1 : host.index("]")].lower()
+        try:
+            host: str = matches[0].decode("ascii").lower()
+        except UnicodeDecodeError:
             return None
+        if not host or host != host.strip():
+            return None
+        if host.startswith("["):
+            closing = host.find("]")
+            if closing < 0:
+                return None
+            address, rest = host[1:closing], host[closing + 1 :]
+            if not _valid_ipv6(address):
+                return None
+            if rest and (not rest.startswith(":") or not _valid_port(rest[1:])):
+                return None
+            return address
         if ":" in host:
-            candidate = host.rsplit(":", 1)
-            if candidate[1].isdigit():
-                return candidate[0]
-        return host
+            host, port = host.rsplit(":", 1)
+            if not _valid_port(port):
+                return None
+        return host if _valid_dns(host) else None
 
     async def __call__(
         self,
@@ -124,12 +175,15 @@ class HostValidationMiddleware:
             receive: The ASGI receive callable.
             send: The ASGI send callable.
         """
-        if scope.get("type") != "http":
+        if scope.get("type") not in ("http", "websocket"):
             await self._app(scope, receive, send)
             return
 
         host = self._extract_host(scope)
         if host is None or not self._is_allowed(host):
+            if scope.get("type") == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
+                return
             await self._reject(send)
             return
 

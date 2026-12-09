@@ -14,8 +14,8 @@ runnable feature tour:
 ## Questions and problems
 
 - **Bugs and feature requests:** open an issue using the
-  [bug report](../../issues/new?template=bug_report.yml) or
-  [feature request](../../issues/new?template=feature_request.yml)
+  [bug report](https://github.com/dbtinoy-/quadkit/issues/new?template=bug_report.yml) or
+  [feature request](https://github.com/dbtinoy-/quadkit/issues/new?template=feature_request.yml)
   template. Please include the version, Python version, and a minimal
   reproduction.
 - **Security vulnerabilities:** do **not** open a public issue — follow

@@ -83,7 +83,12 @@ class TestS3Driver:
 
         # Should use multipart upload
         mock_s3_client.create_multipart_upload.assert_called_once()
-        assert mock_s3_client.upload_part.call_count == 3  # 3 chunks
+        bodies = [
+            call.kwargs["Body"] for call in mock_s3_client.upload_part.call_args_list
+        ]
+        assert len(bodies) == 9  # producer chunk boundaries are not S3 part boundaries
+        assert all(len(body) == 5 * 1024 * 1024 for body in bodies[:-1])
+        assert sum(map(len, bodies)) == file_info.size
         mock_s3_client.complete_multipart_upload.assert_called_once()
 
     @pytest.mark.asyncio

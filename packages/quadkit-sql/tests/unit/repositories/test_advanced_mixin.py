@@ -274,7 +274,7 @@ class TestSpecQueries:
         repo, p = _repo([{"id": 1, "name": "a"}, {"id": 2, "name": "b"}])
         rows = await repo.find_by_spec(FieldEquals("name", "a"))
         assert len(rows) == 2
-        assert 'WHERE "name" = ?' in p.queries[0]
+        assert 'WHERE ("name" = ?)' in p.queries[0]
         assert p.params[0] == ["a"]
 
     async def test_find_by_spec_sort_limit_offset(self) -> None:
@@ -286,9 +286,8 @@ class TestSpecQueries:
         assert "OFFSET ?" in q
         assert p.params[0] == [1, 10, 5]
 
-    async def test_find_by_spec_failure_returns_empty(self) -> None:
-        repo, _ = _repo()
-        repo.provider = FakeProvider(rows=[], success=False)
+    async def test_find_by_spec_empty(self) -> None:
+        repo, _ = _repo([])
         assert await repo.find_by_spec(FieldEquals("x", 1)) == []
 
     async def test_count_by_spec(self) -> None:

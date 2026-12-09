@@ -72,7 +72,7 @@ class HealthMonitor:
             RuntimeError,
             TimeoutError,
         ) as e:
-            logger.exception("Health check failed")
+            logger.error("Health check failed")
             response_time = (ambient_clock.timestamp() - start_time) * 1000  # ms
             return HealthCheckResult(
                 component="database",

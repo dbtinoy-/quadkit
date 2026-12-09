@@ -96,7 +96,7 @@ class LLMProvider(Provider):
 
         ``None`` until :meth:`register` has built the client (or when the
         provider runs in a mode that registers no client). Consumers that
-        need the client — e.g. the ``the optional provider`` orchestrator — should use
+        need the client — e.g. the ``quadkit-ai`` orchestrator — should use
         this accessor rather than reaching into the private attribute.
         """
         return self._llm_client

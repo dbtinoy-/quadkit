@@ -317,7 +317,7 @@ class PromptAssemblerProtocol(Protocol):
 class PromptRendererProtocol(Protocol):
     """Renders a prompt template with provided variables.
 
-    Consumed by: the optional provider, the optional provider.
+    Consumed by: the optional provider, quadkit-ai-rag.
     """
 
     def render(self, template: str, variables: dict[str, Any]) -> str:

@@ -14,7 +14,7 @@ To register a custom backend::
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from quadkit.primitives.registry import BackendRegistry as _CoreBackendRegistry
 from quadkit.tasks import constants as tasks_const
@@ -48,20 +48,28 @@ class TaskBackendRegistry(_CoreBackendRegistry):
         return {
             tasks_const.BACKEND_MEMORY: _create_memory,
             tasks_const.BACKEND_REDIS: _create_redis,
+            tasks_const.BACKEND_REDIS_LEASED: _create_redis_leased,
             tasks_const.BACKEND_RABBITMQ: _create_rabbitmq,
             tasks_const.BACKEND_POSTGRES: _create_postgres,
         }
 
-    def register(self, backend_type: str, factory: BackendFactory) -> None:  # type: ignore[override]
-        """Register a new backend factory under *backend_type*.
+    def register(
+        self,
+        key: str,
+        value: Any = None,
+        *,
+        allow_overwrite: bool | None = None,
+    ) -> Any:
+        """Register a new backend factory under *key*.
 
-        Overwrites any existing factory for the same *backend_type*.
+        Overwrites any existing factory for the same *key* by default.
 
         Args:
-            backend_type: String key used in ``config.backend.type``.
-            factory: Callable that accepts a :class:`TaskConfig` and returns a queue.
+            key: String key used in ``config.backend.type``.
+            value: Callable that accepts a :class:`TaskConfig` and returns a queue.
+            allow_overwrite: Override existing registration when True.
         """
-        super().register(backend_type, factory)
+        return super().register(key, value, allow_overwrite=allow_overwrite)
 
     def available_backends(self) -> list[str]:
         """Return a sorted list of registered backend type strings."""
@@ -100,7 +108,7 @@ def _create_memory(config: TaskConfig) -> Any:
     """Factory: in-memory task queue (always available; no extras required)."""
     from quadkit.tasks.backends.memory import MemoryTaskQueue
 
-    return MemoryTaskQueue()
+    return MemoryTaskQueue(max_payload_bytes=config.worker.max_payload_bytes)
 
 
 def _create_redis(config: TaskConfig) -> Any:
@@ -110,9 +118,22 @@ def _create_redis(config: TaskConfig) -> Any:
     """
     from quadkit.tasks.backends.redis import RedisTaskQueue
 
-    return RedisTaskQueue(  # type: ignore[abstract]
+    return cast("Any", RedisTaskQueue)(
         redis_url=config.backend.redis_url.get_secret_value(),
         queue_name=config.backend.queue_name,
+        max_payload_bytes=config.worker.max_payload_bytes,
+    )
+
+
+def _create_redis_leased(config: TaskConfig) -> Any:
+    """Factory: experimental leased Redis queue; requires the redis extra."""
+    from quadkit.tasks.backends.redis_leased import RedisLeasedTaskQueue
+
+    return RedisLeasedTaskQueue(
+        redis_url=config.backend.redis_url.get_secret_value(),
+        queue_name=config.backend.queue_name,
+        lease_seconds=config.backend.redis_lease_seconds,
+        max_payload_bytes=config.worker.max_payload_bytes,
     )
 
 
@@ -123,9 +144,10 @@ def _create_rabbitmq(config: TaskConfig) -> Any:
     """
     from quadkit.tasks.backends.rabbitmq import RabbitMQTaskQueue
 
-    return RabbitMQTaskQueue(  # type: ignore[abstract]
+    return cast("Any", RabbitMQTaskQueue)(
         amqp_url=config.backend.amqp_url.get_secret_value(),
         queue_name=config.backend.queue_name,
+        max_payload_bytes=config.worker.max_payload_bytes,
     )
 
 
@@ -133,7 +155,10 @@ def _create_postgres(config: TaskConfig) -> Any:
     """Factory: Postgres-backed task queue.
 
     Requires ``pip install quadkit-tasks[postgres]`` and
-    ``config.backend.postgres_dsn`` to be set.
+    ``config.backend.postgres_dsn`` to be set. The queue is provider-deferred:
+    :class:`TaskProvider` injects the registered ``DatabaseProviderProtocol``
+    during boot. Callers using this registry directly must inject a provider
+    on the returned queue before performing queue operations.
     """
     from quadkit.tasks.backends.postgres import PostgresTaskConfig, PostgresTaskQueue
 
@@ -142,4 +167,6 @@ def _create_postgres(config: TaskConfig) -> Any:
             "config.backend.postgres_dsn must be set when using the 'postgres' backend."
         )
     pg_config = PostgresTaskConfig(dsn=config.backend.postgres_dsn)
-    return PostgresTaskQueue(pg_config)
+    return PostgresTaskQueue(
+        pg_config, max_payload_bytes=config.worker.max_payload_bytes
+    )

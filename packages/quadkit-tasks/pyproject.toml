@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-tasks"
-version = "0.0.50"
+version = "0.0.60"
 description = "Background task processing for Quadkit Framework - Scheduling, workers, and job queues"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -35,25 +35,27 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "quadkit>=0.0.2",
-    "quadkit-contracts>=0.0.2",
+    "quadkit>=0.0.60",
+    "quadkit-contracts>=0.0.60",
     "typing-extensions>=4.0.0",
     "croniter>=1.4.0",
     "psutil>=5.9.0",
     "typer>=0.9.0",
-    "jinja2>=3.1.0",
 ]
 authors = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 maintainers = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 
 [project.license]
 text = "Apache-2.0"
 
 [project.optional-dependencies]
+codegen = [
+    "jinja2>=3.1.0,<4",
+]
 redis = [
     "redis>=5.0.0",
     "rq>=1.15.0",
@@ -63,8 +65,8 @@ rabbitmq = [
     "pika>=1.3.0",
 ]
 test = [
-    "quadkit-sql>=0.0.2",
-    "quadkit-testing>=0.0.2",
+    "quadkit-sql>=0.0.60",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -81,8 +83,8 @@ all = [
     "rq>=1.15.0",
     "aio-pika>=9.3.0",
     "pika>=1.3.0",
-    "quadkit-sql>=0.0.2",
-    "quadkit-testing>=0.0.2",
+    "quadkit-sql>=0.0.60",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -113,7 +115,7 @@ dev = [
     "types-croniter>=2.0.0",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -171,6 +173,9 @@ overrides = [
     { module = "tests.*", ignore_errors = true },
     { module = "docs.*", ignore_errors = true },
     { module = "aio_pika.*", ignore_missing_imports = true },  # optional rabbitmq extra
+    { module = "redis", ignore_missing_imports = true },
+    { module = "redis.*", ignore_missing_imports = true },
+    { module = "croniter", ignore_missing_imports = true },
 ]
 
 [tool.uv.sources.quadkit]
@@ -194,6 +199,8 @@ markers = [
 ]
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed"]
 packages = [
     "src/quadkit",
 ]

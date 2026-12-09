@@ -114,7 +114,7 @@ class {{ class_name }}:
             scope: The ASGI connection scope.
             exc: The raised exception.
         """
-        logger.error("{{ class_name }}_exception", error=str(exc))
+        logger.error("{{ class_name }}_exception", error_type=type(exc).__name__)
 
     def _log_request(
         self,

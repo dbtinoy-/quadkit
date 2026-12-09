@@ -303,7 +303,7 @@ class HandlerRegistry:
                 # Cast to expected Bus register signature to satisfy static typing
                 from typing import cast
 
-                command_bus.register(  # type: ignore[attr-defined]
+                cast("Any", command_bus).register(
                     cmd_type,
                     cast("Callable[[type], Any] | type", handler),
                 )
@@ -320,7 +320,7 @@ class HandlerRegistry:
                     handler = qry_handler_type
                 from typing import cast
 
-                query_bus.register(  # type: ignore[attr-defined]
+                cast("Any", query_bus).register(
                     qry_type,
                     cast("Callable[[type], Any] | type", handler),
                 )

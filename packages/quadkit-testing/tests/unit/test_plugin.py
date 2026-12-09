@@ -2,13 +2,45 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from quadkit.testing.plugins import pytest as plugin
+from quadkit.testing.plugins.pytest import plugin as pytest_plugin_impl
 
 
 class TestPlugin:
     """Tests for the pytest plugin."""
+
+    def test_available_fixture_plugins_discovers_existing_modules(self) -> None:
+        suffixes = (
+            "fixtures.core",
+            "fixtures.web",
+            "fixtures.ai",
+            "fixtures.db",
+            "fixtures.tasks",
+            "integration.fixtures",
+        )
+        expected = [f"quadkit.testing.{suffix}" for suffix in suffixes]
+
+        with patch.object(
+            pytest_plugin_impl.importlib.util, "find_spec", return_value=object()
+        ) as find_spec:
+            assert plugin._available_fixture_plugins() == expected
+
+        assert [call.args[0] for call in find_spec.call_args_list] == expected
+
+    def test_available_fixture_plugins_skips_missing_projection_modules(self) -> None:
+        def find_spec(module_name: str) -> object | None:
+            if module_name == "quadkit.testing.fixtures.core":
+                return object()
+            if module_name == "quadkit.testing.fixtures.web":
+                raise ImportError("optional fixture module unavailable")
+            return None
+
+        with patch.object(
+            pytest_plugin_impl.importlib.util, "find_spec", side_effect=find_spec
+        ):
+            assert plugin._available_fixture_plugins() == [
+                "quadkit.testing.fixtures.core"
+            ]
 
     def test_pytest_configure_registers_markers(self) -> None:
         """Test pytest_configure registers all markers."""

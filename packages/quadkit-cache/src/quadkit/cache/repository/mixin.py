@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 T = TypeVar("T")
 
@@ -39,7 +39,7 @@ class InvalidatingCacheMixin:
             cached = cached.unwrap() if cached.is_ok() else None
 
         if cached is not None:
-            return cached  # type: ignore[no-any-return]
+            return cast("Any", cached)
 
         result = await loader()
         if result is not None:

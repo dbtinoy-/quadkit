@@ -132,7 +132,7 @@ class TestEnumComplianceCoreLibrary:
 
         for py_file in path.rglob("*.py"):
             try:
-                with open(py_file, "r") as f:
+                with open(py_file, "r", encoding="utf-8") as f:
                     content = f.read()
                 tree = ast.parse(content)
             except Exception:

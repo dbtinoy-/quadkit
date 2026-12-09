@@ -1,8 +1,7 @@
 # Trusted publication -> durable inbox
 
-For the separate **generated Builder composition**, use the
-[editorial graph/setup guide](../../apps/playground/docs/gallery/editorial-notifications.md).
-This document remains the reference host, not its generated-project proof.
+This document describes the handwritten reference host, not a generated
+Builder composition or proof that a generated project has the same wiring.
 
 This separate runnable Notification Center mode completes the **local,
 application-owned** create -> publish -> search -> notify flow. It uses real SQL

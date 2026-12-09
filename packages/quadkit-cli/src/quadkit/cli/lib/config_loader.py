@@ -107,7 +107,7 @@ def load_config_yaml(path: Path) -> dict[str, Any]:
 
 async def load_config_yaml_async(path: Path) -> dict[str, Any]:
     """Load and parse a YAML config file asynchronously with env interpolation."""
-    async with aiofiles.open(path) as file_handle:
+    async with aiofiles.open(path, encoding="utf-8") as file_handle:
         raw = await file_handle.read()
     return _load_yaml_content(path, raw)
 
@@ -122,7 +122,7 @@ async def save_config_yaml_async(
     await asyncio.to_thread(path.parent.mkdir, parents=True, exist_ok=True)
     body = yaml.safe_dump(config, sort_keys=False)
     content = (header or "") + body
-    async with aiofiles.open(path, "w") as file_handle:
+    async with aiofiles.open(path, "w", encoding="utf-8") as file_handle:
         await file_handle.write(content)
 
 
@@ -153,7 +153,7 @@ class ConfigLoader:
                 await file_handle.write(content)
             return
         if isinstance(content, str):
-            async with aiofiles.open(path, "w") as file_handle:
+            async with aiofiles.open(path, "w", encoding="utf-8") as file_handle:
                 await file_handle.write(content)
             return
         raise TypeError("Unsupported serialized config payload type")

@@ -69,10 +69,9 @@ class TaskQueueProtocol(Protocol):
     Example:
         ```python
         class RedisTaskQueue:
-            async def enqueue(self, task: Task) -> str:
-                task_id = str(uuid4())
+            async def enqueue(self, task: Task) -> Result[str, TaskQueueError]:
                 await self._redis.rpush("tasks", task.to_json())
-                return task_id
+                return Ok(task.id)
 
             async def dequeue(self) -> Task | None:
                 data = await self._redis.lpop("tasks")
@@ -87,9 +86,11 @@ class TaskQueueProtocol(Protocol):
             task: Task instance to enqueue.
 
         Returns:
-            Ok(task_id) on success; Err(TaskQueueError) if the queue reports
-            a recoverable failure (e.g. full queue, invalid payload).  Only
-            infrastructure failures (lost connection) are raised as exceptions.
+            Ok(nonempty task_id) on acceptance; Err(TaskQueueError) if the
+            queue reports a recoverable rejection (e.g. full queue, invalid
+            payload). Infrastructure failures are raised as exceptions and may
+            have an unknown outcome. The accepted ID must identify the job
+            returned by dequeue, even if the backend assigns a new one.
         """
         ...
 

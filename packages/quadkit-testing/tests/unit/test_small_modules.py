@@ -193,6 +193,30 @@ def test_testing_module_configure() -> None:
     assert dynamic.module is TestingModule
 
 
+def test_testing_module_rejects_arguments_it_cannot_honour() -> None:
+    """It contributes nothing, so accepting configuration would be a lie.
+
+    ``configure(**kwargs)`` was described as "forwarded to provider setup" and
+    forwarded them nowhere: ``configure(backend="redis")`` returned an empty
+    module and the caller believed they had configured something.
+    """
+    import pytest
+
+    from quadkit.testing.module import TestingModule
+
+    with pytest.raises(TypeError, match="takes no arguments"):
+        TestingModule.configure(backend="redis")
+
+
+def test_testing_module_rejects_positional_arguments() -> None:
+    import pytest
+
+    from quadkit.testing.module import TestingModule
+
+    with pytest.raises(TypeError):
+        TestingModule.configure("redis")  # type: ignore[call-arg]
+
+
 # ---------------------------------------------------------------------------
 # Integration skip markers
 # ---------------------------------------------------------------------------
@@ -211,9 +235,7 @@ def test_integration_markers_are_pytest_marks() -> None:
         return None
 
     decorated = markers.requires_redis(dummy)
-    assert any(
-        m.name == "requires_redis" for m in getattr(decorated, "pytestmark", [])
-    )
+    assert any(m.name == "requires_redis" for m in getattr(decorated, "pytestmark", []))
 
 
 # ---------------------------------------------------------------------------
@@ -253,3 +275,31 @@ def test_compliance_module_exports_all_suites() -> None:
         "StoreConformanceSuite",
     }
     assert expected <= set(compliance.__all__)
+
+
+def test_build_test_client_fails_loudly_without_a_client_library() -> None:
+    """No httpx and no starlette must raise, not return ``None``.
+
+    The old fallback chain ended in ``return None``, so the failure appeared on
+    the first request instead -- ``AttributeError: 'NoneType' object has no
+    attribute 'get'`` -- with nothing pointing at the actual cause.
+    """
+    import builtins
+
+    import pytest
+
+    from quadkit.testing.harness.testbed import _build_test_client
+
+    real_import = builtins.__import__
+
+    def _blocked(name: str, *args: object, **kwargs: object) -> object:
+        if name.startswith(("httpx", "starlette")):
+            raise ImportError(f"{name} blocked for test")
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    builtins.__import__ = _blocked  # type: ignore[assignment]
+    try:
+        with pytest.raises(ImportError, match="needs an HTTP test client"):
+            _build_test_client(object())
+    finally:
+        builtins.__import__ = real_import  # type: ignore[assignment]

@@ -133,7 +133,7 @@ class {{ client_name }}Client:
         try:
             response = await self._client.request(method, endpoint, **kwargs)
         except Exception as exc:  # noqa: BLE001
-            logger.exception("{{ client_name_snake }}_request_error", method=method)
+            logger.error("{{ client_name_snake }}_request_error", method=method, error_type=type(exc).__name__)
             return Err(
                 {{ client_name }}APIError(
                     message=f"Request failed: {exc}",

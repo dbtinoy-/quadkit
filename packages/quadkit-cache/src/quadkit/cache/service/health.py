@@ -8,7 +8,7 @@ are not part of the public API surface.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.core import HealthCheckResult, HealthStatus
 from quadkit.logging import get_logger
@@ -63,7 +63,7 @@ async def get_health_status(
             try:
                 service_status = await service.health_check()
             except TypeError:
-                service_status = service.health_check()  # type: ignore[assignment]
+                service_status = cast("Any", service.health_check())
 
             if service_status is not None and hasattr(service_status, "status"):
                 status_value = service_status.status
@@ -99,7 +99,7 @@ async def get_health_status(
             try:
                 backend_status = await backend.health_check()
             except TypeError:
-                backend_status = backend.health_check()  # type: ignore[assignment]
+                backend_status = cast("Any", backend.health_check())
 
             if backend_status is not None and hasattr(backend_status, "status"):
                 status_value = backend_status.status

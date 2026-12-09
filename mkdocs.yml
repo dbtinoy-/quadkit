@@ -56,10 +56,10 @@ markdown_extensions:
 exclude_docs: |
   examples/
 
-# Repo-relative links (SECURITY.md, package READMEs, example paths) are
-# validated by scripts/check_public_docs.py and render correctly on GitHub,
-# but they leave the docs/ tree, so mkdocs reports them as not-found. That
-# one class is downgraded to info; every other warning stays fatal.
+# Some repository-relative links leave the docs/ tree and appear missing to
+# MkDocs. This downgrades *all* not-found links to info, including genuine
+# mistakes; a strict build alone does not prove link validity. Other MkDocs
+# warnings remain fatal. An independent public link gate is still needed.
 validation:
   links:
     not_found: info
@@ -92,6 +92,7 @@ nav:
       - reference/quadkit-cli.md
       - reference/stability.md
       - reference/support-matrix.md
+      - reference/service-matrix.md
       - reference/performance-budgets.md
       - reference/upgrading.md
   - Security:

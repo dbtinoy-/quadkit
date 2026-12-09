@@ -16,6 +16,7 @@ from quadkit.contracts.domain import DomainEvent
 from quadkit.events.config import SqliteConfig
 from quadkit.events.exceptions import ConcurrencyError, EventStoreError
 from quadkit.events.stores._history import validated_stream_version
+from quadkit.events.stores._write_ack import require_single_insert
 from quadkit.events.stores.base import AbstractEventStore
 from quadkit.events.stores.sqlite.queries import SqliteQueries
 from quadkit.events.stores.sqlite.serializer import (
@@ -78,7 +79,7 @@ class SqliteEventStore(AbstractEventStore):
             state_schema = await self.provider.execute_query(
                 self.queries.get_check_stream_state_sql()
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: classify and raise a typed error
             raise EventStoreError(
                 "SQLite event stream-state schema is unavailable"
             ) from exc
@@ -180,8 +181,7 @@ class SqliteEventStore(AbstractEventStore):
                         timestamp.isoformat(),
                     ],
                 )
-                if not result.success:
-                    raise EventStoreError("Could not write event")
+                require_single_insert(result, "Could not write event")
                 new_version = version
         except Exception as exc:  # noqa: BLE001 — maps the UNIQUE(stream_id, stream_version) backstop violation to the framework's conflict type
             if (

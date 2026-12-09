@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from quadkit.logging import get_logger
+from quadkit.logging.safe import safe_error_type
 
 if TYPE_CHECKING:
     from quadkit.contracts.core.di import BootContainerProtocol
@@ -48,7 +49,9 @@ async def wire_kafka(
     try:
         await adapter.connect()
     except Exception as exc:  # noqa: BLE001 — optional wiring: any connect failure logs and skips, never crashes startup
-        logger.warning("events.kafka_adapter_connect_failed", reason=str(exc))
+        logger.warning(
+            "events.kafka_adapter_connect_failed", reason=safe_error_type(exc)
+        )
         return
 
     # Outbound: EventBusProtocol → Kafka
@@ -56,7 +59,7 @@ async def wire_kafka(
         try:
             await adapter.publish(event)
         except Exception as exc:  # noqa: BLE001 — forward failures must not break the bus
-            logger.warning("events.kafka_forward_failed", reason=str(exc))
+            logger.warning("events.kafka_forward_failed", reason=safe_error_type(exc))
 
     event_bus.subscribe_all(_forward_to_kafka)
 
@@ -107,7 +110,9 @@ async def wire_rabbitmq(
     try:
         await adapter.connect()
     except Exception as exc:  # noqa: BLE001 — optional wiring: any connect failure logs and skips, never crashes startup
-        logger.warning("events.rabbitmq_adapter_connect_failed", reason=str(exc))
+        logger.warning(
+            "events.rabbitmq_adapter_connect_failed", reason=safe_error_type(exc)
+        )
         return
 
     # Outbound: EventBusProtocol → RabbitMQ
@@ -115,7 +120,9 @@ async def wire_rabbitmq(
         try:
             await adapter.publish(event)
         except Exception as exc:  # noqa: BLE001 — forward failures must not break the bus
-            logger.warning("events.rabbitmq_forward_failed", reason=str(exc))
+            logger.warning(
+                "events.rabbitmq_forward_failed", reason=safe_error_type(exc)
+            )
 
     event_bus.subscribe_all(_forward_to_rabbitmq)
 

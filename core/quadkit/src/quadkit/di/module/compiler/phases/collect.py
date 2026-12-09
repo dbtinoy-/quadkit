@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.constants import DOCS_BASE_URL
 from quadkit.contracts.exceptions.provider import ModuleDuplicateError, ModuleError
@@ -63,7 +63,7 @@ class CollectPhase:
             ModuleError: Entry is not a valid module.
         """
         if is_dynamic_module(entry):
-            dynamic: DynamicModule = entry  # type: ignore[assignment]
+            dynamic: DynamicModule = cast("DynamicModule", entry)
             module_class = dynamic.module
             return self._collect_dynamic(module_class, dynamic, ctx)
         if isinstance(entry, type):
@@ -214,5 +214,5 @@ class CollectPhase:
             The module class.
         """
         if is_dynamic_module(entry):
-            return entry.module  # type: ignore[union-attr]
-        return entry  # type: ignore[return-value]
+            return cast("DynamicModule", entry).module
+        return cast("type", entry)

@@ -409,7 +409,10 @@ class Registry(Generic[K, V]):
                 hook(key, value)
             except Exception as exc:  # noqa: BLE001 — hook errors must not crash registration
                 logger.warning(
-                    "registry_hook_error", hook=repr(hook), key=key, error=str(exc)
+                    "registry_hook_error",
+                    hook=repr(hook),
+                    key=key,
+                    error_type=type(exc).__name__,
                 )
 
     def _trigger_on_unregister(self, key: K, value: V | Callable[[], V]) -> None:
@@ -419,7 +422,10 @@ class Registry(Generic[K, V]):
                 hook(key, value)
             except Exception as exc:  # noqa: BLE001 — hook errors must not crash unregistration
                 logger.warning(
-                    "registry_hook_error", hook=repr(hook), key=key, error=str(exc)
+                    "registry_hook_error",
+                    hook=repr(hook),
+                    key=key,
+                    error_type=type(exc).__name__,
                 )
 
     def register_decorator(
@@ -431,14 +437,14 @@ class Registry(Generic[K, V]):
         """Decorator for easy registration."""
 
         def decorator(value: V) -> V:
-            inferred_key: K = key  # type: ignore[assignment]
+            inferred_key: Any = key
             if inferred_key is None:
                 if hasattr(value, "__name__"):
                     inferred_key = value.__name__
                 elif hasattr(value, "name"):
-                    inferred_key = str(value.name)  # type: ignore[assignment]
+                    inferred_key = str(value.name)
                 else:
-                    inferred_key = str(value)  # type: ignore[assignment]
+                    inferred_key = str(value)
 
             self.register(inferred_key, value, allow_overwrite=allow_overwrite)
             return value
@@ -465,13 +471,15 @@ class Registry(Generic[K, V]):
 
 def on_register(func: Callable[[Any, K, V], None]) -> Callable[[Any, K, V], None]:
     """Mark a method as a registration hook."""
-    func.__is_register_hook__ = True  # type: ignore[attr-defined]
+    hook_fn: Any = func
+    hook_fn.__is_register_hook__ = True
     return func
 
 
 def on_unregister(func: Callable[[Any, K, V], None]) -> Callable[[Any, K, V], None]:
     """Mark a method as an unregistration hook."""
-    func.__is_unregister_hook__ = True  # type: ignore[attr-defined]
+    hook_fn: Any = func
+    hook_fn.__is_unregister_hook__ = True
     return func
 
 

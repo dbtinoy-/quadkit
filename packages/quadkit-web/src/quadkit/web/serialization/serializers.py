@@ -302,8 +302,8 @@ class ResponseSerializer:
             except Exception as e:  # noqa: BLE001 — bus dispatch may raise from user-defined command/query handlers; normalise to InternalServerError
                 from quadkit.web.exceptions import InternalServerError
 
-                logger.exception("Bus dispatch failed")
-                raise InternalServerError(f"Dispatch error: {e}") from e
+                logger.error("Bus dispatch failed", error_type=type(e).__name__)
+                raise InternalServerError("Dispatch error") from e
 
         # 4. Handle ObjectMapper Transformation
         if (
@@ -322,9 +322,7 @@ class ResponseSerializer:
 
         # 5.5. Coerce DomainModel → dict for uniform JSON serialization
         try:
-            from quadkit.contracts.domain.base import (  # type: ignore[attr-defined]
-                DomainModel,
-            )
+            from quadkit.domain.models.base import DomainModel
 
             if isinstance(result, DomainModel):
                 result = (

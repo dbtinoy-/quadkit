@@ -46,7 +46,17 @@ class SubworkflowNode(AbstractWorkflowNode):
         sub_input = state.get(self._input_key, "")
         logger.debug("subworkflow_node_start")
         try:
-            result = await self._workflow.execute(sub_input, state=state)
+            # Parent control state is not child control state: sharing it can
+            # skip the child's entry or mutate the parent's history in place.
+            child_state = {
+                key: value
+                for key, value in state.items()
+                if type(key) is str and not key.startswith("_")
+            }
+            # The child's input argument comes from input_key, not necessarily
+            # from the parent's own "input" field.
+            child_state.pop("input", None)
+            result = await self._workflow.execute(sub_input, state=child_state)
         except Exception as exc:  # noqa: BLE001 — node degrades, workflow continues
             logger.warning(
                 "subworkflow_node_error",

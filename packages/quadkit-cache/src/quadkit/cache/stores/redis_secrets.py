@@ -39,13 +39,15 @@ except ImportError as e:
     redis = None
     RedisError = Exception
     HAS_REDIS = False
-    logger.debug("Redis package not available for secrets: %s", e, exc_info=True)
+    logger.debug(
+        "Redis package not available for secrets: ", error_type=type(e).__name__
+    )
 except (OSError, RuntimeError, AttributeError):
     # Unexpected error importing redis - disable and log
     redis = None
     RedisError = Exception
     HAS_REDIS = False
-    logger.exception("Unexpected error importing redis module for secrets")
+    logger.error("Unexpected error importing redis module for secrets")
 
 
 from typing import TYPE_CHECKING
@@ -65,7 +67,22 @@ else:
     BaseSecretStore = object
 
 
-class RedisSecretStore(BaseSecretStore):  # type: ignore[valid-type,misc]
+def _decode_redis_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bytes):
+        try:
+            return value.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+    raise RuntimeError("Invalid secret store response")
+
+
+def _escape_redis_glob(value: str) -> str:
+    return "".join("\\" + c if c in "\\*?[]" else c for c in value)
+
+
+class RedisSecretStore(BaseSecretStore):  # type: ignore[valid-type,misc]  # justified: protocol/optional-dep boundary
     """Redis implementation of SecretStore with optional at-rest encryption.
 
     Args:
@@ -101,11 +118,9 @@ class RedisSecretStore(BaseSecretStore):  # type: ignore[valid-type,misc]
                 self._fernet = Fernet(encryption_key)
                 logger.debug("RedisSecretStore: Fernet encryption enabled")
             except ImportError:
-                logger.warning(
-                    "cryptography package not installed; "
-                    "RedisSecretStore will store secrets in plaintext. "
-                    "Install with: pip install cryptography",
-                )
+                raise ImportError(
+                    "cryptography is required when an encryption key is configured"
+                ) from None
 
     def _encrypt(self, value: str) -> str:
         """Encrypt a plaintext value if encryption is configured."""
@@ -119,18 +134,14 @@ class RedisSecretStore(BaseSecretStore):  # type: ignore[valid-type,misc]
             return value
         try:
             return cast("str", self._fernet.decrypt(value.encode()).decode())
-        except Exception as e:  # noqa: BLE001 — cryptography raises varied exceptions; fallback is intentional
-            # Return as-is if decryption fails (e.g. value was stored unencrypted).
-            logger.warning(
-                "secret_decrypt_failed",
-                error=str(e),
-                hint="Ensure all secrets were stored with the same encryption key.",
-            )
-            return value
+        except Exception:  # noqa: BLE001 — encryption backend is a trust boundary
+            raise RuntimeError("Secret decryption failed") from None
 
     async def _get_client(self) -> redis.Redis:
         """Lazy client initialization"""
         if self._client is None:
+            if not HAS_REDIS or redis is None:
+                raise ImportError("Redis driver is required for the secret store")
             self._client = redis.from_url(self.url, decode_responses=True)
         return self._client
 
@@ -156,35 +167,41 @@ class RedisSecretStore(BaseSecretStore):  # type: ignore[valid-type,misc]
         result = await client.get(f"secret:{self._key(key)}")
         if result is None:
             return None
-        return self._decrypt(cast("str", result))
+        return self._decrypt(_decode_redis_text(result))
 
     async def set_secret(self, key: str, value: str) -> None:
         """Set a secret, encrypting if encryption is configured."""
         client = await self._get_client()
         encrypted = self._encrypt(value)
-        await cast("Awaitable[Any]", client.set(f"secret:{self._key(key)}", encrypted))
+        result = await cast(
+            "Awaitable[Any]", client.set(f"secret:{self._key(key)}", encrypted)
+        )
+        if result is not True:
+            raise RuntimeError("Secret write not acknowledged; outcome unknown")
 
     async def delete_secret(self, key: str) -> None:
         """Delete a secret"""
         client = await self._get_client()
 
-        await cast("Awaitable[Any]", client.delete(f"secret:{self._key(key)}"))
+        result = await cast("Awaitable[Any]", client.delete(f"secret:{self._key(key)}"))
+        if type(result) is not int or result not in (0, 1):
+            raise RuntimeError("Secret deletion not acknowledged; outcome unknown")
 
     async def list_secrets(self, prefix: str | None = None) -> list[str]:
         """List secrets with optional prefix"""
         client = await self._get_client()
-        search_prefix = f"secret:{self._key(prefix or '')}*"
-        keys = await client.keys(search_prefix)
-        # Remove the "secret:" prefix from results
-        result = []
-        for key in keys:
-            clean_key = (
-                key[len(f"secret:{self.prefix}") :]
-                if self.prefix
-                else key[len("secret:") :]
-            )
-            result.append(clean_key)
-        return result
+        base = f"secret:{self.prefix}"
+        requested = prefix or ""
+        pattern = _escape_redis_glob(base + requested) + "*"
+        result: set[str] = set()
+        async for raw in client.scan_iter(match=pattern):
+            key = _decode_redis_text(raw)
+            # Treat the prefix literally even when an adapter returns extra keys.
+            if key.startswith(base):
+                name = key[len(base) :]
+                if name.startswith(requested):
+                    result.add(name)
+        return sorted(result)
 
     async def health_check(self, timeout: float = 5.0) -> HealthCheckResult:
         """Check the health of the secret store"""
@@ -200,22 +217,22 @@ class RedisSecretStore(BaseSecretStore):  # type: ignore[valid-type,misc]
                 message="Redis secret store is healthy",
                 details={
                     "driver": "redis",
-                    "url": self.url,
                 },
                 duration_ms=duration_ms,
                 checked_at=datetime.now(UTC),
             )
         except Exception as e:  # noqa: BLE001 — a health-check failure degrades the status, never raises
             duration_ms = (time.monotonic() - start_time) * 1000
-            logger.exception("Redis secret store health check failed")
+            logger.error(
+                "Redis secret store health check failed", error_type=type(e).__name__
+            )
             return HealthCheckResult(
                 component="secret_store",
                 status=HealthStatus.UNHEALTHY,
-                message=f"Redis secret store unhealthy: {e!s}",
-                error=str(e),
+                message="Redis secret store unhealthy",
+                error=type(e).__name__,
                 details={
                     "driver": "redis",
-                    "url": self.url,
                 },
                 duration_ms=duration_ms,
                 checked_at=datetime.now(UTC),

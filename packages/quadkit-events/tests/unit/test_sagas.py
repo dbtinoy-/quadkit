@@ -2,19 +2,15 @@
 
 import asyncio
 
-from unittest.mock import AsyncMock, MagicMock, patch
-
 import pytest
 
 from quadkit.events.sagas.base import SagaBase, saga_step
 from quadkit.events.sagas.manager import SagaManagerProtocol
 from quadkit.events.sagas.orchestrator import SagaOrchestrator
-from quadkit.events.sagas.store import InMemorySagaStore, SagaStore
+from quadkit.events.sagas.store import InMemorySagaStore
 from quadkit.events.sagas.types import (
     SagaRecord,
     SagaStatus,
-    SagaStepRecord,
-    SagaStepStatus,
 )
 
 
@@ -106,7 +102,7 @@ class TestSagaBase:
             async def do_step1(self, ctx):
                 return "step1"
 
-            @saga_step("compensate_step1", compensation=True)
+            @saga_step("step1", compensation=True)
             async def undo_step1(self, ctx):
                 return "undone"
 
@@ -262,4 +258,3 @@ class TestSagaOrchestrator:
         store = InMemorySagaStore()
         orchestrator = SagaOrchestrator(store=store)
         assert orchestrator._store is store
-

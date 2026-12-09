@@ -129,14 +129,19 @@ uow = InMemoryUnitOfWork()
 ```
 
 `MemoryProvider` registers the buses, the audit logger and the rest as
-container singletons, and `TestingModule` packages them for module-based
-applications:
+container singletons. Add it to an application directly, or to a module-based
+app through a dynamic module:
 
 ```python
-from quadkit.testing import MemoryProvider, TestingModule
+from quadkit.testing import MemoryProvider
 
 app.add_provider(MemoryProvider())
 ```
+
+`TestingModule` is an empty module descriptor kept for module-style test apps:
+it contributes no providers, so adding it changes nothing on its own — the
+fakes above arrive through `MemoryProvider`. It has no configuration options,
+and passing any is an error rather than a silently ignored argument.
 
 `InMemoryDistributedLock` coordinates only the locks that share a store —
 pass one `InMemoryLockStore` to the locks that must block each other (the

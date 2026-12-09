@@ -25,9 +25,31 @@ from quadkit.cache.config import CacheOperationConfig, default_cache_config
 from quadkit.cache.types import CacheMetrics
 from quadkit.contracts import CacheBackendProtocol
 from quadkit.contracts.core import HealthCheckResult, HealthStatus
+from quadkit.contracts.infra.cache.exceptions import CacheError, CacheWriteError
 from quadkit.logging import get_logger
+from quadkit.result import Err, Ok, Result
+from quadkit.serialization import dumps, loads
 
 logger = get_logger(__name__)
+
+
+def _decode(raw: Any) -> Any:
+    """Turn a value read back from memcached into the object that was stored.
+
+    Values are written with :func:`quadkit.serialization.dumps`, so they come
+    back as bytes. Older entries -- and anything a non-quadkit client wrote --
+    may be plain bytes that are not valid serialized data; those are returned as
+    decoded text rather than raising, so a mixed store degrades instead of
+    failing the read.
+    """
+    if isinstance(raw, bytes | bytearray):
+        try:
+            return loads(bytes(raw))
+        except Exception:  # noqa: BLE001 — foreign value, fall back to text
+            with contextlib.suppress(UnicodeDecodeError):
+                return bytes(raw).decode("utf-8")
+            return bytes(raw)
+    return raw
 
 
 class MemcachedCacheBackend(CacheBackendProtocol):
@@ -71,38 +93,50 @@ class MemcachedCacheBackend(CacheBackendProtocol):
             self._client = AsyncMemcachedClient(host, int(port))
         return self._client
 
-    async def get(self, key: str) -> Any | None:  # type: ignore[override]
-        """
-        Get a value from the cache.
+    async def get(self, key: str) -> Result[Any | None, CacheError]:
+        """Get a value from the cache.
 
         Args:
             key: The cache key to retrieve.
 
         Returns:
-            The cached value if found and not expired, None otherwise.
+            ``Ok(None)`` when the key is absent, ``Ok(value)`` when present,
+            ``Err(CacheError)`` when the store could not be reached.
+
+        A miss and a failure are different answers: a miss is a normal cache
+        behaviour, a failure is something the caller may want to count or
+        surface. Collapsing both to ``None`` -- as this backend did -- makes
+        "the cache is down" indistinguishable from "the key is not cached".
         """
         try:
             client = (
                 self._client if self._client is not None else await self._get_client()
             )
             prefixed_key = self.config.make_key(key)
-            value = await client.get(prefixed_key)
+            raw = await client.get(prefixed_key)
 
-            if value is None:
+            if raw is None:
                 await self._metrics.record_miss()
-                return None
+                return Ok(None)
 
             await self._metrics.record_hit()
+            return Ok(_decode(raw))
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
             logger.warning("Memcached get failed for key '%s': %s", key, e)
-            return None
-        else:
-            return value
+            return Err(CacheWriteError(key, type(e).__name__))
 
-    async def set(self, key: str, value: Any, ttl: int | None = None) -> bool:  # type: ignore[override]
-        """
-        Set a value in the cache with optional TTL.
+    async def set(
+        self, key: str, value: Any, ttl: int | None = None
+    ) -> Result[None, CacheError]:
+        """Set a value in the cache with optional TTL.
+
+        Values are serialized with ``quadkit.serialization``, the same round-trip
+        every other cache backend and the rest of the framework uses. This
+        backend previously did ``str(value).encode()`` for anything that was not
+        a str or a number, so a list came back as its Python repr -- ``"[1, 2]"``
+        -- rather than as a list. That is not a cache miss; it is silent data
+        corruption on read, which no caller can detect.
 
         Args:
             key: The cache key to set.
@@ -110,7 +144,8 @@ class MemcachedCacheBackend(CacheBackendProtocol):
             ttl: Time to live in seconds. If None, uses default TTL.
 
         Returns:
-            True if successful, False otherwise.
+            ``Ok(None)`` on success, ``Err(CacheError)`` when the store refused
+            or could not be reached.
         """
         try:
             client = (
@@ -119,90 +154,96 @@ class MemcachedCacheBackend(CacheBackendProtocol):
             prefixed_key = self.config.make_key(key)
             effective_ttl = ttl or self.config.default_ttl
 
-            # Memcached expects bytes for values
-            if isinstance(value, str):
-                value_bytes = value.encode("utf-8")
-            elif isinstance(value, (int, float)):
-                value_bytes = str(value).encode("utf-8")
-            else:
-                # For complex objects, we'd need serialization
-                # For now, convert to string representation
-                value_bytes = str(value).encode("utf-8")
+            # dumps() returns bytes, which is what pymemcache wants.
+            payload = dumps(value)
 
-            result = await client.set(
-                prefixed_key,
-                value_bytes,
-                expire=effective_ttl or 0,
-            )
-            if result:
-                await self._metrics.record_set()
-            return bool(result)
+            stored = await client.set(prefixed_key, payload, expire=effective_ttl or 0)
+            if not stored:
+                await self._metrics.record_error()
+                logger.warning("Memcached set refused for key '%s'", key)
+                return Err(CacheWriteError(key, "set_refused"))
+            await self._metrics.record_set()
+            return Ok(None)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
             logger.warning("Memcached set failed for key '%s': %s", key, e)
-            return False
+            return Err(CacheWriteError(key, type(e).__name__))
 
-    async def delete(self, key: str) -> bool:  # type: ignore[override]
-        """
-        Delete a value from the cache.
+    async def delete(self, key: str) -> Result[bool, CacheError]:
+        """Delete a value from the cache.
 
         Args:
             key: The cache key to delete.
 
         Returns:
-            True if the key was deleted, False if it didn't exist or error occurred.
+            ``Ok(True)`` if a key was removed, ``Ok(False)`` if there was
+            nothing to remove, ``Err(CacheError)`` when the store failed.
+
+        ``pymemcache`` answers a delete with a bool that does not distinguish
+        "absent" from "could not connect" in every driver version, so a failed
+        delete is reported as an error rather than as ``False``.
         """
         try:
             client = (
                 self._client if self._client is not None else await self._get_client()
             )
             prefixed_key = self.config.make_key(key)
-            result = await client.delete(prefixed_key)
-            if result:
+            removed = bool(await client.delete(prefixed_key))
+            if removed:
                 await self._metrics.record_delete()
-            return bool(result)
+            return Ok(removed)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
             logger.warning("Memcached delete failed for key '%s': %s", key, e)
-            return False
+            return Err(CacheWriteError(key, type(e).__name__))
 
-    async def exists(self, key: str) -> bool:  # type: ignore[override]
-        """
-        Check if a key exists in the cache.
+    async def exists(self, key: str) -> Result[bool, CacheError]:
+        """Check if a key exists in the cache.
 
         Args:
             key: The cache key to check.
 
         Returns:
-            True if the key exists and is not expired, False otherwise.
+            ``Ok(True)``/``Ok(False)`` for a live/absent key, ``Err(CacheError)``
+            when the store could not be reached.
         """
         try:
             client = (
                 self._client if self._client is not None else await self._get_client()
             )
             prefixed_key = self.config.make_key(key)
-            value = await client.get(prefixed_key)
+            raw = await client.get(prefixed_key)
+            return Ok(raw is not None)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
             logger.warning("Memcached exists check failed for key '%s': %s", key, e)
-            return False
-        else:
-            return value is not None
+            return Err(CacheWriteError(key, type(e).__name__))
 
-    async def clear(self) -> bool:  # type: ignore[override]
+    async def clear(self) -> Result[None, CacheError]:
+        """Report that a scoped clear is not possible on this backend.
+
+        Memcached keeps no key index: keys live in a hash table that clients
+        cannot enumerate, and ``flush_all`` drops the entire server, including
+        the entries of every other application pointed at it. A backend-level
+        clear is therefore all-or-nothing, and this backend refuses.
+
+        Refusing is the defensible answer. The alternative -- returning ``False``
+        as this method did -- makes a caller that checks only for an error treat
+        a no-op as a successful invalidation, and silently serve stale data.
+        An ``Err`` cannot be mistaken for success, and it says why.
+
+        Callers that need invalidation under memcached should ``delete`` the
+        keys they know they wrote, or isolate applications on separate servers.
         """
-        Clear all values from the cache.
+        return Err(
+            CacheWriteError(
+                key="*",
+                reason="clear_not_supported: memcached has no key enumeration, "
+                "so a namespace-scoped clear cannot be honoured",
+            )
+        )
 
-        Note: This operation is not supported by Memcached protocol.
-        Memcached doesn't provide a way to clear all keys.
-
-        Returns:
-            False (operation not supported).
-        """
-        # Memcached doesn't support clearing all keys
-        return False
-
-    async def get_many(self, keys: list[str]) -> dict[str, Any]:  # type: ignore[override]
+    async def get_many(self, keys: list[str]) -> Result[dict[str, Any], CacheError]:
         """
         Get multiple values from the cache.
 
@@ -219,16 +260,13 @@ class MemcachedCacheBackend(CacheBackendProtocol):
             prefixed_keys = [self.config.make_key(key) for key in keys]
             result_with_prefixes = await client.get_multi(prefixed_keys)
 
-            # Convert back to original keys
+            # Convert back to original keys, using the same deserialization
+            # as get(): anything written by set()/set_many() must read back as
+            # the value that was stored, not as its serialized bytes.
             result = {}
             for prefixed_key, raw_value in result_with_prefixes.items():
                 original_key = self.config.strip_prefix(prefixed_key)
-                # Decode bytes back to string if needed
-                value: str | bytes = raw_value
-                if isinstance(raw_value, bytes):
-                    with contextlib.suppress(UnicodeDecodeError):
-                        value = raw_value.decode("utf-8")
-                result[original_key] = value
+                result[original_key] = _decode(raw_value)
 
             # Update metrics
             found_count = len(result)
@@ -238,11 +276,13 @@ class MemcachedCacheBackend(CacheBackendProtocol):
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             self._metrics.errors += 1
             logger.warning("Memcached get_many failed: %s", e)
-            return {}
+            return Err(CacheWriteError(key="get_many", reason=type(e).__name__))
         else:
-            return result
+            return Ok(result)
 
-    async def set_many(self, items: dict[str, Any], ttl: int | None = None) -> bool:  # type: ignore[override]
+    async def set_many(
+        self, items: dict[str, Any], ttl: int | None = None
+    ) -> Result[None, CacheError]:
         """
         Set multiple values in the cache.
 
@@ -259,81 +299,86 @@ class MemcachedCacheBackend(CacheBackendProtocol):
             )
             effective_ttl = ttl or self.config.default_ttl
 
-            # Prepare items for Memcached
+            # Prepare items for Memcached, with the same serialization get()
+            # and get_many() decode.
             memcached_items = {}
             for key, value in items.items():
                 prefixed_key = self.config.make_key(key)
-                # Convert to bytes as required by Memcached
-                if isinstance(value, str):
-                    value_bytes = value.encode("utf-8")
-                elif isinstance(value, (int, float)):
-                    value_bytes = str(value).encode("utf-8")
-                else:
-                    value_bytes = str(value).encode("utf-8")
-                memcached_items[prefixed_key] = value_bytes
+                memcached_items[prefixed_key] = dumps(value)
 
-            result = await client.set_multi(memcached_items, expire=effective_ttl or 0)
-            success = len(result) == 0
-            if success:
-                await self._metrics.record_set(len(items))
+            refused = await client.set_multi(memcached_items, expire=effective_ttl or 0)
+            if refused:
+                await self._metrics.record_error()
+                logger.warning("Memcached set_many refused for %d key(s)", len(refused))
+                return Err(CacheWriteError(key="set_many", reason="set_multi_refused"))
+            await self._metrics.record_set(len(items))
+            return Ok(None)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
             logger.warning("Memcached set_many failed: %s", e)
-            return False
-        else:
-            return success
+            return Err(CacheWriteError(key="set_many", reason=type(e).__name__))
 
-    async def delete_many(self, keys: list[str]) -> bool:  # type: ignore[override]
-        """
-        Delete multiple values from the cache.
+    async def delete_many(self, keys: list[str]) -> Result[int, CacheError]:
+        """Delete several values from the cache.
 
         Args:
             keys: List of cache keys to delete.
 
         Returns:
-            True if all keys were deleted successfully, False otherwise.
+            ``Ok(n)`` with the number of keys actually removed. A key that was
+            not present is not an error -- deleting an already-absent key is a
+            normal, idempotent outcome -- so the count is the result rather
+            than a bool that conflates "absent" with "failed".
         """
         try:
             client = (
                 self._client if self._client is not None else await self._get_client()
             )
-            prefixed_keys = [self.config.make_key(key) for key in keys]
 
-            # Delete keys one by one (Memcached doesn't have delete_multi)
-            all_success = True
-            for prefixed_key in prefixed_keys:
-                result = await client.delete(prefixed_key)
-                if not result:
-                    all_success = False
+            # Memcached has no delete_multi, so this is one command per key.
+            removed = 0
+            for key in keys:
+                if await client.delete(self.config.make_key(key)):
+                    removed += 1
 
-            if all_success:
-                await self._metrics.record_delete(len(keys))
+            if removed:
+                await self._metrics.record_delete(removed)
+            return Ok(removed)
         except Exception as e:  # noqa: BLE001 — any backend failure becomes Err(CacheError), never a raw exception
             await self._metrics.record_error()
             logger.warning("Memcached delete_many failed: %s", e)
-            return False
-        else:
-            return all_success
+            return Err(CacheWriteError(key="delete_many", reason=type(e).__name__))
 
-    async def delete_pattern(self, pattern: str) -> int:  # type: ignore[override]
-        """Delete keys matching a pattern.
+    async def delete_pattern(self, pattern: str) -> Result[int, CacheError]:
+        """Report that pattern deletion is not possible on this backend.
 
-        Memcached does not natively support key enumeration or pattern matching.
-        This method logs a warning and returns 0.  If pattern-based invalidation
-        is required, use Redis or the in-memory backend instead.
+        Memcached has no key enumeration, so a pattern cannot be resolved to a
+        set of keys to delete.
+
+        This used to log a warning and return ``0``. ``0`` is what a successful
+        deletion of nothing looks like, so a caller that invalidates by pattern
+        -- ``delete_pattern("user:42:*")`` after a profile update -- saw
+        success, kept its caches populated, and served stale data until TTL.
+        An error cannot be mistaken for that.
 
         Args:
             pattern: Glob pattern (not supported by Memcached).
 
         Returns:
-            Always 0 — Memcached does not support key enumeration.
+            Always ``Err(CacheError)``: the operation cannot be honoured.
         """
         logger.warning(
             "delete_pattern is not supported by Memcached (pattern: '%s'). "
             "Use tag-based invalidation or switch to Redis.",
             pattern,
         )
-        return 0
+        return Err(
+            CacheWriteError(
+                key=pattern,
+                reason="delete_pattern_not_supported: memcached has no key "
+                "enumeration, so stale entries cannot be invalidated by pattern",
+            )
+        )
 
     def get_stats(self) -> dict[str, int | float | str] | None:
         """Return counters; Memcached does not expose portable key counts."""
@@ -378,12 +423,12 @@ class MemcachedCacheBackend(CacheBackendProtocol):
                     },
                 },
             )
-        except Exception as e:
-            logger.exception("Memcached health check failed")
+        except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
+            logger.error("Memcached health check failed", error_type=type(e).__name__)
             return HealthCheckResult(
                 component="cache:memcached",
                 status=HealthStatus.UNHEALTHY,
-                error=str(e),
+                error=type(e).__name__,
                 details={
                     "backend": "memcached",
                     "servers": self._servers,

@@ -93,15 +93,15 @@ class SearchResourceProvider:
             limit = self._default_limit
 
         try:
-            result = await self._search.search(  # type: ignore[call-arg]
+            result = await self._search.search(
                 index=index,
                 query=query,
                 limit=limit,
             )
             if hasattr(result, "is_ok"):
                 if result.is_ok():
-                    return dumps_str(result.unwrap())  # type: ignore[attr-defined]
-                error = result.unwrap_err()  # type: ignore[attr-defined]
+                    return dumps_str(result.unwrap())
+                error = result.unwrap_err()
                 return dumps_str({"error": f"Search failed ({type(error).__name__})"})
             return dumps_str(result)
         except Exception as exc:  # noqa: BLE001 — resource read failures are logged, never raised

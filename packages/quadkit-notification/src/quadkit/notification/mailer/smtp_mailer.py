@@ -20,6 +20,7 @@ from quadkit.contracts.mailer import (
 )
 from quadkit.contracts.mailer.types import Attachment
 from quadkit.logging import get_logger
+from quadkit.notification._redact import email_hint
 from quadkit.notification.constants import DEFAULT_FROM_EMAIL
 from quadkit.notification.exceptions import SMTPMailerError
 from quadkit.result import Err, Ok, Result
@@ -151,7 +152,9 @@ class SMTPMailer:
             # MessageError covers HeaderParseError/HeaderWriteError raised
             # by as_string() on CRLF-infiltrated headers (defense-in-depth:
             # EmailMessage validation rejects these at construction).
-            logger.warning("smtp_send_failed", error=str(exc), host=self.host)
+            logger.warning(
+                "smtp_send_failed", error_type=type(exc).__name__, host=self.host
+            )
             return Err(SMTPMailerError(str(exc)))
 
         receipt = MessageDeliveryReceipt(
@@ -159,7 +162,7 @@ class SMTPMailer:
             backend="smtp",
             channel="email",
         )
-        logger.info("smtp_sent", to=message.to, subject=message.subject)
+        logger.info("smtp_sent", to=[email_hint(address) for address in message.to])
         return Ok(receipt)
 
     async def health_check(self, timeout: float = 5.0) -> HealthCheckResult:

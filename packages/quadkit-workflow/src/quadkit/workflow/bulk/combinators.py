@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import aclosing
 from typing import TYPE_CHECKING
 
-from quadkit.workflow.bulk.models import R, T
+from quadkit.workflow.bulk.models import BulkOperationError, R, T
 from quadkit.workflow.bulk.operation import BulkOperation
 
 if TYPE_CHECKING:
@@ -26,15 +27,18 @@ async def bulk_map(
     items: list[T] | AsyncIterable[T],
     config: BulkOperationConfig | None = None,
 ) -> list[R]:
-    """Apply a function to each item and return results."""
+    """Apply a function to each item; raise rather than return partial results."""
 
     async def processor(batch: list[T]) -> list[R]:
         return [func(item) for item in batch]
 
     operation = BulkOperation(config, processor)
     results = []
-    async for batch_result in operation.execute(items):
-        results.extend(batch_result.results)
+    async with aclosing(operation.execute(items)) as batches:
+        async for batch_result in batches:
+            if batch_result.errors:
+                raise BulkOperationError("Bulk map batch failed") from None
+            results.extend(batch_result.results)
     return results
 
 
@@ -46,14 +50,22 @@ async def bulk_filter(
     """Filter items using a predicate function in batches."""
 
     async def processor(batch: list[T]) -> list[T]:
-        tasks = [predicate(item) for item in batch]
-        results = await asyncio.gather(*tasks)
-        return [item for item, keep in zip(batch, results, strict=False) if keep]
+        async def evaluate(item: T) -> bool:
+            keep = await predicate(item)
+            if type(keep) is not bool:
+                raise TypeError("Bulk filter predicate must return a boolean")
+            return keep
+
+        # TaskGroup cancels and joins siblings on failure before a retry begins.
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(evaluate(item)) for item in batch]
+        return [item for item, task in zip(batch, tasks, strict=True) if task.result()]
 
     operation = BulkOperation(config, processor)
     operation._allow_variable_results = True
-    async for result in operation.execute(items):
-        yield result
+    async with aclosing(operation.execute(items)) as batches:
+        async for result in batches:
+            yield result
 
 
 async def bulk_reduce(

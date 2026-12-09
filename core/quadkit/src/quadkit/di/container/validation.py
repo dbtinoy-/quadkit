@@ -71,7 +71,7 @@ class ContainerValidator:
                         logger.warning(
                             "validate.scope_check_unhashable_hint",
                             service_type=service_name,
-                            error=str(e),
+                            error_type=type(e).__name__,
                         )
                     else:
                         # Factory functions or lambdas without type hints —
@@ -86,13 +86,13 @@ class ContainerValidator:
                     logger.warning(
                         "validate.scope_check_attribute_error",
                         service_type=service_name,
-                        error=str(e),
+                        error_type=type(e).__name__,
                     )
                 except (KeyError, ValueError) as e:
                     logger.warning(
                         "validate.scope_check_resolution_error",
                         service_type=service_name,
-                        error=str(e),
+                        error_type=type(e).__name__,
                     )
 
         return issues
@@ -124,7 +124,7 @@ class ContainerValidator:
                 logger.debug(
                     "validate_no_orphans.dep_resolution_error",
                     service_type=getattr(service_type, "__name__", str(service_type)),
-                    error=str(e),
+                    error_type=type(e).__name__,
                 )
                 continue
 

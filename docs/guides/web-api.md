@@ -98,7 +98,7 @@ renames the wire name when it differs from the Python name.
 body to a [pydantic](https://docs.pydantic.dev/) `BaseModel`.
 Validation failures never reach the route: the client gets a
 `422` problem response with one entry per bad field, for example
-`{"field": "payload.title", "code": "missing"}`.
+`{"field": "title", "code": "missing"}`.
 
 **Other sources.** Matching decorators exist for every input channel:
 `header(alias=...)`, `cookie(...)`, `form(...)`, `path(...)`, and

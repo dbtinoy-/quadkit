@@ -275,7 +275,7 @@ class OpenRouterClient(AbstractLLMClient):
             # LLMErrors via _handle_error_as_result (429 → rate limit,
             # timeout → LLMTimeoutError, etc.).
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("OpenRouter request failed") from None
 
     async def _stream_completion(
@@ -339,7 +339,7 @@ class OpenRouterClient(AbstractLLMClient):
                             "openrouter_sse_parse_failed", error_type=safe_error_type(e)
                         )
                         continue
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("OpenRouter streaming failed") from None
 
     async def embeddings(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
@@ -357,7 +357,7 @@ class OpenRouterClient(AbstractLLMClient):
             data: Any = response.json
             embeddings = sorted(data.get("data", []), key=lambda x: x.get("index", 0))
             return [item["embedding"] for item in embeddings]
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("OpenRouter request failed") from None
 
     async def close(self) -> None:

@@ -1,9 +1,9 @@
-import pytest
-
 from unittest.mock import patch
 
+import pytest
+
+from quadkit.cache.stores.redis_state import RedisStateStore
 from quadkit.contracts.core import HealthStatus
-from quadkit.cache.stores.redis_state import RedisError, RedisStateStore
 
 
 @pytest.mark.asyncio
@@ -33,7 +33,7 @@ async def test_health_check_logs_exception(monkeypatch):
 
     with patch("quadkit.cache.stores.redis_state.logger") as mock_logger:
         await store.health_check()
-    
+
     # Verify logger was called with the expected message
-    mock_logger.exception.assert_called_once()
-    assert "Redis health check failed" in mock_logger.exception.call_args[0][0]
+    mock_logger.error.assert_called_once()
+    assert "Redis health check failed" in mock_logger.error.call_args[0][0]

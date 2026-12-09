@@ -245,7 +245,7 @@ class DatabaseManager:
                             if hasattr(conn_cm, "__aexit__"):
                                 await conn_cm.__aexit__(None, None, None)
                         except (AttributeError, TypeError, RuntimeError):
-                            logger.exception("Error exiting connection context manager")
+                            logger.error("Error exiting connection context manager")
                     else:
                         try:
                             cp = self.provider.connection_pool
@@ -257,17 +257,20 @@ class DatabaseManager:
                             ConnectionError,
                             RuntimeError,
                         ):
-                            logger.exception("Error returning connection to pool")
+                            logger.error("Error returning connection to pool")
                 else:
                     # No pool — close raw connection to prevent leaks.
                     try:
+                        close_fn = getattr(connection, "close", None)
                         if (
-                            hasattr(connection, "close")
+                            close_fn is not None
                             and not getattr(connection, "is_closed", lambda: False)()
                         ):
-                            await connection.close()  # type: ignore[union-attr]
+                            await close_fn()
                     except Exception as e:  # noqa: BLE001 — best-effort cleanup; must not raise in finally
-                        logger.debug("connection_close_failed", error=str(e))
+                        logger.debug(
+                            "connection_close_failed", error_type=type(e).__name__
+                        )
             self._context_var.reset(token)
 
     def get_unit_of_work(self) -> UnitOfWorkProtocol:

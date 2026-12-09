@@ -107,7 +107,10 @@ async def test_always_fails_lands_in_the_dead_letter_queue(
     body = (await client.get("/api/tasks/dlq")).json()
     entry = next(e for e in body["entries"] if e["job_name"] == "always_fails")
     assert entry["kwargs"] == {"reason": "seeded DLQ example"}
-    assert "permanent failure" in entry["error"]
+    # The DLQ stores a redacted label, not the handler's message: the seeded
+    # handler raises RuntimeError("permanent failure: ...") and the worker
+    # keeps only the type. See quadkit-tasks docs/BACKENDS.md.
+    assert entry["error"] == "Task failed (RuntimeError)"
 
 
 @pytest.mark.asyncio

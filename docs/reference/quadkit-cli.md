@@ -4,8 +4,8 @@ The development command line: project scaffolding, generators, and dev
 commands. It installs the `quadkit` console script.
 
 - **Install**: `pip install quadkit-cli` · Python `>= 3.11`
-- **Version** (versioned independently): `0.0.50`
-  → [stability policy](./stability.md)
+- **Version** (source manifest; versioned independently): `0.0.60`
+  → [stability policy](./stability.md); verify the version is published on PyPI before pinning it.
 - **Issues**: <https://github.com/dbtinoy-/quadkit/issues>
 
 ## Extras

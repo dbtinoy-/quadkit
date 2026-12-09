@@ -339,7 +339,11 @@ class TestMonitorProvider:
         assert result.error == "OSError: connection check failed"
         assert "Connection failed" not in result.error
         warning_spy.warning.assert_called_once()
-        assert warning_spy.warning.call_args.kwargs["error"] == "Connection failed"
+        assert warning_spy.warning.call_args.kwargs == {
+            "component": "monitor",
+            "error_type": "OSError",
+        }
+        assert "Connection failed" not in str(warning_spy.warning.call_args)
 
     def test_record_request_increments_counter(self, provider: MonitorProvider) -> None:
         provider.record_request("GET", "/test", 0.1, 200)

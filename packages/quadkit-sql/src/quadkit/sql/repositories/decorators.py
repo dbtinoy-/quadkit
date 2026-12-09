@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 import functools
 import time
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from quadkit.logging import get_logger, safe_error_type
 
@@ -71,7 +71,7 @@ def timed(operation: str | None = None) -> Callable[[F], F]:
                 )
                 raise
 
-        return wrapper  # type: ignore[return-value]
+        return cast("F", wrapper)
 
     return decorator
 
@@ -131,7 +131,7 @@ def cacheable(
                 logger.debug("repository_cache_set", operation=prefix, ttl=ttl)
             return result
 
-        return wrapper  # type: ignore[return-value]
+        return cast("F", wrapper)
 
     return decorator
 

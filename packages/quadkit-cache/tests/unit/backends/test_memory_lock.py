@@ -1,7 +1,6 @@
 """Tests for memory lock store."""
 
 import pytest
-import time
 
 from quadkit.cache.backends.memory_lock import MemoryLockStore
 
@@ -64,8 +63,8 @@ class TestMemoryLockStore:
     @pytest.mark.asyncio
     async def test_is_locked_false_after_expiry(self, store):
         """Should return False after lock expires."""
-        await store.acquire("test-lock", "owner1", ttl=0)
-        await asyncio.sleep(0.01)
+        await store.acquire("test-lock", "owner1", ttl=1)
+        store._locks["test-lock"]["expires_at"] = 0
         result = await store.is_locked("test-lock")
         assert result is False
 
@@ -73,10 +72,7 @@ class TestMemoryLockStore:
     async def test_health_check(self, store):
         """Should return healthy status."""
         result = await store.health_check()
-        
+
         assert result.status.value == "healthy"
         assert result.component == "memory-lock"
         assert "locks_count" in result.details
-
-
-import asyncio

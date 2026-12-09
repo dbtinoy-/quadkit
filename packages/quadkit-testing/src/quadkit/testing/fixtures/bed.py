@@ -47,6 +47,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Self,
+    cast,
 )
 
 from quadkit.di.provider import Provider
@@ -64,13 +65,15 @@ try:
         MockProvider as MockProvider,
     )
 except ImportError:  # pragma: no cover - best-effort re-export for test convenience
-    MockProvider = None  # type: ignore[assignment,misc]
-    MockDatabaseProvider = MockProvider  # type: ignore[assignment,misc]
+    MockProvider = None  # type: ignore[assignment,misc]  # optional mock provider fallback
+    MockDatabaseProvider = MockProvider  # type: ignore[assignment,misc]  # optional mock provider fallback
 
 
 pytest: Any | None = None
 try:
-    import pytest
+    import pytest as _pytest  # noqa: PT013 - optional import; module re-exports as `pytest`
+
+    pytest = _pytest
 except ImportError:
     pytest = None
 
@@ -79,13 +82,13 @@ except ImportError:
 # logging module isn't available at import time.
 try:
     from quadkit.logging import get_logger
-except Exception as _exc:  # pragma: no cover - fallback for static checks/runtime
+except Exception as _exc:  # noqa: BLE001 — re-raised unless it is the ImportError this fallback exists for  # pragma: no cover
     # Only swallow ImportError (module not available); re-raise unexpected errors
     if not isinstance(_exc, ImportError):
         raise
     from logging import Logger as _Logger
 
-    def get_logger(name: str | None = None) -> _Logger:  # type: ignore[misc]
+    def get_logger(name: str | None = None) -> _Logger:  # type: ignore[misc]  # fallback logger signature
         """Fallback implementation matching the real signature and return type
         so runtime imports and static analysis agree.
         """
@@ -389,17 +392,22 @@ class TestEnvironment:
         # Get the container
         self.container = self.app.container
 
-        # For testing convenience, allow TestClient to be constructed with
-        # `test_bed.app.set_asgi_handler` by exposing a callable ASGI app
-        # attribute after setup has completed.
+        # Testing convenience: some tests construct TestClient via
+        # ``test_bed.app.set_asgi_handler``. It must actually register the
+        # handler rather than accept and discard it — the web provider calls
+        # this when it exists in preference to assigning ``_asgi_handler``, so
+        # a no-op stub here leaves the Application with no ASGI callable and
+        # every request fails with "Application has no ASGI handler
+        # registered".
         with suppress(Exception):
             if hasattr(self.app, "set_asgi_handler"):
-                # If it's already a method, we might be overriding it or it might be a property
-                # In most tests, they expect app.set_asgi_handler to be the ASGI callable (Starlette app)
-                # But here we just ensure it exists if some code expects it.
                 pass
             else:
-                self.app.set_asgi_handler = lambda _: None  # type: ignore[attr-defined]
+
+                def _set_asgi_handler(handler: Any) -> None:
+                    cast("Any", self.app)._asgi_handler = handler
+
+                cast("Any", self.app).set_asgi_handler = _set_asgi_handler
 
         return self.app
 
@@ -415,14 +423,14 @@ class TestEnvironment:
                     await provider.shutdown()
                 except Exception as exc:  # noqa: BLE001 — best-effort shutdown; a failing provider must not block the rest
                     logger.debug(
-                        "provider_shutdown_failed", error=str(exc)
+                        "provider_shutdown_failed", error_type=type(exc).__name__
                     )  # Best effort shutdown
 
             if self._owns_app:
                 try:
                     await self.app.stop()
                 except Exception as exc:  # noqa: BLE001 — best-effort shutdown; a failing provider must not block teardown
-                    logger.debug("app_shutdown_failed", error=str(exc))
+                    logger.debug("app_shutdown_failed", error_type=type(exc).__name__)
                 self.app = None
                 self.container = None
 

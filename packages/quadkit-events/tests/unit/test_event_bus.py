@@ -446,3 +446,59 @@ class TestEventBus:
         await bus.flush()  # wait for drain task to dispatch all handlers
 
         assert max_seen == 2  # Should not exceed limit of 2
+
+
+class TestUnhandledPublishIsObservable:
+    """Publishing to zero subscribers is allowed, but must leave a trace.
+
+    `allow_no_handlers=True` is a reasonable default for pub/sub: an event with
+    no listener is not an error. What was missing is that it resolved to
+    `Ok(None)` with nothing written anywhere, so from the publish site an
+    application whose handler failed to register looked exactly like one that
+    was handling every event. A publish nobody saw is event loss, and the only
+    way to notice it was a missing side effect in production.
+    """
+
+    @pytest.mark.asyncio
+    async def test_unhandled_publish_logs_the_event_type(self) -> None:
+        bus = EventBusImpl()
+        event = _UnhandledEvent(aggregate_id=uuid4())
+
+        with patch("quadkit.events.buses.event.logger") as log:
+            result = await bus.publish(event)
+
+        assert result.is_ok()
+        handled = [
+            c for c in log.warning.call_args_list
+            if c.args and c.args[0] == "event_published_without_handlers"
+        ]
+        assert handled, "an unhandled publish must be logged"
+        assert handled[0].kwargs["event_type"] == "_UnhandledEvent"
+
+    @pytest.mark.asyncio
+    async def test_handled_publish_does_not_log_the_warning(self) -> None:
+        """The warning must mean something: no subscriber, not every publish."""
+        bus = EventBusImpl()
+        seen: list[object] = []
+
+        async def _handler(event: object) -> None:
+            seen.append(event)
+
+        bus.subscribe(_UnhandledEvent, _handler)
+        event = _UnhandledEvent(aggregate_id=uuid4())
+
+        with patch("quadkit.events.buses.event.logger") as log:
+            await bus.publish(event)
+            # Dispatch is asynchronous: publish returns once the event is
+            # queued, so the handler needs a turn before it has run.
+            await asyncio.sleep(0.1)
+
+        names = [c.args[0] for c in log.warning.call_args_list if c.args]
+        assert "event_published_without_handlers" not in names
+        assert seen, "a registered handler must run"
+
+
+class _UnhandledEvent(Event):  # noqa: F821 — `Event` imported at module scope
+    """Test event with no registered handler."""
+
+    value: str = "x"

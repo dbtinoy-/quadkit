@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from quadkit.testing.clients.ai.data import AITestData
@@ -34,7 +34,7 @@ class AITestClient:
     @property
     def test_data(self) -> AITestData:
         """Return the :class:`AITestData` instance owned by the test bed."""
-        return self.test_bed.test_data  # type: ignore[attr-defined,no-any-return]
+        return cast("AITestData", cast("Any", self.test_bed).test_data)
 
     @property
     def tokens_used(self) -> int:

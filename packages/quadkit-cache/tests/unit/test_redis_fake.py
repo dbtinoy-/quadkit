@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from quadkit.testing.fakes.redis import FakeRedisClient
 
 
@@ -120,3 +122,55 @@ class TestFakeRedisIsolation:
     ) -> None:
         """The redis_fake fixture yields an empty client per test."""
         assert await redis_fake.exists("anything") == 0
+
+
+class TestFakeRedisKeyEnumeration:
+    """`scan_iter` and `keys`, which key-enumerating callers depend on.
+
+    `RedisStateStore.keys` -- and therefore `RedisCacheBackend.clear` and
+    `delete_pattern` -- go through `scan_iter`. The fake did not implement it,
+    so every such call raised `AttributeError` against the fake and the
+    namespace-safety path had no offline coverage at all.
+    """
+
+    async def test_scan_iter_yields_all_keys_without_match(
+        self, redis_fake: FakeRedisClient
+    ) -> None:
+        """With no match pattern every live key is yielded."""
+        await redis_fake.set("a", 1)
+        await redis_fake.set("b", 2)
+        assert sorted([key async for key in redis_fake.scan_iter()]) == ["a", "b"]
+
+    async def test_scan_iter_applies_glob_match(
+        self, redis_fake: FakeRedisClient
+    ) -> None:
+        """Only keys matching the Redis glob pattern are yielded."""
+        await redis_fake.set("tenant-a:1", 1)
+        await redis_fake.set("tenant-b:1", 2)
+        found = [key async for key in redis_fake.scan_iter(match="tenant-a:*")]
+        assert found == ["tenant-a:1"]
+
+    async def test_scan_iter_skips_expired_keys(
+        self, redis_fake: FakeRedisClient
+    ) -> None:
+        """A key past its TTL is not enumerated."""
+        await redis_fake.set("gone", 1, px=1)
+        await redis_fake.set("stays", 2)
+        await asyncio.sleep(0.02)
+        assert [key async for key in redis_fake.scan_iter()] == ["stays"]
+
+    async def test_keys_returns_matches_sorted(
+        self, redis_fake: FakeRedisClient
+    ) -> None:
+        """`keys()` returns every match, in sorted order."""
+        await redis_fake.set("p:2", 2)
+        await redis_fake.set("p:1", 1)
+        assert await redis_fake.keys("p:*") == ["p:1", "p:2"]
+
+    async def test_question_mark_matches_one_character(
+        self, redis_fake: FakeRedisClient
+    ) -> None:
+        """`?` is a single-character wildcard, as in Redis."""
+        await redis_fake.set("k1", 1)
+        await redis_fake.set("k12", 2)
+        assert [key async for key in redis_fake.scan_iter(match="k?")] == ["k1"]

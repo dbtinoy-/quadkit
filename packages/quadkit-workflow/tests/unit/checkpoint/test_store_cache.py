@@ -1,4 +1,5 @@
 """Unit tests for CacheContentCheckpointStore."""
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -69,8 +70,9 @@ class TestCacheContentCheckpointStore:
         await store.set(sample_key, sample_entry)
 
         # Mock the get to return the serialized entry
-        from quadkit.serialization import dumps
-        cache_backend.get = AsyncMock(return_value=Ok(dumps(sample_entry)))
+        cache_backend.get = AsyncMock(
+            return_value=Ok(cache_backend.set.await_args.args[1])
+        )
 
         result = await store.get(sample_key)
         assert result is not None
@@ -119,6 +121,6 @@ class TestCacheContentCheckpointStore:
     async def test_list_by_stage_returns_empty(
         self, store: CacheContentCheckpointStore
     ):
-        """Cache backend does not support listing by stage; returns empty."""
-        result = await store.list_by_stage("stage-a")
-        assert result == []
+        """Cache backend does not support listing by stage."""
+        with pytest.raises(NotImplementedError, match="listing"):
+            await store.list_by_stage("stage-a")

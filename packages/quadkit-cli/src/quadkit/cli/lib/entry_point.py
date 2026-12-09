@@ -48,7 +48,12 @@ def detect_factory_attr(file_path: str) -> str | None:
     try:
         source = Path(file_path).read_text()
         tree = ast.parse(source)
-    except Exception:  # noqa: BLE001 — a bad entry point config is treated as absent
+    except (
+        OSError,
+        SyntaxError,
+        ValueError,
+        TypeError,
+    ):  # bad entry point config treated as absent
         return None
 
     # Collect all top-level names: function defs, assignments, and imports

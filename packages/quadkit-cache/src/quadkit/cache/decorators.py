@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 import functools
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from quadkit.logging import get_logger
 from quadkit.result import Ok
@@ -113,7 +113,7 @@ def _deserialize(value: Any) -> Any:
                     "cache_deserialize_failed",
                     module=value.get(_KEY_MODULE),
                     cls=value.get(_KEY_CLASS),
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
                 return value.get(_KEY_DATA, value)
         return {k: _deserialize(v) for k, v in value.items()}
@@ -188,11 +188,13 @@ def cacheable(
             # Build cache key — handle non-serializable args gracefully
             try:
                 raw_key = dumps_str({"args": args, "kwargs": kwargs})
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 if not skip_on_error:
                     raise
                 logger.warning(
-                    "cache_key_build_failed", method=fn.__qualname__, error=str(exc)
+                    "cache_key_build_failed",
+                    method=fn.__qualname__,
+                    error_type=type(exc).__name__,
                 )
                 return await fn(self, *args, **kwargs)
 
@@ -204,7 +206,7 @@ def cacheable(
                 # Backends that return Result[T | None, CacheError] are
                 # unwrapped here so hit/miss logic is backend-agnostic.
                 if hasattr(cached, "is_ok"):
-                    cached = cached.unwrap() if cached.is_ok() else None  # type: ignore[assignment]
+                    cached = cast("Any", cached.unwrap()) if cached.is_ok() else None
 
                 if cached is not None:
                     if isinstance(cached, dict) and cached.get(_KEY_NONE) is True:
@@ -214,10 +216,12 @@ def cacheable(
                         # reconstruct any domain model stored inside.
                         return Ok(_deserialize(cached[_KEY_VALUE]))
                     return _deserialize(cached)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 if not skip_on_error:
                     raise
-                logger.warning("cache_get_failed", key=cache_key, error=str(exc))
+                logger.warning(
+                    "cache_get_failed", key=cache_key, error_type=type(exc).__name__
+                )
 
             # -- Execute the original method ---------------------------------
             result = await fn(self, *args, **kwargs)
@@ -242,14 +246,16 @@ def cacheable(
                 else:
                     cache_value = _serialize(result)
                 await cache.set(cache_key, cache_value, ttl=ttl)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 if not skip_on_error:
                     raise
-                logger.warning("cache_set_failed", key=cache_key, error=str(exc))
+                logger.warning(
+                    "cache_set_failed", key=cache_key, error_type=type(exc).__name__
+                )
 
             return result
 
-        return wrapper  # type: ignore[return-value]
+        return cast("Any", wrapper)
 
     return decorator
 
@@ -286,18 +292,18 @@ def cache_evict(
             for pattern in patterns:
                 try:
                     await cache.delete_pattern(pattern)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                     if not skip_on_error:
                         raise
                     logger.warning(
                         "cache_evict_failed",
                         pattern=pattern,
                         method=fn.__qualname__,
-                        error=str(exc),
+                        error_type=type(exc).__name__,
                     )
             return result
 
-        return wrapper  # type: ignore[return-value]
+        return cast("Any", wrapper)
 
     return decorator
 

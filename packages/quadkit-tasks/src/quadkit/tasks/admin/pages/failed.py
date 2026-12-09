@@ -54,7 +54,7 @@ class TasksFailedPage:
         try:
             fetch_failed = getattr(self._result_store, "get_failed", None)
             tasks = await fetch_failed() if fetch_failed is not None else []
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.warning(
                 "tasks_failed.store_unavailable",
                 error_type=safe_error_type(exc),

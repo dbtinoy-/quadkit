@@ -61,7 +61,7 @@ class LifecycleEventEmitter:
                         "%s.failed",
                         log_key,
                         provider=provider_name,
-                        error=str(e),
+                        error_type=type(e).__name__,
                     )
 
     async def emit_application_bootstrap(self) -> None:
@@ -103,7 +103,7 @@ class LifecycleEventEmitter:
                 logger.warning(
                     "lifecycle.module_init.failed",
                     provider=provider_name,
-                    error=str(e),
+                    error_type=type(e).__name__,
                 )
 
     async def emit_module_booted(self) -> None:
@@ -131,7 +131,6 @@ class LifecycleEventEmitter:
                     "lifecycle.on_module_booted.error",
                     module=module_class.__name__,
                     error_type=type(e).__name__,
-                    error=str(e),
                 )
 
     async def emit_module_shutdown(self) -> None:
@@ -162,7 +161,6 @@ class LifecycleEventEmitter:
                     "lifecycle.on_module_shutdown.error",
                     module=module_class.__name__,
                     error_type=type(e).__name__,
-                    error=str(e),
                 )
 
 

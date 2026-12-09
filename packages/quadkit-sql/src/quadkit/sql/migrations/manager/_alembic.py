@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from quadkit.contracts import (
     MigrationRecord,
@@ -343,7 +343,7 @@ class AlembicManager:
         Args:
             revision: Revision to stamp the database with.
         """
-        await self.engine.stamp(revision)  # type: ignore[attr-defined]
+        await self.engine.stamp(revision)
 
     async def edit(self, revision: str) -> None:
         """Edit a revision file in the default editor.
@@ -439,7 +439,11 @@ class AlembicManager:
         except DatabaseError:
             raise
         except Exception as exc:  # noqa: BLE001 — migration framework may raise non-database exceptions; logged and returns False
-            logger.error("rollback_migration_failed", version=version, error=str(exc))
+            logger.error(
+                "rollback_migration_failed",
+                version=version,
+                error_type=type(exc).__name__,
+            )
             return False
         else:
             return True
@@ -492,7 +496,7 @@ class AlembicManager:
 
         session_cm = None
         if hasattr(self._provider, "session"):
-            session_cm = self._provider.session()  # type: ignore[union-attr]
+            session_cm = cast("Any", self._provider).session()
 
         try:
             if session_cm:
@@ -502,7 +506,7 @@ class AlembicManager:
                         await session.commit()
             # Simple provider or connection string fallback
             elif hasattr(self._provider, "execute"):
-                await self._provider.execute(sql)  # type: ignore[union-attr]
+                await cast("Any", self._provider).execute(sql)
             else:
                 # Last resort fallback to raw execution
                 import aiosqlite
@@ -515,7 +519,7 @@ class AlembicManager:
 
             return True
         except (DatabaseError, QueryError, OSError, RuntimeError) as e:
-            logger.exception("apply_migration failed")
+            logger.error("apply_migration failed")
             if session_cm:
                 try:
                     # Some session CMs might not have rollback on the CM itself but on the session
@@ -523,7 +527,7 @@ class AlembicManager:
                     if hasattr(session_cm, "rollback"):
                         await session_cm.rollback()
                 except (DatabaseError, QueryError, OSError, RuntimeError):
-                    logger.exception(
+                    logger.error(
                         "Rollback failed during migration apply",
                     )
             raise DatabaseError(f"Migration apply failed: {e}") from e

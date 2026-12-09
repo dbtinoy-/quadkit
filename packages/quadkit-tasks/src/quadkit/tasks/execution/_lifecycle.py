@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from quadkit.contracts.core import HookRegistryProtocol, TaskManagerProtocol
     from quadkit.contracts.infra.resilience import RetryPolicyProtocol
     from quadkit.tasks.dlq.core import DeadLetterQueue
+    from quadkit.tasks.dlq.persistent import PersistentDeadLetterQueue
     from quadkit.tasks.observability.core import TaskDashboard
     from quadkit.tasks.progress.core import ProgressStore
     from quadkit.tasks.results.core import ResultStore
@@ -42,12 +43,12 @@ class TaskWorkerServices:
         dashboard: Observability dashboard for worker and job metrics.
         retry_policy: Retry policy implementation (from ``the optional provider``).
         task_manager: Kernel task manager for critical shutdown registration.
-        idempotency_manager: Manager for at-most-once job execution.
+        idempotency_manager: Optional best-effort completed-job lookup; not an execution claim.
         logger: Optional logger instance.
     """
 
     container: Any = None
-    dead_letter_queue: DeadLetterQueue | None = None
+    dead_letter_queue: DeadLetterQueue | PersistentDeadLetterQueue | None = None
     result_store: ResultStore | None = None
     progress_store: ProgressStore | None = None
     dashboard: TaskDashboard | None = None

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from quadkit.contracts.data import InvalidIdentifierError
+from quadkit.contracts.data import InvalidIdentifierError, RawSQL
 from quadkit.sql.specification import (
     FieldBetween,
     FieldEquals,
@@ -72,6 +72,21 @@ def test_composed_spec_quotes_columns() -> None:
 
 def test_raw_spec_passthrough_unchanged() -> None:
     """RawSpecification is intentionally raw, but parameters stay bound."""
-    sql, params = RawSpecification("id = ?", [5]).to_sql()
+    sql, params = RawSpecification("id = ?", [5], trusted=True).to_sql()
     assert sql == "id = ?"
     assert params == [5]
+
+
+def test_raw_spec_requires_explicit_trust() -> None:
+    with pytest.raises(ValueError, match="trusted=True"):
+        RawSpecification("id = ?", [5])
+
+
+def test_raw_sql_requires_explicit_trust() -> None:
+    with pytest.raises(ValueError, match="trusted=True"):
+        RawSQL("SELECT 1")
+
+
+def test_raw_sql_allows_explicit_trust() -> None:
+    raw = RawSQL("SELECT 1", trusted=True)
+    assert str(raw) == "SELECT 1"

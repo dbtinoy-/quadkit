@@ -71,7 +71,7 @@ class GraphQLIntegration:
                     except (LookupError, RuntimeError, OSError) as exc:
                         logger.warning(
                             "GraphQL WS transport init failed",
-                            error=str(exc),
+                            error_type=type(exc).__name__,
                         )
                         await websocket.close(code=1013)
                         return
@@ -191,5 +191,8 @@ class GraphQLIntegration:
                 ws_route = WebSocketRoute(str(ws_path), graphql_ws_cls)
                 app.routes.append(ws_route)
                 logger.info("GraphQL WebSocket registered at %s", ws_path)
-            except (ImportError, AttributeError, RuntimeError):
-                logger.exception("Failed to register GraphQL WebSocket route")
+            except (ImportError, AttributeError, RuntimeError) as exc:
+                logger.error(
+                    "Failed to register GraphQL WebSocket route",
+                    error_type=type(exc).__name__,
+                )

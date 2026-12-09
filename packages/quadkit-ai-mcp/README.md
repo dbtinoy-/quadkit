@@ -16,6 +16,15 @@ Model Context Protocol (MCP) server and client implementation for the Quadkit Fr
 uv add quadkit-ai-mcp
 ```
 
+Optional extras:
+
+```bash
+uv add "quadkit-ai-mcp[cli]"   # MCP CLI commands/generators (typer, jinja2)
+uv add "quadkit-ai-mcp[http]"  # HTTP/SSE client transports and web connectors (aiohttp)
+uv add "quadkit-ai-mcp[gdrive]" # Google Drive connector (google-auth)
+uv add "quadkit-ai-mcp[all]"   # All optional runtime extras
+```
+
 ## Quick Start
 
 ```python
@@ -47,10 +56,9 @@ async with Application.boot(modules=[AppModule]) as app:
     ...
 ```
 
-> **Note:** Full-module boot is currently limited — `MCPModule` registers handlers
-> during the boot phase, which the container freeze (QK_ERR_DI_001) prevents.
-> Use `Application.boot` for other modules; for MCP, resolve controllers/services
-> directly from the container (`container.resolve(MyController)`) in tests.
+> **Lifecycle:** `MCPModule` pre-registers MCP services during registration and
+> binds fully wired handlers/server/transports during boot, so it is compatible
+> with the container freeze lifecycle used by `Application.boot(...)`.
 
 ## Configuration
 
@@ -108,6 +116,17 @@ MCPModule.configure(config)
 | `cors_origins` | `[]` | `QK_AI_MCP__CORS_ORIGINS` | CORS allowed origins |
 | `max_request_size` | `1048576` | `QK_AI_MCP__MAX_REQUEST_SIZE` | Max request size (bytes) |
 | `request_timeout` | `30.0` | `QK_AI_MCP__REQUEST_TIMEOUT` | Request timeout (seconds) |
+
+## Security
+
+MCP exposes tool/resource/prompt execution surfaces. Treat connector and transport configuration as security-sensitive.
+
+- **Auth by default:** `allow_unauthenticated` defaults to `false`. For non-development HTTP use, configure an explicit authorizer/allowed-principal policy; only set `allow_unauthenticated=True` for intentional local/dev use.
+- **Network exposure:** default host is `0.0.0.0`. Bind to loopback/private interfaces and place behind trusted ingress where appropriate.
+- **Connector boundaries:** filesystem, web fetch/search, GitHub, Slack, Google Drive, and SQL connectors must be configured with least privilege. Prefer read-only SQL, explicit allowed paths/hosts/origins, and scoped credentials.
+- **SSRF/path traversal:** web fetch validates schemes and blocks unsafe targets/redirects; filesystem connectors enforce root/path constraints. Keep these checks enabled and add app-specific allowlists.
+- **Audit/log redaction:** handlers avoid logging tool arguments/results and redact sensitive resource URI parts (query/fragment/userinfo). Do not add raw argument/result logging.
+- **Threat model:** assume MCP inputs and tool arguments can be adversarial. Validate at boundaries, enforce authorization before handler dispatch, and treat external provider outputs as untrusted.
 
 ## Module Factory Methods
 

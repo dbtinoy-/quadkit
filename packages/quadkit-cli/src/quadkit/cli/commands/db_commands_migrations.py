@@ -9,6 +9,7 @@ from typing import Annotated
 import typer
 
 from quadkit.cli.commands import db_bootstrap
+from quadkit.cli.lib.redact import scrub_text
 from quadkit.cli.output import OutputManager
 from quadkit.cli.runtime import handle_errors
 
@@ -68,7 +69,7 @@ def create(
             result = await manager.create(name=name, message=message or name)
             out.print(f"[green]Created migration:[/green] {result}")
         except Exception as exc:  # noqa: BLE001
-            out.print(f"[red]Failed to create migration: {exc}[/red]")
+            out.print(f"[red]Failed to create migration: {scrub_text(str(exc))}[/red]")
             raise typer.Exit(1) from exc
 
     asyncio.run(_run())

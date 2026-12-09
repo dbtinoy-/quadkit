@@ -103,7 +103,7 @@ async def run_runtime_checks(
                             "Health contribution must return HealthCheckResult"
                         )
                     status = result.status
-            except Exception:  # CLI probe boundary; cancellation propagates to cleanup.
+            except Exception:  # noqa: BLE001 — a probe failure reports UNHEALTHY; cancellation is not an Exception
                 status = HealthStatus.UNHEALTHY
             disposition = (
                 CheckStatus.PASS

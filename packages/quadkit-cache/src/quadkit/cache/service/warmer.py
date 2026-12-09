@@ -91,7 +91,9 @@ class CacheWarmer:
                     logger.debug("cache_warm_ok", key=key)
                 except Exception as e:  # noqa: BLE001 — per-key failure must not abort the entire warm loop
                     results[key] = False
-                    logger.warning("cache_warm_failed", key=key, error=str(e))
+                    logger.warning(
+                        "cache_warm_failed", key=key, error_type=type(e).__name__
+                    )
 
         await asyncio.gather(*(_warm_one(k) for k in keys))
         warmed = sum(1 for v in results.values() if v)
@@ -121,7 +123,9 @@ class CacheWarmer:
                 await self._cache.set(key, value, ttl=ttl)
                 written += 1
             except Exception as e:  # noqa: BLE001 — per-key failure must not abort the bulk warm
-                logger.warning("cache_warm_dict_failed", key=key, error=str(e))
+                logger.warning(
+                    "cache_warm_dict_failed", key=key, error_type=type(e).__name__
+                )
         logger.info("cache_warm_dict_complete", written=written, total=len(data))
         return written
 

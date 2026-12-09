@@ -22,5 +22,4 @@ __all__ = [
     "MemcachedCacheBackend",
     "MemoryCacheBackend",
     "RedisCacheBackend",
-    "_compute_hash",
 ]

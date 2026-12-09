@@ -124,7 +124,7 @@ class RoomManager:
                     await ws.send_text(message)
                     return Ok(None)
                 except (OSError, RuntimeError) as exc:
-                    logger.debug("websocket_send_failed", error=str(exc))
+                    logger.debug("websocket_send_failed", error_type=type(exc).__name__)
                     return Err(RoomError(reason=f"websocket disconnected: {exc}"))
 
         return Err(RoomError(reason="user not in room"))

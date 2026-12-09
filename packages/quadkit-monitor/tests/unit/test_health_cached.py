@@ -118,8 +118,8 @@ async def test_cached_health_checker_no_provider():
 
 
 @pytest.mark.asyncio
-async def test_cached_health_db_failure_leaks_nothing_but_logs_detail(mocker):
-    """Raw exception strings never reach the JSON payload; full detail goes to logs."""
+async def test_cached_health_db_failure_keeps_raw_error_out_of_payload_and_logs(mocker):
+    """Both the payload and logs omit potentially sensitive exception text."""
     from quadkit.monitor.health import cached as cached_module
 
     db = MagicMock()
@@ -135,12 +135,15 @@ async def test_cached_health_db_failure_leaks_nothing_but_logs_detail(mocker):
     assert result.message == "ConnectionError: connection check failed"
     assert "offline" not in result.message
     warning_spy.warning.assert_called_once()
-    assert warning_spy.warning.call_args.kwargs["error"] == "offline"
-    assert warning_spy.warning.call_args.kwargs["component"] == "database"
+    assert warning_spy.warning.call_args.kwargs == {
+        "component": "database",
+        "error_type": "ConnectionError",
+    }
+    assert "offline" not in str(warning_spy.warning.call_args)
 
 
 @pytest.mark.asyncio
-async def test_cached_health_redis_failure_leaks_nothing_but_logs_detail(mocker):
+async def test_cached_health_redis_failure_keeps_raw_error_out_of_payload_and_logs(mocker):
     """Same guarantee for the redis check path."""
     from quadkit.monitor.health import cached as cached_module
 
@@ -155,5 +158,8 @@ async def test_cached_health_redis_failure_leaks_nothing_but_logs_detail(mocker)
     assert result.message == "TimeoutError: connection check failed"
     assert "slow" not in result.message
     warning_spy.warning.assert_called_once()
-    assert warning_spy.warning.call_args.kwargs["error"] == "slow"
-    assert warning_spy.warning.call_args.kwargs["component"] == "redis"
+    assert warning_spy.warning.call_args.kwargs == {
+        "component": "redis",
+        "error_type": "TimeoutError",
+    }
+    assert "slow" not in str(warning_spy.warning.call_args)

@@ -86,7 +86,7 @@ class PrometheusBackend(MetricsBackendProtocol):
             )
         except Exception:  # defensive catch to avoid breaking app startup # noqa: BLE001 — the metrics server is optional
             # Any other errors - log and continue to avoid breaking app startup
-            logger.exception(
+            logger.error(
                 "Unexpected error while starting Prometheus metrics server; continuing without Prometheus",
             )
 

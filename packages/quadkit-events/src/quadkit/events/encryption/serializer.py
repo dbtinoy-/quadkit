@@ -23,7 +23,7 @@ Example::
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.logging import get_logger
 from quadkit.serialization import dumps, loads
@@ -94,8 +94,8 @@ class EncryptedEventSerializer:
             from cryptography.fernet import Fernet
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError(
-                "The 'cryptography' package is required for encrypted events. "
-                "Install it with: uv add cryptography"
+                "The 'cryptography' package is required for encrypted events "
+                "(pip install quadkit-events[encryption])"
             ) from exc
 
         if key_alias not in self._key_cache:
@@ -152,7 +152,7 @@ class EncryptedEventSerializer:
         fernet = self._get_fernet(key_alias)
         inner_dict = self._event_to_dict(event)
         plaintext = dumps(inner_dict)
-        ciphertext = fernet.encrypt(plaintext.encode()).decode()  # type: ignore[attr-defined]
+        ciphertext = cast("Any", fernet).encrypt(plaintext).decode()
 
         event_type: str = getattr(event, "event_type", type(event).__name__)
         logger.debug("event.encrypted", event_type=event_type, key_alias=key_alias)

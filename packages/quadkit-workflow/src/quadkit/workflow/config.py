@@ -71,9 +71,9 @@ class GraphConfig(BaseConfig):
         max_iterations: Maximum graph traversal steps (anti-infinite-loop guard).
         node_timeout: Per-node execution timeout in seconds. 0 = no limit.
         total_timeout: Total workflow timeout in seconds. 0 = no limit.
-        checkpoint_enabled: Persist state checkpoints for resumption after failures.
-        parallel_branches: Execute independent parallel branches via asyncio.gather.
-        max_parallel_branches: Max parallel branches at once. 0 = unlimited.
+        checkpoint_enabled: Reserved; does not enable automatic failure recovery.
+        parallel_branches: Run nodes in a wave concurrently rather than serially.
+        max_parallel_branches: Max concurrently running wave nodes; 0 = unlimited.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore")
@@ -101,14 +101,14 @@ class GraphConfig(BaseConfig):
     )
     checkpoint_enabled: bool = Field(
         default=False,
-        description="Persist state checkpoints for resumption after failures",
+        description="Reserved; does not enable automatic failure recovery",
     )
     parallel_branches: bool = Field(
         default=True,
-        description="Execute independent parallel branches via asyncio.gather",
+        description="Run multi-node waves concurrently",
     )
     max_parallel_branches: int = Field(
-        default=0, ge=0, description="Max parallel branches at once. 0 = unlimited"
+        default=0, ge=0, description="Max concurrent wave nodes. 0 = unlimited"
     )
 
     def validate_for_environment(

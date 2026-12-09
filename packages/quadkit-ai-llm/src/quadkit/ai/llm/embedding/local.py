@@ -51,7 +51,7 @@ class LocalEmbeddingAdapter(AbstractEmbeddingAdapter):
             except ImportError as exc:
                 msg = (
                     "sentence-transformers is not installed — install it "
-                    "(pip install sentence-transformers) to use the local "
+                    "(pip install quadkit-ai-llm[local]) to use the local "
                     "embedding adapter"
                 )
                 raise EmbeddingError(msg) from exc

@@ -1,39 +1,104 @@
-"""Task manager with idempotency key support.
-
-Prevents duplicate task execution using idempotency keys.
-"""
+"""Best-effort task submission deduplication and record management."""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import Enum
 import hashlib
-from typing import Any
+import hmac
+import json  # noqa: TID251 — canonical keys must not depend on the JSON backend
+import math
+from typing import Any, cast
 import uuid
 
 from quadkit.contracts.core.idempotency import IdempotencyStoreProtocol
-from quadkit.contracts.exceptions import IdempotencyStoreError
+from quadkit.contracts.exceptions import IdempotencyConflictError, IdempotencyStoreError
 from quadkit.contracts.infra.tasks import (
     IdempotencyManagerProtocol,
     IdempotencyResult,
     IdempotencyResultStatus,
     IdempotentTaskManagerProtocol,
+    TaskQueueError,
+    TaskQueueOutcomeUnknownError,
     TaskQueueProtocol,
 )
 from quadkit.di.decorators import inject
 from quadkit.logging import get_logger
 from quadkit.result import Result
-from quadkit.serialization import dumps_str
 from quadkit.tasks.models.job import JobProtocol
 
 logger = get_logger(__name__)
+_RECORD_FORMAT = "quadkit.tasks.idempotency.record.v2"
+_KEY_PREFIX = "idempotency:task:v2:"
+
+
+def _validate_json(value: Any, active: set[int], depth: int = 0) -> None:
+    if depth > 64:
+        raise ValueError("Task parameters are nested too deeply")
+    if value is None or type(value) in (bool, int, str):
+        return
+    if isinstance(value, Enum) and isinstance(value, str):
+        return
+    if type(value) is float:
+        if math.isfinite(value):
+            return
+        raise ValueError("Task parameters must contain finite numbers")
+    if type(value) not in (list, dict):
+        raise ValueError("Task parameters must contain JSON values")
+    identity = id(value)
+    if identity in active:
+        raise ValueError("Task parameters must not be cyclic")
+    active.add(identity)
+    try:
+        if isinstance(value, dict):
+            if any(type(key) is not str for key in value):
+                raise ValueError("Task parameter object keys must be strings")
+            children = value.values()
+        else:
+            children = value
+        for child in children:
+            _validate_json(child, active, depth + 1)
+    finally:
+        active.remove(identity)
+
+
+def _canonical_params(params: dict[str, Any]) -> str:
+    if type(params) is not dict:
+        raise ValueError("Task parameters must be a JSON object")  # noqa: TRY004
+    _validate_json(params, set())
+    try:
+        return json.dumps(
+            params,
+            sort_keys=True,
+            ensure_ascii=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+    except (ValueError, TypeError, RecursionError):
+        raise ValueError("Invalid task parameters") from None
+
+
+def _request_fingerprint(task_name: str, params: dict[str, Any]) -> str:
+    if type(task_name) is not str or not task_name.strip() or len(task_name) > 1024:
+        raise ValueError(
+            "Task name must be a nonempty string of at most 1024 characters"
+        )
+    canonical = _canonical_params(params)
+    name = json.dumps(task_name, ensure_ascii=True)
+    raw = f'{{"format":"quadkit.tasks.request.v2","task":{name},"params":{canonical}}}'
+    return hashlib.sha256(raw.encode("ascii")).hexdigest()
 
 
 @inject
 class IdempotencyManager(IdempotencyManagerProtocol):
     """Manages task idempotency keys.
 
-    Stores submitted tasks and their results to detect duplicates.
+    Stores submitted tasks and their results for best-effort duplicate detection.
+    Operations are not conditional, transactional, or safe against stale writers.
     """
 
     def __init__(
@@ -47,6 +112,8 @@ class IdempotencyManager(IdempotencyManagerProtocol):
             storage: Storage backend for idempotency keys, resolved via DI.
             ttl: How long to keep idempotency records (seconds)
         """
+        if type(ttl) is not int or ttl <= 0:
+            raise ValueError("Idempotency TTL must be a positive integer")
         self._storage = storage
         self._ttl = ttl
 
@@ -56,12 +123,12 @@ class IdempotencyManager(IdempotencyManagerProtocol):
         params: dict[str, Any],
         client_key: str | None = None,
     ) -> str:
-        """Generate idempotency key from task parameters.
+        """Generate a versioned hash of the request or a caller-scoped client key.
 
         Args:
             task_name: Task name
-            params: Task parameters
-            client_key: Optional client-provided key
+            params: JSON-compatible task parameters
+            client_key: Optional nonempty key including trusted tenant scope
 
         Returns:
             Idempotency key
@@ -78,21 +145,21 @@ class IdempotencyManager(IdempotencyManagerProtocol):
             ... )
             >>> assert key == key2
         """
-        if client_key:
-            # Use client-provided key
-            return f"idempotency:{client_key}"
-
-        # Generate from task name + params
-        # Sort params for consistent hashing
-        canonical = dumps_str(
-            {"task": task_name, "params": params},
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-
-        hash_digest = hashlib.sha256(canonical.encode()).hexdigest()
-
-        return f"idempotency:{task_name}:{hash_digest[:16]}"
+        fingerprint = _request_fingerprint(task_name, params)
+        if client_key is not None:
+            if (
+                type(client_key) is not str
+                or not client_key.strip()
+                or len(client_key) > 512
+            ):
+                raise ValueError(
+                    "Client key must be a nonempty string of at most 512 characters"
+                )
+            identity = ["quadkit.tasks.client-key.v2", client_key]
+        else:
+            identity = ["quadkit.tasks.derived-key.v2", fingerprint]
+        raw = json.dumps(identity, ensure_ascii=True, separators=(",", ":"))
+        return _KEY_PREFIX + hashlib.sha256(raw.encode("ascii")).hexdigest()
 
     async def _get_existing(self, idempotency_key: str) -> Any:
         """Fetch the stored record for a key, raising on storage failure.
@@ -108,42 +175,79 @@ class IdempotencyManager(IdempotencyManagerProtocol):
             IdempotencyStoreError: If the store reports a lookup failure —
             a failed lookup is never treated as "no duplicate".
         """
-        existing_result: Any = await self._storage.get(idempotency_key)
-        if isinstance(existing_result, Result):
-            if existing_result.is_err():
-                raise IdempotencyStoreError("Idempotency store lookup failed") from None
-            return existing_result.unwrap()
-        return existing_result
+        try:
+            return await self._storage.get(idempotency_key)
+        except Exception:  # noqa: BLE001 — external store boundary
+            raise IdempotencyStoreError("Idempotency store lookup failed") from None
+
+    async def _set_record(self, key: str, record: dict[str, Any]) -> None:
+        try:
+            outcome: Any = await cast("Any", self._storage).set(
+                key, record, ttl=float(self._ttl)
+            )
+        except Exception:  # noqa: BLE001 — external store boundary; outcome may be unknown
+            raise IdempotencyStoreError(
+                "Idempotency store write outcome is unknown"
+            ) from None
+        if outcome is not None:
+            raise IdempotencyStoreError("Idempotency store write outcome is unknown")
+
+    @staticmethod
+    def _parse_record(existing: Any, key: str) -> IdempotencyResult:
+        try:
+            if not isinstance(existing, dict):
+                raise TypeError("Invalid record")
+            task_id = existing["task_id"]
+            record_key = existing["idempotency_key"]
+            fingerprint = existing["fingerprint"]
+            if (
+                existing["format"] != _RECORD_FORMAT
+                or type(fingerprint) is not str
+                or len(fingerprint) != 64
+                or any(c not in "0123456789abcdef" for c in fingerprint)
+            ):
+                raise ValueError("Invalid record")
+            if not isinstance(task_id, str) or not task_id.strip() or record_key != key:
+                raise ValueError("Invalid record")
+            status = IdempotencyResultStatus(existing["status"])
+            created_at = datetime.fromisoformat(existing["created_at"])
+        except (KeyError, TypeError, ValueError):
+            raise IdempotencyStoreError("Invalid idempotency record") from None
+        return IdempotencyResult(
+            task_id=task_id,
+            idempotency_key=record_key,
+            status=status,
+            created_at=created_at,
+            result=existing.get("result"),
+        )
 
     async def check_duplicate(
         self,
         idempotency_key: str,
+        *,
+        task_name: str | None = None,
+        params: dict[str, Any] | None = None,
     ) -> IdempotencyResult | None:
-        """Check if task with this key was already submitted.
-
-        Args:
-            idempotency_key: Idempotency key to check
-
-        Returns:
-            Previous task result if duplicate, None if new
-
-        Raises:
-            IdempotencyStoreError: If the idempotency store lookup fails.
-        """
-        # Check storage for existing task
+        """Return a validated record, rejecting reuse for a different request."""
+        if (task_name is None) != (params is None):
+            raise ValueError("Task name and parameters must be supplied together")
+        fingerprint = (
+            _request_fingerprint(task_name, params)
+            if task_name is not None and params is not None
+            else None
+        )
         existing = await self._get_existing(idempotency_key)
-
-        if existing:
-            logger.info("task.duplicate_detected")
-            return IdempotencyResult(
-                task_id=existing["task_id"],
-                idempotency_key=existing["idempotency_key"],
-                status=IdempotencyResultStatus(existing["status"]),
-                created_at=datetime.fromisoformat(existing["created_at"]),
-                result=existing.get("result"),
+        if existing is None:
+            return None
+        record = self._parse_record(existing, idempotency_key)
+        if fingerprint is not None and not hmac.compare_digest(
+            existing["fingerprint"], fingerprint
+        ):
+            raise IdempotencyConflictError(
+                "Idempotency key reused with a different task request"
             )
-
-        return None
+        logger.info("task.duplicate_detected")
+        return record
 
     async def record_submission(
         self,
@@ -160,22 +264,19 @@ class IdempotencyManager(IdempotencyManagerProtocol):
             task_name: Task name
             params: Task parameters
         """
+        fingerprint = _request_fingerprint(task_name, params)
         record = {
+            "format": _RECORD_FORMAT,
+            "fingerprint": fingerprint,
             "task_id": task_id,
             "idempotency_key": idempotency_key,
-            "task_name": task_name,
-            "params": params,
             "status": "submitted",
             "created_at": datetime.now(UTC).isoformat(),
             "result": None,
         }
 
         # Store with TTL
-        await self._storage.set(
-            idempotency_key,
-            record,
-            ttl=float(self._ttl),
-        )
+        await self._set_record(idempotency_key, record)
 
         logger.debug("task.submission_recorded")
 
@@ -193,26 +294,33 @@ class IdempotencyManager(IdempotencyManagerProtocol):
         Raises:
             IdempotencyStoreError: If the idempotency store lookup fails.
         """
-        # Update existing record
         existing = await self._get_existing(idempotency_key)
-
-        if existing:
-            existing["status"] = "completed"
-            existing["result"] = result
-            existing["completed_at"] = datetime.now(UTC).isoformat()
-
-            await self._storage.set(
-                idempotency_key,
-                existing,
-                ttl=float(self._ttl),
+        if existing is None:
+            raise IdempotencyStoreError(
+                "Missing idempotency record; task outcome is unknown"
             )
+        self._parse_record(existing, idempotency_key)
+        updated = existing.copy()
+        updated["status"] = "completed"
+        updated["result"] = result
+        updated["completed_at"] = datetime.now(UTC).isoformat()
+        await self._set_record(idempotency_key, updated)
+        logger.debug("task.completion_recorded")
 
-            logger.debug("task.completion_recorded")
+
+@dataclass
+class _SubmissionLock:
+    lock: asyncio.Lock
+    users: int = 0
 
 
 @inject
 class IdempotentTaskManager(IdempotentTaskManagerProtocol):
-    """Task manager with idempotency support."""
+    """Best-effort submission deduplication within this instance and event loop.
+
+    Neither queue submission nor completion updates are transactional with the
+    store. Multiple instances, process failures and expiry can duplicate work.
+    """
 
     def __init__(
         self,
@@ -227,13 +335,23 @@ class IdempotentTaskManager(IdempotentTaskManagerProtocol):
         """
         self._queue = queue_client
         self._idempotency = idempotency_manager
-        self._submission_locks: dict[str, asyncio.Lock] = {}
+        self._submission_locks: dict[str, _SubmissionLock] = {}
 
-    def _get_submission_lock(self, key: str) -> asyncio.Lock:
-        """Return a per-key lock, creating it on first access."""
-        if key not in self._submission_locks:
-            self._submission_locks[key] = asyncio.Lock()
-        return self._submission_locks[key]
+    @asynccontextmanager
+    async def _submission_lock(self, key: str) -> AsyncIterator[None]:
+        """Keep the lock alive until its last holder or waiter has exited."""
+        entry = self._submission_locks.get(key)
+        if entry is None:
+            entry = _SubmissionLock(asyncio.Lock())
+            self._submission_locks[key] = entry
+        entry.users += 1
+        try:
+            async with entry.lock:
+                yield
+        finally:
+            entry.users -= 1
+            if entry.users == 0:
+                del self._submission_locks[key]
 
     async def submit_task(
         self,
@@ -241,7 +359,7 @@ class IdempotentTaskManager(IdempotentTaskManagerProtocol):
         params: dict[str, Any],
         idempotency_key: str | None = None,
     ) -> IdempotencyResult:
-        """Submit task with idempotency protection.
+        """Submit a task with best-effort, instance-local deduplication.
 
         If a task with the same idempotency key was already submitted,
         returns the previous task result instead of creating a duplicate.
@@ -267,16 +385,21 @@ class IdempotentTaskManager(IdempotentTaskManagerProtocol):
             ...     "send_email",
             ...     {"to": "user@example.com", "subject": "Hello"}
             ... )
-            >>> print(result2.status)  # "duplicate"
+            >>> print(result2.status)  # original recorded status
             >>> assert result2.task_id == result1.task_id
         """
-        # Generate idempotency key
-        key = self._idempotency.generate_key(task_name, params, idempotency_key)
+        # Detach from caller mutation before any await and use the same semantic
+        # snapshot for keying, conflict checks, the queued job and the record.
+        canonical = _canonical_params(params)
+        stable_params: dict[str, Any] = json.loads(canonical)
+        key = self._idempotency.generate_key(task_name, stable_params, idempotency_key)
 
-        async with self._get_submission_lock(key):
+        async with self._submission_lock(key):
             # Check for duplicate — inside the lock so no other coroutine can
             # slip through between check and record_submission.
-            existing = await self._idempotency.check_duplicate(key)
+            existing = await self._idempotency.check_duplicate(
+                key, task_name=task_name, params=stable_params
+            )
 
             if existing:
                 logger.info("task.duplicate_submission")
@@ -290,19 +413,54 @@ class IdempotentTaskManager(IdempotentTaskManagerProtocol):
             task = JobProtocol(
                 id=task_id,
                 name=task_name,
-                kwargs=params,  # Use kwargs for params
+                kwargs=json.loads(canonical),
             )
 
-            # Enqueue task
-            await self._queue.enqueue(task)
+            # Enqueue task. A typed rejection means no job exists; anything
+            # else means the backend may have accepted it before failing, which
+            # is a different fact and must not be reported as a rejection.
+            try:
+                outcome = await self._queue.enqueue(task)
+            except Exception as exc:  # noqa: BLE001 — may have accepted before failing
+                if isinstance(exc, TaskQueueError):
+                    raise
+                raise TaskQueueOutcomeUnknownError(
+                    "Queue submission outcome is unknown"
+                ) from None
+            if not isinstance(outcome, Result):
+                raise TaskQueueOutcomeUnknownError(
+                    "Invalid queue acknowledgement: the submission outcome is unknown"
+                )
+            if outcome.is_err():
+                error = outcome.unwrap_err()
+                if not isinstance(error, TaskQueueError):
+                    raise TaskQueueOutcomeUnknownError(
+                        "Queue submission outcome is unknown"
+                    ) from None
+                raise error
+            queue_task_id = outcome.unwrap()
+            if not isinstance(queue_task_id, str) or not queue_task_id.strip():
+                raise TaskQueueOutcomeUnknownError(
+                    "Invalid queue acknowledgement: the submission outcome is unknown"
+                )
 
-            # Record submission
-            await self._idempotency.record_submission(
-                idempotency_key=key,
-                task_id=task_id,
-                task_name=task_name,
-                params=params,
-            )
+            # The queue may generate its own identifier (e.g. PostgreSQL).
+            task_id = queue_task_id
+            try:
+                recorded: Any = await cast("Any", self._idempotency).record_submission(
+                    idempotency_key=key,
+                    task_id=task_id,
+                    task_name=task_name,
+                    params=stable_params,
+                )
+            except Exception:  # noqa: BLE001 — enqueue already happened
+                raise IdempotencyStoreError(
+                    "Unable to record submission; queue outcome is unknown"
+                ) from None
+            if recorded is not None:
+                raise IdempotencyStoreError(
+                    "Unable to record submission; queue outcome is unknown"
+                )
 
             logger.info("task.submitted")
 

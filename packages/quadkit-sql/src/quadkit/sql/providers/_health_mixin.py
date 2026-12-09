@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.core import HealthCheckResult, HealthStatus
 from quadkit.logging import get_logger
+from quadkit.logging.safe import safe_error_type
 from quadkit.primitives import clock as ambient_clock
 from quadkit.sql.exceptions import (
     DatabaseConnectionError,
@@ -17,11 +18,22 @@ from quadkit.sql.exceptions import (
 logger = get_logger(__name__)
 
 
-class _HealthMixin:
+if TYPE_CHECKING:
+
+    class _HealthMixinBase:
+        boot: Any
+        connection_pool: Any
+        db_provider: Any
+        name: Any
+else:
+    _HealthMixinBase = object
+
+
+class _HealthMixin(_HealthMixinBase):
     """Mixin providing health check and table existence methods for DatabaseService.
 
     All ``self.*`` attribute accesses here are satisfied by ``DatabaseService.__init__``
-    or sibling mixins; ``# type: ignore[attr-defined]`` comments suppress mypy errors
+    or sibling mixins; ```` comments suppress mypy errors
     for attributes not declared on this mixin but guaranteed to exist at runtime.
     """
 
@@ -59,9 +71,9 @@ class _HealthMixin:
                 return cast("dict[str, Any]", det)
             return h.get("details", {}) if isinstance(h, dict) else {}
 
-        if self.db_provider and hasattr(self.db_provider, "health_check"):  # type: ignore[attr-defined]
+        if self.db_provider and hasattr(self.db_provider, "health_check"):
             try:
-                db_health = await self.db_provider.health_check()  # type: ignore[attr-defined]
+                db_health = await self.db_provider.health_check()
                 details["database"] = db_health
             except (
                 DatabaseError,
@@ -73,16 +85,24 @@ class _HealthMixin:
                 RuntimeError,
                 TimeoutError,
             ) as e:
+                # A connection failure stringifies the DSN on most drivers, so
+                # neither the retained log line nor the served health payload may
+                # carry it. The type label is what an operator acts on.
                 logger.error(
                     "DatabaseService.health_check encountered error: %s",
-                    str(e),
-                    exc_info=True,
+                    safe_error_type(e),
                 )
-                details["database"] = {"status": "unhealthy", "error": str(e)}
+                details["database"] = {
+                    "status": "unhealthy",
+                    # The documented `error` key, carrying the type label only:
+                    # the aggregate result copies this value into `.error`, which
+                    # a health endpoint serves.
+                    "error": safe_error_type(e),
+                }
 
-        if self.connection_pool and hasattr(self.connection_pool, "health_check"):  # type: ignore[attr-defined]
+        if self.connection_pool and hasattr(self.connection_pool, "health_check"):
             try:
-                pool_health = await self.connection_pool.health_check()  # type: ignore[attr-defined]
+                pool_health = await self.connection_pool.health_check()
                 details["pool"] = pool_health
             except (
                 DatabaseError,
@@ -96,15 +116,20 @@ class _HealthMixin:
             ) as e:
                 logger.error(
                     "DatabaseService.health_check encountered error: %s",
-                    str(e),
-                    exc_info=True,
+                    safe_error_type(e),
                 )
-                details["pool"] = {"status": "unhealthy", "error": str(e)}
+                details["pool"] = {
+                    "status": "unhealthy",
+                    # The documented `error` key, carrying the type label only:
+                    # the aggregate result copies this value into `.error`, which
+                    # a health endpoint serves.
+                    "error": safe_error_type(e),
+                }
 
         if not details:
             return HealthCheckResult(
                 status=HealthStatus.HEALTHY,
-                component=self.name,  # type: ignore[attr-defined]
+                component=self.name,
                 checked_at=ambient_clock.now(),
             )
 
@@ -138,7 +163,7 @@ class _HealthMixin:
             status=overall_status,
             error=error_msg,
             details=aggregated_details,
-            component=self.name,  # type: ignore[attr-defined]
+            component=self.name,
             checked_at=ambient_clock.now(),
         )
 
@@ -151,12 +176,12 @@ class _HealthMixin:
         Returns:
             True if the table exists, False otherwise.
         """
-        if not self.db_provider:  # type: ignore[attr-defined]
-            await self.boot()  # type: ignore[attr-defined]
-        if hasattr(self.db_provider, "table_exists"):  # type: ignore[attr-defined]
+        if not self.db_provider:
+            await self.boot()
+        if hasattr(self.db_provider, "table_exists"):
             return cast(
                 "bool",
-                await self.db_provider.table_exists(table_name),  # type: ignore[attr-defined]
+                await self.db_provider.table_exists(table_name),
             )
         return False
 
@@ -169,11 +194,11 @@ class _HealthMixin:
         Returns:
             Column descriptor dictionaries, or an empty list if unsupported.
         """
-        if not self.db_provider:  # type: ignore[attr-defined]
-            await self.boot()  # type: ignore[attr-defined]
-        if hasattr(self.db_provider, "get_table_columns"):  # type: ignore[attr-defined]
+        if not self.db_provider:
+            await self.boot()
+        if hasattr(self.db_provider, "get_table_columns"):
             return cast(
                 "list[dict[str, Any]]",
-                await self.db_provider.get_table_columns(table_name),  # type: ignore[attr-defined]
+                await self.db_provider.get_table_columns(table_name),
             )
         return []

@@ -5,7 +5,11 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any, cast
 
+from quadkit.ai.agents.exceptions import BudgetExceededError
 from quadkit.ai.agents.strategies.base import AbstractStrategy
+from quadkit.ai.agents.strategies.limits import (
+    positive_int,
+)
 from quadkit.ai.agents.strategies.token_utils import TokenAccumulator
 from quadkit.ai.agents.types import ReasoningStep, ToolExecutionRecord
 from quadkit.contracts.ai.agents import AgentError, AgentResponse
@@ -75,8 +79,11 @@ class ReflexionStrategy(AbstractStrategy):
             temperature_critique: LLM temperature for the self-critique pass.
                 Lower values yield more deterministic critiques.
             temperature_refine: LLM temperature for the refinement pass.
+        Raises:
+            ValueError: If ``max_iterations`` is not >= 1.
         """
-        self.max_iterations = max_iterations
+
+        self.max_iterations = positive_int("max_iterations", max_iterations)
         self.temperature_critique = temperature_critique
         self.temperature_refine = temperature_refine
 
@@ -147,7 +154,10 @@ class ReflexionStrategy(AbstractStrategy):
         )
 
         # Phase 2+: critique → refine loop
+        cycles_run = 0
+        stopped_early = False
         for iteration in range(1, self.max_iterations + 1):
+            cycles_run = iteration
             # Self-critique pass
             critique_messages = [
                 *messages,
@@ -162,6 +172,7 @@ class ReflexionStrategy(AbstractStrategy):
             )
             if critique is None:
                 logger.warning("reflexion_critique_failed", iteration=iteration)
+                stopped_early = True
                 break
             usage.add(critique)
             critique_text = (
@@ -198,6 +209,7 @@ class ReflexionStrategy(AbstractStrategy):
                         observation=current_text,
                     )
                 )
+                stopped_early = True
                 break
 
             # Refinement pass
@@ -214,6 +226,7 @@ class ReflexionStrategy(AbstractStrategy):
             )
             if refined is None:
                 logger.warning("reflexion_refine_failed", iteration=iteration)
+                stopped_early = True
                 break
             usage.add(refined)
             current_text = (
@@ -234,6 +247,25 @@ class ReflexionStrategy(AbstractStrategy):
                 iteration=iteration,
                 length=len(current_text),
             )
+        # Exhaustion signal, matching ReAct/function-calling: a caller that
+        # checks `max_iterations_reached` must get an answer from every
+        # strategy. Convergence (NO_CHANGES_NEEDED) and mid-loop LLM
+        # failures break out early, so only a full run sets the flag
+        # (`max_iterations >= 1` is enforced at construction, so a run that
+        # never breaks out early always consumed the whole budget). The
+        # refined text stays the message — it is a complete answer, not a
+        # substitute observation.
+        metadata: dict[str, Any] = {
+            "strategy": "reflexion",
+            "iterations": cycles_run,
+        }
+        if not stopped_early:
+            metadata["max_iterations_reached"] = True
+            logger.warning(
+                "reflexion_max_iterations",
+                max_iterations=self.max_iterations,
+                iterations=cycles_run,
+            )
 
         return Ok(
             AgentResponse(
@@ -243,6 +275,7 @@ class ReflexionStrategy(AbstractStrategy):
                 total_tokens=usage.total_tokens,
                 prompt_tokens=usage.prompt_tokens,
                 completion_tokens=usage.completion_tokens,
+                metadata=metadata,
             )
         )
 
@@ -294,6 +327,9 @@ class ReflexionStrategy(AbstractStrategy):
         except TimeoutError:
             logger.warning("reflexion_llm_timeout", timeout=timeout)
             return None
+        except BudgetExceededError:
+            # A mid-loop governance breach is typed — surface it, never degrade it
+            raise
         except Exception as exc:  # noqa: BLE001 — LLM failures degrade the strategy, never crash it
             logger.warning(
                 "reflexion_llm_error",

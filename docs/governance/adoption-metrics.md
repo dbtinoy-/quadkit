@@ -18,11 +18,11 @@ package indexes — sources that observe the project, not the user:
 
 | Metric | Source | Cadence |
 | --- | --- | --- |
-| Installation success rate | Target: wheel-only verification of the 18 public-use distributions; consult dated CI/artifact receipts for actual interpreter and release coverage | Every PR |
-| Time to first successful route | `app_boot_ms` + `first_request_ms` in [performance budgets](../reference/performance-budgets.md) | Every PR |
+| Installation success rate | Target: wheel-only verification of the 25 public-use distributions; consult dated CI/artifact receipts for actual interpreter and release coverage | Every PR |
+| Time to first successful route | Configured CI smoke measurement: `app_boot_ms` + `first_request_ms` in [performance measurements](../reference/performance-budgets.md); not user adoption data | Public validation and private release runs, when successful |
 | Time to first passing test | Starter-template suites run from the exported tree; wall-clock visible in job logs | Every PR |
-| Documentation accuracy | `check_public_docs.py` gates link validity, distribution claims, and snippet sync across all pages | Every PR |
-| CLI command completion | `cli_version_ms` / `cli_project_generation_ms` budgets exercise the real console script | Every PR |
+| Documentation build | Public docs workflow and private release verification configure strict MkDocs builds; missing links are downgraded and snippet accuracy is not established by the build | Applicable docs changes and release verification, when successful |
+| CLI command completion | Configured smoke measurement of `cli_version_ms` / `cli_project_generation_ms` using the installed console script | Public validation and private release runs, when successful |
 | Example suites passing | All seven starter templates + getting-started examples, executed wheel-only | Every PR |
 | Package download trends | Public index statistics (published distributions only) | Reviewed monthly by maintainers |
 

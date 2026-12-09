@@ -459,7 +459,7 @@ class HTTPClient(
                     _url = next_url
         except (
             Exception
-        ) as exc:  # HTTP client must normalise all resilience library exceptions
+        ) as exc:  # noqa: BLE001 — normalises every resilience-library failure into a typed HTTP error; was: HTTP client must normalise all resilience library exceptions
             if _is_retry_exhausted_error(exc):
                 raise HTTPRetryExhaustedError(str(exc)) from exc
             if _is_circuit_open_error(exc):

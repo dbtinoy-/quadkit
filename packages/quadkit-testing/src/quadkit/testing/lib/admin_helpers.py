@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -120,7 +121,9 @@ class AdminTestClient:
         resp = self._client.delete(self.url(resource, record_id), headers=self._headers)
         return self._wrap(resp)
 
-    def bulk_action(self, resource: str, action: str, ids: list[str]) -> AdminResponse:  # type: ignore[valid-type]
+    def bulk_action(
+        self, resource: str, action: str, ids: Sequence[str]
+    ) -> AdminResponse:
         """POST a bulk action."""
         data = {"action": action, "ids": ",".join(ids)}
         resp = self._client.post(

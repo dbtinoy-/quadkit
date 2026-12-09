@@ -11,9 +11,10 @@ from quadkit.logging import get_logger
 # Optional dependency — gcloud-aio-storage provides native async GCS access.
 try:
     from gcloud.aio.storage import (
-        Storage as _GCSStorage,
+        Storage as _Storage,
     )
 
+    _GCSStorage: Any = _Storage
     _GCS_AVAILABLE = True
 except ImportError:
     _GCSStorage = None
@@ -23,7 +24,10 @@ from quadkit.contracts.core import HealthStatus
 from quadkit.contracts.infra.storage import FileInfo, Uploadable, UploadOptions
 from quadkit.storage.backends.base import AbstractDriver
 from quadkit.storage.exceptions import StorageError, StorageFileNotFoundError
-from quadkit.storage.lib.content_type import get_content_type
+from quadkit.storage.lib.content_type import (
+    get_content_type,
+    get_content_type_from_data,
+)
 from quadkit.storage.lib.paths import sanitize_path
 
 if TYPE_CHECKING:
@@ -32,6 +36,15 @@ if TYPE_CHECKING:
     from quadkit.contracts.core import HealthCheckResult
 
 logger = get_logger(__name__)
+
+
+def _is_not_found(exc: BaseException) -> bool:
+    """Recognize the aiohttp response exception used by gcloud-aio-storage."""
+    try:
+        from aiohttp import ClientResponseError
+    except ImportError:
+        return False
+    return isinstance(exc, ClientResponseError) and exc.status == 404
 
 
 class GCSDriver(AbstractDriver):
@@ -58,6 +71,7 @@ class GCSDriver(AbstractDriver):
         bucket: str,
         project_id: str | None = None,
         credentials_path: str | None = None,
+        service_config: Any | None = None,
     ) -> None:
         """Initialise the GCS driver.
 
@@ -79,6 +93,9 @@ class GCSDriver(AbstractDriver):
         self.bucket = bucket
         self.project_id = project_id
         self.credentials_path = credentials_path
+        # Upload policy from ``StorageConfig.service``; ``None`` when the driver
+        # is constructed directly, which skips enforcement.
+        self.service_config = service_config
 
         # Instantiate client — service_file=None falls back to ADC.
         self._client: Any = _GCSStorage(service_file=credentials_path)
@@ -150,6 +167,13 @@ class GCSDriver(AbstractDriver):
             else get_content_type(key)
         )
 
+        # Enforce the configured size/MIME policy before anything is sent.
+        self._enforce_upload_policy(
+            size_bytes=len(content),
+            content_type=resolved_content_type,
+            sniffed=get_content_type_from_data(content[:4096]),
+        )
+
         try:
             await self._client.upload(
                 self.bucket,
@@ -170,8 +194,13 @@ class GCSDriver(AbstractDriver):
                 last_modified=datetime.now(UTC),
                 metadata=upload_options.metadata if upload_options else None,
             )
-        except Exception as exc:
-            logger.exception("gcs_upload_failed bucket=%s key=%s", self.bucket, key)
+        except Exception as exc:  # noqa: BLE001 — exception boundary: classify and raise a typed error
+            logger.error(
+                "gcs_upload_failed bucket=%s key=%s",
+                self.bucket,
+                key,
+                error_type=type(exc).__name__,
+            )
             raise StorageError(
                 f"GCS upload failed for {key!r}: {exc}",
                 details={
@@ -199,9 +228,8 @@ class GCSDriver(AbstractDriver):
         try:
             response = await self._client.download(self.bucket, key)
             return response if isinstance(response, bytes) else response.encode("utf-8")
-        except Exception as exc:
-            exc_str = str(exc)
-            if "404" in exc_str or "Not Found" in exc_str:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: classify and raise a typed error
+            if _is_not_found(exc):
                 raise StorageFileNotFoundError(
                     f"File not found: {path!r}",
                     details={"bucket": self.bucket, "path": path},
@@ -231,6 +259,7 @@ class GCSDriver(AbstractDriver):
         Yields:
             Raw byte chunks.
         """
+        self._validate_chunk_size(chunk_size)
         content = await self.download(path)
         for i in range(0, len(content), chunk_size):
             yield content[i : i + chunk_size]
@@ -248,9 +277,8 @@ class GCSDriver(AbstractDriver):
         key = self._normalize_path(path)
         try:
             await self._client.delete(self.bucket, key)
-        except Exception as exc:
-            exc_str = str(exc)
-            if "404" in exc_str or "Not Found" in exc_str:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: classify and raise a typed error
+            if _is_not_found(exc):
                 raise StorageFileNotFoundError(
                     f"File not found: {path!r}",
                     details={"bucket": self.bucket, "path": path},
@@ -282,9 +310,8 @@ class GCSDriver(AbstractDriver):
         try:
             await self._client.download_metadata(self.bucket, key)
             return True
-        except Exception as exc:
-            exc_str = str(exc)
-            if "404" in exc_str or "Not Found" in exc_str:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: classify and raise a typed error
+            if _is_not_found(exc):
                 return False
             raise StorageError(
                 f"GCS exists check failed for {path!r}: {exc}",
@@ -319,9 +346,8 @@ class GCSDriver(AbstractDriver):
                 ),
                 etag=metadata.get("etag", ""),
             )
-        except Exception as exc:
-            exc_str = str(exc)
-            if "404" in exc_str or "Not Found" in exc_str:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: classify and raise a typed error
+            if _is_not_found(exc):
                 raise StorageFileNotFoundError(
                     f"File not found: {path!r}",
                     details={"bucket": self.bucket, "path": path},
@@ -364,7 +390,7 @@ class GCSDriver(AbstractDriver):
                     ),
                     etag=item.get("etag", ""),
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: classify and raise a typed error
             raise StorageError(
                 f"GCS list failed for bucket={self.bucket} prefix={prefix!r}: {exc}"
             ) from exc
@@ -419,7 +445,7 @@ class GCSDriver(AbstractDriver):
                 return signed_url
             # Fallback: unsigned public URL
             return f"https://storage.googleapis.com/{self.bucket}/{key}"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: classify and raise a typed error
             raise StorageError(
                 f"GCS presigned URL failed for {path!r}: {exc}",
                 details={"bucket": self.bucket, "path": path},
@@ -450,9 +476,13 @@ class GCSDriver(AbstractDriver):
                 },
                 duration_ms=latency_ms,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             latency_ms = (time.time() - start_time) * 1000
-            logger.exception("gcs_health_check_failed bucket=%s", self.bucket)
+            logger.error(
+                "gcs_health_check_failed bucket=%s",
+                self.bucket,
+                error_type=type(exc).__name__,
+            )
             return HealthCheckResult(
                 component=self.bucket,
                 status=HealthStatus.UNHEALTHY,

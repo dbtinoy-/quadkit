@@ -6,7 +6,7 @@ import asyncio
 import base64
 from datetime import UTC, datetime
 import hashlib
-from typing import Any, cast
+from typing import Any
 
 # Optional imports
 try:
@@ -16,6 +16,7 @@ except ImportError:
 
 from quadkit.contracts.infra.storage import FileInfo, Uploadable, UploadOptions
 from quadkit.logging import get_logger
+from quadkit.storage.backends.base import AbstractDriver
 from quadkit.storage.exceptions import StorageError
 from quadkit.storage.lib.content_type import get_content_type
 
@@ -57,14 +58,21 @@ class _S3UploadMixin:
             content = data.read()
             if isinstance(content, str):
                 content = content.encode("utf-8")
+            elif isinstance(content, (bytes, bytearray, memoryview)):
+                content = bytes(content)
+            else:
+                raise ValueError("Unsupported read() return type")
             put_params["Body"] = content
         elif hasattr(data, "__aiter__"):  # AsyncIterator
             # Collect all chunks into memory for small files
             chunks = []
             async for chunk in data:
                 if isinstance(chunk, str):
-                    chunk = chunk.encode("utf-8")
-                chunks.append(chunk)
+                    chunks.append(chunk.encode("utf-8"))
+                elif isinstance(chunk, (bytes, bytearray, memoryview)):
+                    chunks.append(bytes(chunk))
+                else:
+                    raise ValueError("Unsupported stream chunk type")
             put_params["Body"] = b"".join(chunks)
         else:
             raise ValueError(f"Unsupported data type: {type(data)}")
@@ -102,8 +110,10 @@ class _S3UploadMixin:
                 etag=response.get("ETag", ""),
                 metadata=options.metadata if options else None,
             )
-        except botocore.exceptions.ClientError as e:
-            logger.exception(
+        except Exception as e:  # noqa: BLE001 — re-raised unless it is the driver error being translated
+            if botocore is None or not isinstance(e, botocore.exceptions.ClientError):
+                raise
+            logger.error(
                 "upload: S3 put_object failed key=%s",
                 key,
             )
@@ -120,6 +130,10 @@ class _S3UploadMixin:
         options: UploadOptions | None = None,
     ) -> FileInfo:
         """Upload large file using multipart upload"""
+        chunk_size = self.multipart_chunk_size
+        if type(chunk_size) is not int or chunk_size <= 0:
+            raise ValueError("multipart_chunk_size must be a positive integer")
+        # Snapshot the setting so mid-upload changes cannot corrupt assembly.
         # Start multipart upload
         create_params: dict[str, Any] = {
             "Bucket": self.bucket,
@@ -156,122 +170,77 @@ class _S3UploadMixin:
                 upload_id,
             )
 
-            parts = []
-            part_number = 1
+            parts: list[dict[str, Any]] = []
             total_size = 0
+            pending = bytearray()
 
-            # Handle different data types for chunking
+            async def upload_part(chunk: bytes) -> None:
+                if len(parts) >= 10_000:
+                    raise ValueError("Multipart upload exceeds the S3 part limit")
+                checksum = base64.b64encode(hashlib.sha256(chunk).digest()).decode()
+                number = len(parts) + 1
+                response = await (await self._get_client()).upload_part(
+                    Bucket=self.bucket,
+                    Key=key,
+                    UploadId=upload_id,
+                    PartNumber=number,
+                    Body=chunk,
+                    ChecksumSHA256=checksum,
+                )
+                etag = response["ETag"]
+                if not isinstance(etag, str) or not etag:
+                    raise ValueError("Invalid multipart part acknowledgement")
+                parts.append(
+                    {"PartNumber": number, "ETag": etag, "ChecksumSHA256": checksum}
+                )
+
+            async def feed(raw: Any) -> None:
+                nonlocal total_size
+                if isinstance(raw, str):
+                    raw = raw.encode("utf-8")
+                elif isinstance(raw, (bytes, bytearray, memoryview)):
+                    # Producers may reuse buffers after yielding; snapshot now.
+                    raw = bytes(raw)
+                else:
+                    raise ValueError("Unsupported multipart chunk type")
+                total_size += len(raw)
+                view = memoryview(raw)
+                offset = 0
+                while offset < len(view):
+                    take = min(chunk_size - len(pending), len(view) - offset)
+                    pending.extend(view[offset : offset + take])
+                    offset += take
+                    if len(pending) == chunk_size:
+                        await upload_part(bytes(pending))
+                        pending.clear()
+
             if isinstance(data, (bytes, str)):
-                # For bytes/str, chunk in memory
-                content = data.encode("utf-8") if isinstance(data, str) else data
-
-                total_size = len(content)
-
-                for i in range(0, len(content), self.multipart_chunk_size):
-                    chunk = content[i : i + self.multipart_chunk_size]
-
-                    # Compute per-chunk checksum for integrity verification (M36)
-                    chunk_sha256 = base64.b64encode(
-                        hashlib.sha256(chunk).digest()
-                    ).decode()
-
-                    # Upload part
-                    part_response = await (await self._get_client()).upload_part(
-                        Bucket=self.bucket,
-                        Key=key,
-                        UploadId=upload_id,
-                        PartNumber=part_number,
-                        Body=chunk,
-                        ChecksumSHA256=chunk_sha256,
-                    )
-
-                    parts.append(
-                        {
-                            "PartNumber": part_number,
-                            "ETag": part_response["ETag"],
-                            "ChecksumSHA256": chunk_sha256,
-                        },
-                    )
-                    part_number += 1
-
-            elif hasattr(data, "read"):  # BinaryIO
-                # For file-like objects, read in chunks
+                await feed(data)
+            elif hasattr(data, "read"):
                 while True:
-                    chunk = data.read(self.multipart_chunk_size)
-                    if not chunk:
+                    chunk = data.read(chunk_size)
+                    if (
+                        isinstance(chunk, (bytes, bytearray, memoryview, str))
+                        and len(chunk) == 0
+                    ):
                         break
-
-                    # Normalise chunk to bytes for typing and downstream calls
-                    if isinstance(chunk, (bytes, bytearray)):
-                        chunk_bytes = bytes(chunk)
-                    else:
-                        # GuardProtocol against unexpected shapes (e.g., tests returning str)
-                        chunk_bytes = str(chunk).encode("utf-8")
-
-                    total_size += len(chunk_bytes)
-
-                    # Compute per-chunk checksum for integrity verification (M36)
-                    chunk_sha256 = base64.b64encode(
-                        hashlib.sha256(chunk_bytes).digest()
-                    ).decode()
-
-                    # Upload part
-                    part_response = await (await self._get_client()).upload_part(
-                        Bucket=self.bucket,
-                        Key=key,
-                        UploadId=upload_id,
-                        PartNumber=part_number,
-                        Body=chunk_bytes,
-                        ChecksumSHA256=chunk_sha256,
-                    )
-
-                    parts.append(
-                        {
-                            "PartNumber": part_number,
-                            "ETag": part_response["ETag"],
-                            "ChecksumSHA256": chunk_sha256,
-                        },
-                    )
-                    part_number += 1
-
-            elif hasattr(data, "__aiter__"):  # AsyncIterator
-                # For async iterators, process chunks as they come
-                async for raw_chunk in data:
-                    # Normalise chunk to bytes for typing and downstream calls
-                    if isinstance(raw_chunk, str):
-                        chunk_bytes = raw_chunk.encode("utf-8")
-                    elif isinstance(raw_chunk, (bytes, bytearray)):
-                        chunk_bytes = bytes(raw_chunk)
-                    else:
-                        chunk_bytes = cast("bytes", raw_chunk)
-
-                    total_size += len(chunk_bytes)
-
-                    # Compute per-chunk checksum for integrity verification (M36)
-                    chunk_sha256 = base64.b64encode(
-                        hashlib.sha256(chunk_bytes).digest()
-                    ).decode()
-
-                    # Upload part
-                    part_response = await (await self._get_client()).upload_part(
-                        Bucket=self.bucket,
-                        Key=key,
-                        UploadId=upload_id,
-                        PartNumber=part_number,
-                        Body=chunk_bytes,
-                        ChecksumSHA256=chunk_sha256,
-                    )
-
-                    parts.append(
-                        {
-                            "PartNumber": part_number,
-                            "ETag": part_response["ETag"],
-                            "ChecksumSHA256": chunk_sha256,
-                        },
-                    )
-                    part_number += 1
+                    await feed(chunk)
+            elif hasattr(data, "__aiter__"):
+                async for chunk in data:
+                    await feed(chunk)
             else:
-                raise ValueError(f"Unsupported data type: {type(data)}")
+                raise ValueError("Unsupported multipart data type")
+
+            if pending:
+                await upload_part(bytes(pending))
+            if not parts:
+                # S3 complete requires at least one part. Empty streams are
+                # stored using put_object after aborting the known upload.
+                await (await self._get_client()).abort_multipart_upload(
+                    Bucket=self.bucket, Key=key, UploadId=upload_id
+                )
+                del upload_id
+                return await self._upload_small_file(key, b"", options)
 
             # Complete multipart upload
             complete_response = await (
@@ -300,42 +269,29 @@ class _S3UploadMixin:
             )
 
         except asyncio.CancelledError:
-            # Propagate cancellation to allow task to be cancelled by caller
+            # Best effort only: a second cancellation, a lost create response,
+            # or a failed abort can still leave a server-side multipart upload.
+            if "upload_id" in locals():
+                try:
+                    await (await self._get_client()).abort_multipart_upload(
+                        Bucket=self.bucket, Key=key, UploadId=upload_id
+                    )
+                except Exception:  # noqa: BLE001 — cancelling a multipart upload must not mask the failure that caused it
+                    logger.warning("upload: multipart cancellation cleanup failed")
             raise
         except Exception as e:
-            # Abort multipart upload on any error
-            try:
-                if "upload_id" in locals():
+            if "upload_id" in locals():
+                try:
                     await (await self._get_client()).abort_multipart_upload(
-                        Bucket=self.bucket,
-                        Key=key,
-                        UploadId=upload_id,
+                        Bucket=self.bucket, Key=key, UploadId=upload_id
                     )
-                    logger.info(
-                        "upload: aborted multipart upload key=%s upload_id=%s",
-                        key,
-                        upload_id,
-                    )
-            except BaseException:
-                # Include full traceback to aid diagnosing abort failures
-                logger.exception(
-                    "upload: failed to abort multipart upload key=%s upload_id=%s",
-                    key,
-                    upload_id,
-                )
-
-            # Log multipart upload failure with traceback so root cause is preserved
-            logger.exception("upload: multipart upload failed key=%s", key)
-            if isinstance(e, botocore.exceptions.ClientError):
-                raise StorageError(
-                    f"S3 multipart upload failed for {key!r}: {e}",
-                    details={"bucket": self.bucket, "key": key},
-                    hint="Check S3 credentials and bucket write permissions. Consider increasing multipart_threshold.",
-                ) from e
+                except Exception:  # noqa: BLE001 — cancelling a multipart upload must not mask the failure that caused it
+                    logger.warning("upload: multipart cleanup failed")
+            logger.error("upload: multipart upload failed")
             raise StorageError(
-                f"Multipart upload failed for {key!r}: {e}",
+                "Multipart upload failed; outcome may be unknown",
                 details={"bucket": self.bucket, "key": key},
-                hint="An error occurred during multipart upload. Check network connectivity and retry.",
+                hint="Check network connectivity and reconcile the object before retrying.",
             ) from e
 
     async def upload(
@@ -354,8 +310,27 @@ class _S3UploadMixin:
         # Determine file size to choose upload strategy
         file_size = await self._get_file_size(data)
 
-        if file_size < self.multipart_threshold:
+        # Enforce the configured size/MIME policy before the first byte is
+        # sent, so a rejected upload never reaches the bucket. ``file_size`` is
+        # ``None`` for streams of unknown length; the size check is skipped
+        # then, and only the content-type policy applies.
+        #
+        # ``_enforce_upload_policy`` comes from ``AbstractDriver``. A host that
+        # composes this mixin without inheriting the base (the mixin is also
+        # usable on its own) has no policy to apply, so the check is skipped
+        # rather than raising AttributeError on an upload that used to work.
+        enforce = getattr(self, "_enforce_upload_policy", None)
+        if enforce is not None:
+            enforce(
+                size_bytes=file_size,
+                content_type=AbstractDriver._resolve_content_type(path, opt),
+            )
+
+        # An unknown length streams down the multipart path, which is the
+        # safe choice for both a genuinely large object and a small stream we
+        # cannot measure first.
+        if file_size is not None and file_size < self.multipart_threshold:
             # Small file - single upload
             return await self._upload_small_file(key, data, opt)
-        # Large file - multipart upload
+        # Large (or unmeasured) file - multipart upload
         return await self._upload_large_file(key, data, opt)

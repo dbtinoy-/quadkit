@@ -72,10 +72,11 @@ class _FakeCache:
     async def get(self, key: str) -> object:
         if key in self.store:
             return Ok(self.store[key])
-        return Err("miss")
+        return Ok(None)
 
-    async def set(self, key: str, value: int, ttl: int | None = None) -> None:
+    async def set(self, key: str, value: int, ttl: int | None = None) -> object:
         self.store[key] = value
+        return Ok(None)
 
 
 class TestCacheBackendLimiter:
@@ -103,14 +104,12 @@ class TestCacheBackendLimiter:
         assert keys[0].startswith("rl:user:7:")
         assert cache.store[keys[0]] == 1
 
-    async def test_get_error_treated_as_zero(self) -> None:
+    async def test_get_error_does_not_allow(self) -> None:
         cache = _FakeCache()
         lim = CacheBackendLimiter(cache, window_size=60, max_requests=1)
-        # simulate cache errors (Err) for all reads: count degrades to 0
         cache.get = _always_err  # type: ignore[method-assign]
-        assert await lim.try_acquire("k") == (True, 0)
-        # persistent read errors mean the counter never accumulates
-        assert await lim.try_acquire("k") == (True, 0)
+        with pytest.raises(RuntimeError, match="cache read failed"):
+            await lim.try_acquire("k")
 
 
 async def _always_err(key: str) -> object:

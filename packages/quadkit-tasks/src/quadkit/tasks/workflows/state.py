@@ -17,6 +17,7 @@ Callers that want **resumable** workflows should:
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -57,7 +58,7 @@ _GET_SQL = "SELECT state_json FROM workflow_states WHERE workflow_id = ?"
 _LIST_ACTIVE_SQL = (
     "SELECT workflow_id, status, state_json, created_at, updated_at "
     "FROM workflow_states "
-    "WHERE status NOT IN ('completed', 'failed')"
+    "WHERE status IN ('pending', 'running')"
 )
 
 _DELETE_SQL = "DELETE FROM workflow_states WHERE workflow_id = ?"
@@ -191,6 +192,8 @@ def _deserialize_result(state_json: str) -> WorkflowResult:
         WorkflowResult with steps and metadata restored.
     """
     data = json.loads(state_json)
+    if any(type(step["success"]) is not bool for step in data.get("steps", [])):
+        raise ValueError("Workflow checkpoint has invalid step success")
     steps = [
         StepResult(
             step_name=s["step_name"],
@@ -235,9 +238,10 @@ class InMemoryWorkflowStateStore:
             workflow_id: Unique identifier for this workflow run.
             result: Current WorkflowResult snapshot.
         """
+        snapshot = deepcopy(result)
         if workflow_id not in self._created:
             self._created[workflow_id] = datetime.now(UTC)
-        self._states[workflow_id] = result
+        self._states[workflow_id] = snapshot
 
     async def load_state(self, workflow_id: str) -> WorkflowResult | None:
         """Return a previously saved workflow result.
@@ -248,7 +252,7 @@ class InMemoryWorkflowStateStore:
         Returns:
             Stored WorkflowResult or ``None`` if not found.
         """
-        return self._states.get(workflow_id)
+        return deepcopy(self._states.get(workflow_id))
 
     async def list_active(self) -> list[WorkflowSummary]:
         """Return summaries of all non-terminal in-memory workflows.
@@ -309,10 +313,17 @@ class DatabaseWorkflowStateStore:
         dialect = provider_dialect(self._db)
         return translate_placeholders(sql, dialect)
 
+    @staticmethod
+    def _require_success(result: Any) -> None:
+        """Reject failed provider results without exposing database details."""
+        if result.success is not True:
+            raise RuntimeError("Workflow database operation failed")
+
     async def _ensure_table(self) -> None:
         """Create the workflow_states table if it does not yet exist."""
         if not self._initialised:
-            await self._db.execute(self._sql(_CREATE_TABLE_SQL))
+            result = await self._db.execute(self._sql(_CREATE_TABLE_SQL))
+            self._require_success(result)
             self._initialised = True
 
     async def save_state(self, workflow_id: str, result: WorkflowResult) -> None:
@@ -325,10 +336,11 @@ class DatabaseWorkflowStateStore:
         await self._ensure_table()
         now = datetime.now(UTC)
         state_json = _serialize_result(result)
-        await self._db.execute(
+        outcome = await self._db.execute(
             self._sql(_UPSERT_SQL),
             [workflow_id, str(result.status), state_json, now, now],
         )
+        self._require_success(outcome)
         logger.debug("workflow_state.saved", status=str(result.status))
 
     async def load_state(self, workflow_id: str) -> WorkflowResult | None:
@@ -342,6 +354,7 @@ class DatabaseWorkflowStateStore:
         """
         await self._ensure_table()
         query_result = await self._db.execute_query(self._sql(_GET_SQL), [workflow_id])
+        self._require_success(query_result)
         if not query_result.rows:
             return None
         state_json = query_result.rows[0]["state_json"]
@@ -355,6 +368,7 @@ class DatabaseWorkflowStateStore:
         """
         await self._ensure_table()
         query_result = await self._db.execute_query(self._sql(_LIST_ACTIVE_SQL))
+        self._require_success(query_result)
         summaries = []
         for row in query_result.rows:
             result = _deserialize_result(row["state_json"])
@@ -376,5 +390,6 @@ class DatabaseWorkflowStateStore:
             workflow_id: Unique identifier for the workflow run.
         """
         await self._ensure_table()
-        await self._db.execute(self._sql(_DELETE_SQL), [workflow_id])
+        result = await self._db.execute(self._sql(_DELETE_SQL), [workflow_id])
+        self._require_success(result)
         logger.debug("workflow_state.deleted")

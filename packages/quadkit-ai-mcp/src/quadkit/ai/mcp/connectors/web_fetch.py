@@ -15,6 +15,7 @@ import asyncio
 from typing import Any
 import urllib.parse
 
+from quadkit.ai.mcp.connectors._args import guard_tool_args
 from quadkit.ai.mcp.types import MCPToolDefinition, MCPToolResult
 from quadkit.contracts.security import is_safe_url_for_request
 from quadkit.logging import (
@@ -25,6 +26,9 @@ logger = get_logger(__name__)
 
 _DEFAULT_USER_AGENT = "the optional provider/1.0 (+https://github.com/quadkit)"
 _DEFAULT_MAX_BYTES = 512 * 1024  # 512 KB
+# Tool calls are agent-driven: an unbounded timeout lets one call stall a
+# worker indefinitely. 300s is generous for document fetches.
+_MAX_TIMEOUT_SECONDS = 300.0
 
 
 class WebFetchConnector:
@@ -75,7 +79,7 @@ class WebFetchConnector:
                         },
                         "timeout": {
                             "type": "number",
-                            "description": "Request timeout in seconds (default 30)",
+                            "description": "Request timeout in seconds, 0 < t <= 300 (default 30)",
                             "default": 30,
                         },
                     },
@@ -84,6 +88,7 @@ class WebFetchConnector:
             ).to_dict(),
         ]
 
+    @guard_tool_args
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> MCPToolResult:
         """Dispatch tool calls.
 
@@ -110,8 +115,12 @@ class WebFetchConnector:
         url: str = arguments.get("url", "")
         timeout: float = float(arguments.get("timeout") or 30)
 
-        if not url:
-            return MCPToolResult.error("'url' argument is required")
+        if not isinstance(url, str) or not url:
+            return MCPToolResult.error("'url' argument must be a nonempty string")
+        if not 0 < timeout <= _MAX_TIMEOUT_SECONDS:
+            return MCPToolResult.error(
+                f"'timeout' must be between 0 and {_MAX_TIMEOUT_SECONDS:g} seconds"
+            )
         if not url.startswith(("http://", "https://")):
             return MCPToolResult.error("Only http:// and https:// URLs are supported")
 
@@ -123,7 +132,7 @@ class WebFetchConnector:
         except ImportError:
             return MCPToolResult.error(
                 "aiohttp is required for WebFetchConnector. "
-                "Install it with: pip install aiohttp"
+                "Install it with: pip install quadkit-ai-mcp[http]"
             )
 
         headers = {"User-Agent": self._user_agent}
@@ -196,7 +205,7 @@ def _decode_content(raw: bytes, content_type: str) -> str:
 
     if "text/html" in content_type:
         try:
-            import html2text  # type: ignore[import-not-found]
+            import html2text
 
             converter = html2text.HTML2Text()
             converter.ignore_links = False
@@ -204,7 +213,8 @@ def _decode_content(raw: bytes, content_type: str) -> str:
             text = converter.handle(text)
         except ImportError:
             text = (
-                "[HTML content — install html2text for Markdown conversion]\n\n" + text
+                "[HTML content — pip install quadkit-ai-mcp[http] for Markdown conversion]\n\n"
+                + text
             )
 
     return text

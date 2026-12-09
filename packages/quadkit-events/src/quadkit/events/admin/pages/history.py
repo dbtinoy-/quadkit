@@ -51,8 +51,10 @@ class EventsHistoryPage:
         events: list[Any] = []
         try:
             events = await self._store.read_all(position=0, count=None)
-        except Exception as exc:
-            logger.warning("events_history.store_unavailable", error=str(exc))
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
+            logger.warning(
+                "events_history.store_unavailable", error_type=type(exc).__name__
+            )
             return PageContent(
                 title="Event History",
                 body=EmptyContent(

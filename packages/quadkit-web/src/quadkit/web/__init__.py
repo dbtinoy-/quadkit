@@ -142,11 +142,18 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     ),
     # Quickstart
     "app": ("quadkit.web.quickstart", "app"),
-    # DI decorators — quickstart-aware versions that also register in the
-    # quickstart service registry so classes defined in any scope are discovered.
-    "singleton": ("quadkit.web.quickstart", "singleton"),
-    "injectable": ("quadkit.web.quickstart", "injectable"),
-    "transient": ("quadkit.di", "transient"),
+    # DI lifecycle markers are deliberately NOT re-exported here.
+    #
+    # `quadkit.web` used to expose `singleton` and `injectable` -- quickstart
+    # variants that also write into the quickstart service registry, so they
+    # behaved differently from `quadkit.di.singleton` under the same name --
+    # plus `transient`, which was a plain re-export of `quadkit.di`. A reader
+    # could not tell which of the three semantics they were getting.
+    #
+    # DI lifecycle belongs to core and web composes it; that plane has one
+    # entrypoint. The quickstart variants stay available in their own module
+    # (`quadkit.web.quickstart`) where the name collision cannot reach a
+    # `from quadkit.web import singleton` and mean something else.
     # Result bridge
     "ResultResponseMapper": (
         "quadkit.web.routing.result_bridge",
@@ -302,7 +309,6 @@ __all__ = [
     "head",
     "header",
     "html_response",
-    "injectable",
     "json_response",
     "options",
     "patch",
@@ -314,11 +320,9 @@ __all__ = [
     "register_controller",
     "render_template",
     "roles",
-    "singleton",
     "streaming_response",
     "throttle",
     "trace",
-    "transient",
     "use_interceptors",
     "version",
     "websocket",

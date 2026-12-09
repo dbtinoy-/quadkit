@@ -44,9 +44,7 @@ class TicketExtractionService:
         self._total_cost_usd = 0.0
         self._extractions = 0
 
-    async def extract(
-        self, text: str
-    ) -> Result[dict[str, Any], ValidationError]:
+    async def extract(self, text: str) -> Result[dict[str, Any], ValidationError]:
         """Parse *text* into a validated ``TicketBrief``."""
         cleaned = text.strip()
         if not cleaned:

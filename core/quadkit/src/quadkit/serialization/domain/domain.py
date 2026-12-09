@@ -6,6 +6,7 @@ and JSON, with support for common Python types like UUID, datetime, and Enum.
 
 from __future__ import annotations
 
+from dataclasses import asdict, is_dataclass
 import datetime as dt
 from enum import Enum
 from typing import Any, cast
@@ -32,9 +33,23 @@ def json_serialize(obj: Any) -> Any:
     Returns:
         A JSON-serializable representation of the object.
     """
-    # Fast-path for JSON primitives — return as-is, no further processing needed
-    if obj is None or isinstance(obj, bool | int | float | str):
+    # Fast-path for JSON primitives. ``type(...) is`` rather than
+    # ``isinstance``: orjson accepts exact ``int``/``float``/``str`` and
+    # rejects subclasses, in which case it calls this function again with the
+    # same object. Returning a subclass here therefore re-enters this
+    # function until orjson raises "default serializer exceeds recursion
+    # limit" -- which is what every ``class Rate(float)`` used to do. Coerce to
+    # the exact primitive instead, so a subclass serializes as its value.
+    if obj is None:
         return obj
+    if isinstance(obj, str):
+        return str.__str__(obj) if type(obj) is not str else obj
+    if isinstance(obj, bool):
+        return obj
+    if isinstance(obj, int):
+        return int.__int__(obj) if type(obj) is not int else obj
+    if isinstance(obj, float):
+        return float.__float__(obj) if type(obj) is not float else obj
     if isinstance(obj, dict):
         return {k: json_serialize(v) for k, v in obj.items()}
     if isinstance(obj, list | tuple):
@@ -45,8 +60,9 @@ def json_serialize(obj: Any) -> Any:
         return obj.isoformat()
     if isinstance(obj, Enum):
         return obj.value
-    if hasattr(obj, "model_dump"):
-        return obj.model_dump(mode="json")
+    dump = getattr(obj, "model_dump", None)
+    if callable(dump):
+        return dump(mode="json")
     if obj is ...:
         return None
     if not callable(obj) and hasattr(obj, "__dict__"):
@@ -80,15 +96,14 @@ def _dump_nested_value(
     by_alias: bool,
 ) -> Any:
     """Recursively dump nested DomainModel instances and plain containers."""
-    if hasattr(value, "__dataclass_fields__") and hasattr(value, "model_dump"):
-        return value.model_dump(
-            mode=mode,
-            exclude_none=exclude_none,
-            by_alias=by_alias,
-        )
-    if hasattr(value, "__dataclass_fields__"):
-        from dataclasses import asdict
-
+    if is_dataclass(value) and not isinstance(value, type):
+        dump = getattr(value, "model_dump", None)
+        if callable(dump):
+            return dump(
+                mode=mode,
+                exclude_none=exclude_none,
+                by_alias=by_alias,
+            )
         nested = asdict(value)
         if exclude_none:
             nested = {k: v for k, v in nested.items() if v is not None}

@@ -62,6 +62,12 @@ _SPECS: tuple[tuple[str, str, str, str], ...] = (
         "migrations/versions",
     ),
     (
+        "crud_service",
+        "Generate a repository-backed CRUD service",
+        "quadkit.sql.cli.generators.crud_service:CrudServiceGenerator",
+        "src/services",
+    ),
+    (
         "service",
         "Generate a service with unit of work",
         "quadkit.sql.cli.generators.service:ServiceGenerator",
@@ -81,6 +87,7 @@ _OPTIONS: dict[str, tuple[GeneratorOption, ...]] = {
     ),
     "seeder": (_FIELDS_OPTION,),
     "service": (_FIELDS_OPTION,),
+    "crud_service": (_FIELDS_OPTION,),
     "domain": (_FIELDS_OPTION,),
     "migration": (),
     "health": (
@@ -96,7 +103,7 @@ _OPTIONS: dict[str, tuple[GeneratorOption, ...]] = {
 _TITLES: dict[str, str] = {"health": "Generate Health Check"}
 
 _STRUCTURED_ENTITY_GENERATORS: frozenset[str] = frozenset(
-    {"domain", "migration", "repository", "seeder", "service"}
+    {"crud_service", "domain", "migration", "repository", "seeder", "service"}
 )
 
 _GENERATOR_DEFINITIONS: tuple[GeneratorDefinition, ...] = tuple(

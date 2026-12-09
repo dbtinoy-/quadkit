@@ -4,7 +4,7 @@ Intended for testing, local development, and ephemeral caching where no
 external infrastructure is available.  All data is lost when the process
 exits.
 
-TTL precision is nanosecond-accurate via :func:`time.monotonic_ns`; keys are
+TTL deadlines use the ambient monotonic clock converted to nanoseconds; keys are
 evicted **lazily** (expired entries are purged only when accessed, not on a
 timer).  If strict eviction timing is required, use the Redis backend instead.
 """
@@ -19,6 +19,7 @@ from quadkit.contracts.core import HealthCheckResult, HealthStatus
 from quadkit.contracts.infra.storage import StorageBackendProtocol, StorageType
 from quadkit.logging import get_logger
 from quadkit.primitives import clock as ambient_clock
+from quadkit.storage.kv._ttl import validate_ttl
 
 logger = get_logger(__name__)
 
@@ -29,22 +30,22 @@ _NS_PER_S: int = 1_000_000_000
 class InMemoryKVStorage(StorageBackendProtocol):
     """Pure in-memory :class:`~quadkit.contracts.StorageBackendProtocol` implementation.
 
-    Data is stored in a plain :class:`dict` keyed by ``"<namespace>:<key>"``
-    (or just ``"<key>"`` when no namespace is given).  TTLs are tracked as
-    monotonic deadlines and checked lazily on every read operation.
+    Data is keyed by a ``(namespace, key)`` tuple, avoiding delimiter
+    collisions. TTLs are tracked as monotonic deadlines and checked lazily
+    on every read operation.
 
     Thread safety:
         Not thread-safe.  For concurrent async usage on a single event-loop
         thread this is fine; do **not** share an instance across OS threads.
 
     Attributes:
-        _store: Maps full keys to ``(value, deadline_ns | None)`` tuples.
+        _store: Maps namespace/key pairs to ``(value, deadline_ns | None)`` tuples.
             *deadline_ns* is a monotonic nanosecond timestamp after which the
             entry is considered expired, or ``None`` if the key has no TTL.
     """
 
     def __init__(self) -> None:
-        self._store: dict[str, tuple[Any, int | None]] = {}
+        self._store: dict[tuple[str | None, str], tuple[Any, int | None]] = {}
         self._connected: bool = False
 
     @property
@@ -71,17 +72,9 @@ class InMemoryKVStorage(StorageBackendProtocol):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _full_key(key: str, namespace: str | None) -> str:
-        """Combine *namespace* and *key* into a single storage key.
-
-        Args:
-            key: The caller-supplied storage key.
-            namespace: Optional namespace prefix.
-
-        Returns:
-            ``"<namespace>:<key>"`` if a namespace is given, otherwise *key*.
-        """
-        return f"{namespace}:{key}" if namespace else key
+    def _full_key(key: str, namespace: str | None) -> tuple[str | None, str]:
+        """Keep namespace and key distinct; empty namespace is unnamespaced."""
+        return (namespace or None, key)
 
     def _is_alive(self, deadline_ns: int | None) -> bool:
         """Return ``True`` if the entry has not yet expired.
@@ -145,9 +138,10 @@ class InMemoryKVStorage(StorageBackendProtocol):
         Returns:
             ``True`` always (in-memory writes cannot fail).
         """
+        validate_ttl(ttl)
         full_key = self._full_key(key, namespace)
         deadline_ns: int | None = None
-        if ttl is not None and ttl > 0:
+        if ttl is not None:
             deadline_ns = int(ambient_clock.monotonic() * _NS_PER_S) + ttl * _NS_PER_S
         self._store[full_key] = (value, deadline_ns)
         return True
@@ -160,13 +154,15 @@ class InMemoryKVStorage(StorageBackendProtocol):
             namespace: Optional namespace.
 
         Returns:
-            ``True`` if the key existed (and was deleted), ``False`` otherwise.
+            ``True`` if a non-expired key was deleted, ``False`` otherwise.
         """
         full_key = self._full_key(key, namespace)
-        if full_key in self._store:
-            del self._store[full_key]
-            return True
-        return False
+        entry = self._store.get(full_key)
+        if entry is None:
+            return False
+        alive = self._is_alive(entry[1])
+        del self._store[full_key]
+        return alive
 
     async def exists(self, key: str, namespace: str | None = None) -> bool:
         """Check whether a non-expired key exists.
@@ -178,7 +174,14 @@ class InMemoryKVStorage(StorageBackendProtocol):
         Returns:
             ``True`` if the key is present and has not expired.
         """
-        return await self.get(key, namespace) is not None
+        full_key = self._full_key(key, namespace)
+        entry = self._store.get(full_key)
+        if entry is None:
+            return False
+        if not self._is_alive(entry[1]):
+            del self._store[full_key]
+            return False
+        return True
 
     async def list_keys(
         self,
@@ -187,8 +190,8 @@ class InMemoryKVStorage(StorageBackendProtocol):
     ) -> list[str]:
         """List non-expired keys, optionally filtered by glob pattern.
 
-        Only the bare key portion (without the namespace prefix) is returned,
-        mirroring the behaviour of :class:`~quadkit.storage.kv.local.LocalStorage`.
+        Only bare keys in the requested namespace are returned. ``None`` or
+        an empty namespace lists only unnamespaced keys.
 
         Args:
             pattern: Glob-style pattern (e.g. ``"user:*"``).
@@ -198,17 +201,17 @@ class InMemoryKVStorage(StorageBackendProtocol):
             Sorted list of matching bare keys.
         """
         now_ns = int(ambient_clock.monotonic() * _NS_PER_S)
-        stale: list[str] = []
+        stale: list[tuple[str | None, str]] = []
         results: list[str] = []
-        ns_prefix = f"{namespace}:" if namespace else ""
+        requested_namespace = namespace or None
 
         for full_key, (_, deadline_ns) in self._store.items():
             if deadline_ns is not None and now_ns >= deadline_ns:
                 stale.append(full_key)
                 continue
-            if namespace and not full_key.startswith(ns_prefix):
+            entry_namespace, bare = full_key
+            if entry_namespace != requested_namespace:
                 continue
-            bare = full_key[len(ns_prefix) :]
             if pattern and not fnmatch.fnmatch(bare, pattern):
                 continue
             results.append(bare)
@@ -232,8 +235,8 @@ class InMemoryKVStorage(StorageBackendProtocol):
         if namespace is None:
             self._store.clear()
         else:
-            prefix = f"{namespace}:"
-            keys_to_delete = [k for k in self._store if k.startswith(prefix)]
+            target = namespace or None
+            keys_to_delete = [k for k in self._store if k[0] == target]
             for k in keys_to_delete:
                 del self._store[k]
         return True
@@ -249,10 +252,7 @@ class InMemoryKVStorage(StorageBackendProtocol):
             ``HEALTHY``.
         """
         start_ns = time.monotonic_ns()
-        # Minimal round-trip: write + read + delete.
-        probe_key = "__health_probe__"
-        self._store[probe_key] = (True, None)
-        _ = self._store.pop(probe_key, None)
+        # Health checks must not mutate or delete a caller's stored value.
         duration_ms = (time.monotonic_ns() - start_ns) / 1_000_000
 
         return HealthCheckResult(

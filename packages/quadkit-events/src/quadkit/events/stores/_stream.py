@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any
 
+from quadkit.events.exceptions import EventStoreError
 from quadkit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -64,6 +65,8 @@ class EventStreamMixin:
         from_position: int = 0,
         batch_size: int = 100,
         event_types: list[str] | None = None,
+        *,
+        allow_unsafe_sequence_cursors: bool = False,
     ) -> AsyncIterator[Event]:
         """Subscribe to all events from a position (M-06).
 
@@ -74,12 +77,29 @@ class EventStreamMixin:
             from_position: Starting global sequence number.
             batch_size: Events per catch-up batch.
             event_types: Optional list of event types to filter.
+            allow_unsafe_sequence_cursors: Permit known cursors that can skip
+                late commits. This accepts possible data loss; it is not a fix.
 
         Yields:
-            Events in order as they are discovered.
+            Events in order as they are discovered. Yield is not an
+            acknowledgement and positions are not persisted.
         """
+        if type(from_position) is not int:
+            raise ValueError("from_position must be an integer")
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+        if type(allow_unsafe_sequence_cursors) is not bool:
+            raise ValueError("allow_unsafe_sequence_cursors must be a boolean")
         position = from_position
         while True:
+            if (
+                getattr(self, "sequence_cursor_commit_ordered", None) is False
+                and not allow_unsafe_sequence_cursors
+            ):
+                raise EventStoreError(
+                    "Event store sequence cursor can skip late commits; "
+                    "set allow_unsafe_sequence_cursors=True only if event loss is acceptable"
+                )
             found_any = False
             stream: AsyncIterator[Event] = (
                 self.stream_by_type(event_types, position)
@@ -87,14 +107,18 @@ class EventStreamMixin:
                 else self.stream_all(position, batch_size)
             )
             async for event in stream:
-                yield event
-                # M-05: sequence_number/global_sequence used for position.
-                pos = getattr(event, "sequence_number", None) or getattr(
-                    event, "global_sequence", None
-                )
-                if pos:
-                    position = pos
+                # Capture the position before yielding: the caller may mutate
+                # the event while this generator is suspended.
+                pos = getattr(event, "sequence_number", None)
+                if pos is None:
+                    pos = getattr(event, "global_sequence", None)
+                if type(pos) is not int or pos <= position:
+                    raise EventStoreError(
+                        "Event store returned an invalid stream position"
+                    )
+                position = pos
                 found_any = True
+                yield event
 
             if not found_any:
                 await asyncio.sleep(1.0)
@@ -191,7 +215,7 @@ class EventStreamMixin:
                     continue
                 buffered.append(event)
         except (RuntimeError, OSError, ValueError) as e:
-            logger.exception("Replay stream failed", error=str(e))
+            logger.error("Replay stream failed", error_type=type(e).__name__)
             return 0
 
         buffered.sort(key=lambda e: (str(e.aggregate_id or ""), e.sequence_number or 0))
@@ -205,7 +229,9 @@ class EventStreamMixin:
                 if on_progress is not None:
                     on_progress(count, total)
         except (RuntimeError, OSError, ValueError) as e:
-            logger.exception(
-                "Replay dispatch failed after %d events", count, error=str(e)
+            logger.error(
+                "Replay dispatch failed after %d events",
+                count,
+                error_type=type(e).__name__,
             )
         return count

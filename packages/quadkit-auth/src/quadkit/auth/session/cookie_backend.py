@@ -107,17 +107,13 @@ class SessionCookieBackend:
 
         row = await self._repo.find_active(session_id)
         if row is None:
-            logger.debug("session_not_found", session_id=session_id)
+            logger.debug("session_not_found")
             return None
 
         user_id: str = row["user_id"]
         user = await self._user_fetcher(user_id)
         if user is None:
-            logger.warning(
-                "session_user_not_found",
-                session_id=session_id,
-                user_id=user_id,
-            )
+            logger.warning("session_user_not_found")
             return None
 
         # Touch the last-active timestamp so the session stays warm.
@@ -169,7 +165,7 @@ class SessionCookieBackend:
             samesite=self._same_site,
         )
 
-        logger.info("session_created", session_id=session_id, user_id=user_id)
+        logger.info("session_created")
         return session_id
 
     async def logout(self, request: Any, response: Any) -> None:
@@ -184,7 +180,7 @@ class SessionCookieBackend:
         session_id: str | None = request.cookies.get(self._cookie_name)
         if session_id:
             await self._repo.revoke(session_id)
-            logger.info("session_revoked", session_id=session_id)
+            logger.info("session_revoked")
 
         response.delete_cookie(key=self._cookie_name)
 

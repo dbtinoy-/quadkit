@@ -30,7 +30,7 @@ class NotificationConfig(BaseConfig):
     enabled: bool = True
     env: Environment | None = Field(None, description="Deployment environment")
 
-    model_config: ClassVar[ConfigDict] = ConfigDict(  # type: ignore[typeddict-unknown-key]
+    model_config: ClassVar[ConfigDict] = ConfigDict(  # type: ignore[typeddict-unknown-key]  # extra key accepted by the runtime schema but absent from the TypedDict
         env_prefix=ENV_PREFIX,
         env_nested_delimiter=ENV_NESTED_DELIMITER,
         extra="ignore",

@@ -47,11 +47,21 @@ class ServiceProbe:
             import redis.asyncio as redis
 
             client = cast("Any", redis.from_url(url, socket_connect_timeout=1))
-            await client.ping()
-            await client.close()
+            try:
+                await client.ping()
+            finally:
+                # redis>=5 renamed close() to aclose() and deprecated the old
+                # name; older drivers only have close(). Prefer the current
+                # API and fall back, so the probe does not emit a
+                # DeprecationWarning once per test that asks whether Redis is
+                # up.
+                closer = getattr(client, "aclose", None) or client.close
+                await closer()
             return True
         except Exception as e:  # noqa: BLE001
-            logger.debug("probe_failed", dependency="redis", url=url, error=str(e))
+            logger.debug(
+                "probe_failed", dependency="redis", url=url, error_type=type(e).__name__
+            )
             return False
 
     @staticmethod
@@ -66,7 +76,12 @@ class ServiceProbe:
             await conn.close()
             return True
         except Exception as e:  # noqa: BLE001
-            logger.debug("probe_failed", dependency="postgres", dsn=dsn, error=str(e))
+            logger.debug(
+                "probe_failed",
+                dependency="postgres",
+                dsn=dsn,
+                error_type=type(e).__name__,
+            )
             return False
 
     @staticmethod
@@ -77,10 +92,13 @@ class ServiceProbe:
 
             async with httpx.AsyncClient(timeout=2.0) as client:
                 response = await client.get(url)
-                return response.status_code == 200
+                return bool(response.status_code == 200)
         except Exception as e:  # noqa: BLE001
             logger.debug(
-                "probe_failed", dependency="elasticsearch", url=url, error=str(e)
+                "probe_failed",
+                dependency="elasticsearch",
+                url=url,
+                error_type=type(e).__name__,
             )
             return False
 
@@ -96,7 +114,12 @@ class ServiceProbe:
             await connection.close()
             return True
         except Exception as e:  # noqa: BLE001
-            logger.debug("probe_failed", dependency="rabbitmq", url=url, error=str(e))
+            logger.debug(
+                "probe_failed",
+                dependency="rabbitmq",
+                url=url,
+                error_type=type(e).__name__,
+            )
             return False
 
     @staticmethod
@@ -107,10 +130,13 @@ class ServiceProbe:
 
             async with httpx.AsyncClient(timeout=2.0) as client:
                 response = await client.get(f"{url}/health")
-                return response.status_code == 200
+                return bool(response.status_code == 200)
         except Exception as e:  # noqa: BLE001
             logger.debug(
-                "probe_failed", dependency="meilisearch", url=url, error=str(e)
+                "probe_failed",
+                dependency="meilisearch",
+                url=url,
+                error_type=type(e).__name__,
             )
             return False
 
@@ -129,7 +155,11 @@ class ServiceProbe:
             return True
         except Exception as e:  # noqa: BLE001
             logger.debug(
-                "probe_failed", dependency="smtp", host=host, port=port, error=str(e)
+                "probe_failed",
+                dependency="smtp",
+                host=host,
+                port=port,
+                error_type=type(e).__name__,
             )
             return False
 
@@ -156,7 +186,10 @@ class ServiceProbe:
             return True
         except Exception as e:  # noqa: BLE001
             logger.debug(
-                "probe_failed", dependency="kafka", bootstrap=bootstrap, error=str(e)
+                "probe_failed",
+                dependency="kafka",
+                bootstrap=bootstrap,
+                error_type=type(e).__name__,
             )
             return False
 
@@ -183,7 +216,10 @@ class ServiceProbe:
             return True
         except Exception as e:  # noqa: BLE001
             logger.debug(
-                "probe_failed", dependency="minio", endpoint=endpoint, error=str(e)
+                "probe_failed",
+                dependency="minio",
+                endpoint=endpoint,
+                error_type=type(e).__name__,
             )
             return False
 
@@ -211,7 +247,12 @@ class ServiceProbe:
             await writer.wait_closed()
             return True
         except Exception as e:  # noqa: BLE001
-            logger.debug("probe_failed", dependency="mongodb", dsn=dsn, error=str(e))
+            logger.debug(
+                "probe_failed",
+                dependency="mongodb",
+                dsn=dsn,
+                error_type=type(e).__name__,
+            )
             return False
 
     @staticmethod
@@ -238,7 +279,12 @@ class ServiceProbe:
             await writer.wait_closed()
             return True
         except Exception as e:  # noqa: BLE001
-            logger.debug("probe_failed", dependency="qdrant", url=url, error=str(e))
+            logger.debug(
+                "probe_failed",
+                dependency="qdrant",
+                url=url,
+                error_type=type(e).__name__,
+            )
             return False
 
     @staticmethod
@@ -265,5 +311,7 @@ class ServiceProbe:
             await writer.wait_closed()
             return True
         except Exception as e:  # noqa: BLE001
-            logger.debug("probe_failed", dependency="neo4j", url=url, error=str(e))
+            logger.debug(
+                "probe_failed", dependency="neo4j", url=url, error_type=type(e).__name__
+            )
             return False

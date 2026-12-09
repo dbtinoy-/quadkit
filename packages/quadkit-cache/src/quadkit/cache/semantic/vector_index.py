@@ -41,7 +41,7 @@ class FaissVectorIndex:
             raise ValueError(f"max_entries must be positive, got {max_entries}")
 
         try:
-            import faiss  # type: ignore[import-not-found]
+            import faiss  # type: ignore[import-not-found]  # justified: protocol/optional-dep boundary
         except ImportError as exc:
             raise ImportError(
                 "faiss not installed. Install with: pip install faiss-cpu"

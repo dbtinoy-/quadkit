@@ -254,7 +254,7 @@ def api_version(
             # Avoid double-prefixing if the prefix already starts with "/vN"
             version_prefix = meta.url_prefix
             if not existing_prefix.startswith(version_prefix):
-                target.prefix = version_prefix + existing_prefix  # type: ignore[attr-defined]
+                setattr(target, "prefix", version_prefix + existing_prefix)  # noqa: B010 — version prefix injection on controller classes
 
         return target
 

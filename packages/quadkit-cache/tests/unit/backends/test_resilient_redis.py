@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import pytest
 
@@ -12,7 +13,9 @@ from quadkit.result import Err
 
 
 class _OkBreaker:
-    async def call(self, fn: Callable[..., Awaitable[Any]], *args: Any, **kwargs: Any) -> Any:
+    async def call(
+        self, fn: Callable[..., Awaitable[Any]], *args: Any, **kwargs: Any
+    ) -> Any:
         return await fn(*args, **kwargs)
 
 
@@ -20,7 +23,9 @@ class _RaisingBreaker:
     def __init__(self, error: Exception) -> None:
         self._error = error
 
-    async def call(self, fn: Callable[..., Awaitable[Any]], *args: Any, **kwargs: Any) -> Any:
+    async def call(
+        self, fn: Callable[..., Awaitable[Any]], *args: Any, **kwargs: Any
+    ) -> Any:
         raise self._error
 
 
@@ -225,4 +230,43 @@ async def test_health_check_circuit_open_unhealthy(inner: _Inner) -> None:
     )
     result = await backend.health_check()
     assert result.status is HealthStatus.UNHEALTHY
-    assert "down" in result.error
+    assert result.error == "ConnectionError"
+
+
+@pytest.mark.asyncio
+async def test_atomic_insert_forwards_through_breaker() -> None:
+    from quadkit.result import Ok
+
+    class AtomicInner(_Inner):
+        async def set_if_absent(
+            self, key: str, value: Any, ttl: int | None = None
+        ) -> Any:
+            assert (key, value, ttl) == ("k", "v", 10)
+            return Ok(True)
+
+    backend = ResilientRedisCacheBackend(inner=AtomicInner(), breaker=_OkBreaker())
+    assert (await backend.set_if_absent("k", "v", 10)).unwrap() is True
+
+
+@pytest.mark.asyncio
+async def test_atomic_insert_fails_closed_when_inner_lacks_capability(
+    inner: _Inner,
+) -> None:
+    backend = ResilientRedisCacheBackend(inner=inner, breaker=_OkBreaker())
+    assert (await backend.set_if_absent("k", "v", 10)).is_err()
+
+
+@pytest.mark.asyncio
+async def test_atomic_insert_fails_closed_on_breaker_error() -> None:
+    from quadkit.result import Ok
+
+    class AtomicInner(_Inner):
+        async def set_if_absent(
+            self, key: str, value: Any, ttl: int | None = None
+        ) -> Any:
+            return Ok(True)
+
+    backend = ResilientRedisCacheBackend(
+        inner=AtomicInner(), breaker=_RaisingBreaker(ConnectionError("down"))
+    )
+    assert (await backend.set_if_absent("k", "v", 10)).is_err()

@@ -47,6 +47,7 @@ class TestMemoryCacheBackend:
     async def test_get_miss(self):
         """Test cache get miss"""
         self.mock_store.get.return_value = None
+        self.mock_store.exists.return_value = False
 
         result = await self.backend.get("test_key")
 
@@ -104,7 +105,7 @@ class TestMemoryCacheBackend:
     @pytest.mark.asyncio
     async def test_delete_success(self):
         """Test successful cache delete"""
-        self.mock_store.delete.return_value = None
+        self.mock_store.delete.return_value = True
 
         result = await self.backend.delete("test_key")
 
@@ -127,18 +128,18 @@ class TestMemoryCacheBackend:
     @pytest.mark.asyncio
     async def test_exists_true(self):
         """Test key exists"""
-        self.mock_store.get.return_value = "test_value"
+        self.mock_store.exists.return_value = True
 
         result = await self.backend.exists("test_key")
 
         assert result.is_ok()
         assert result.unwrap() is True
-        self.mock_store.get.assert_called_once_with("test:test_key")
+        self.mock_store.exists.assert_called_once_with("test:test_key")
 
     @pytest.mark.asyncio
     async def test_exists_false(self):
         """Test key does not exist"""
-        self.mock_store.get.return_value = None
+        self.mock_store.exists.return_value = False
 
         result = await self.backend.exists("test_key")
 
@@ -148,7 +149,7 @@ class TestMemoryCacheBackend:
     @pytest.mark.asyncio
     async def test_exists_error(self):
         """Test exists with error"""
-        self.mock_store.get.side_effect = ValueError("Store error")
+        self.mock_store.exists.side_effect = ValueError("Store error")
 
         result = await self.backend.exists("test_key")
 
@@ -243,7 +244,7 @@ class TestMemoryCacheBackend:
     @pytest.mark.asyncio
     async def test_delete_many_success(self):
         """Test delete many values"""
-        self.mock_store.delete.return_value = None
+        self.mock_store.delete.return_value = True
         keys = ["key1", "key2"]
 
         result = await self.backend.delete_many(keys)
@@ -287,7 +288,7 @@ class TestMemoryCacheBackend:
 
         assert result.status.value == "unhealthy"
         assert result.details["backend"] == "memory"
-        assert "Store error" in result.error
+        assert result.error == "RuntimeError"
         assert result.details["metrics"] == await self.backend._metrics.to_dict()
 
     def test_initialization_default_config(self):
@@ -349,6 +350,7 @@ class TestMemoryCacheBackendHooks:
         )
         backend._store = AsyncMock()
         backend._store.get.return_value = None
+        backend._store.exists.return_value = False
 
         result = await backend.get("missing_key")
 

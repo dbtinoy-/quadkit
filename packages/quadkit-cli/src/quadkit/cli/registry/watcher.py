@@ -232,7 +232,7 @@ def create_watcher(name: str = "auto", config: WatchConfig | None = None) -> Wat
     if not watcher_class:
         watcher_class = PollingWatcher
 
-    return watcher_class(config)  # type: ignore[call-arg]
+    return watcher_class(config)  # type: ignore[call-arg]  # caller supplies what the signature cannot see
 
 
 __all__ = [

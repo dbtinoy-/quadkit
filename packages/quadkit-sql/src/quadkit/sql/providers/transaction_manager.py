@@ -206,7 +206,7 @@ class TransactionManager(ABC):
         self.connection_manager.quarantine()
         try:
             await self.connection_manager._close_connection(connection)
-        except BaseException:
+        except BaseException:  # noqa: BLE001 — the connection is already quarantined; a close failure is not actionable
             # The connection and any externally held raw handles remain unsafe.
             logger.error("Failed to close quarantined database connection")
 
@@ -223,7 +223,7 @@ class TransactionManager(ABC):
             try:
                 await self._rollback_transaction_raw(connection)
                 return True
-            except BaseException:
+            except BaseException:  # noqa: BLE001 — a failed rollback quarantines the connection rather than retrying
                 # Driver errors may contain SQL or sensitive bind values.
                 logger.error("Rollback failed in DatabaseDriver.transaction")
                 await self._quarantine_and_close(connection)
@@ -300,7 +300,7 @@ class TransactionManager(ABC):
                 # the just-committed connection. Known drivers can detect it
                 # before the connection is returned to the pool or reused.
                 self._check_outer_transaction_boundary(conn)
-            except BaseException:
+            except BaseException:  # noqa: BLE001 — rolls back an uncommitted transaction before propagating
                 if not committed:
                     rolled_back, cancelled_again = await self._rollback_after_failure(
                         conn
@@ -311,7 +311,7 @@ class TransactionManager(ABC):
                             # rollback task, to preserve reentrant lock behavior.
                             await self._emit_transaction_end(committed=False)
                             self._check_outer_transaction_boundary(conn)
-                        except BaseException as hook_error:
+                        except BaseException as hook_error:  # noqa: BLE001 — a failed end-hook must not replace the cancellation
                             logger.error("Transaction rollback hook failed")
                             cancelled_again = (
                                 await self._close_after_hook_failure(conn)
@@ -376,7 +376,7 @@ class TransactionManager(ABC):
         conn = self.current_connection()
         try:
             await self._create_savepoint_raw(conn, sp_name)
-        except BaseException:
+        except BaseException:  # noqa: BLE001 — marks the scope rollback-only before propagating
             scope = self._scope_var.get()
             if scope is not None:
                 scope.rollback_only = True
@@ -384,8 +384,10 @@ class TransactionManager(ABC):
         try:
             yield
             await self._release_savepoint_raw(conn, sp_name)
-        except BaseException as exc:
-            logger.warning("savepoint_rollback", savepoint=sp_name, error=str(exc))
+        except BaseException as exc:  # noqa: BLE001 — records the failure, rolls the savepoint back, re-raises it
+            logger.warning(
+                "savepoint_rollback", savepoint=sp_name, error_type=type(exc).__name__
+            )
             try:
                 await self._rollback_to_savepoint_raw(conn, sp_name)
                 await self._release_savepoint_raw(conn, sp_name)
@@ -393,7 +395,7 @@ class TransactionManager(ABC):
                 scope = self._scope_var.get()
                 if scope is not None:
                     scope.rollback_only = True
-                logger.exception("Savepoint rollback failed")
+                logger.error("Savepoint rollback failed")
             raise
 
     async def begin_transaction(self) -> None:
@@ -413,11 +415,11 @@ class TransactionManager(ABC):
             assert scope is not None
             scope.manual_lease = lease
             await self._emit_transaction_begin()
-        except BaseException:
+        except BaseException:  # noqa: BLE001 — rolls back before propagating the original failure
             try:
                 await self._rollback_transaction_raw(connection)
             except BaseException:  # noqa: BLE001 — keep the original failure
-                logger.exception("Rollback failed while starting manual transaction")
+                logger.error("Rollback failed while starting manual transaction")
             self._clear_scope()
             await lease.__aexit__(None, None, None)
             raise
@@ -438,11 +440,11 @@ class TransactionManager(ABC):
         try:
             try:
                 await self._commit_transaction_raw(conn)
-            except BaseException:
+            except BaseException:  # noqa: BLE001 — rolls back before propagating the original failure
                 try:
                     await self._rollback_transaction_raw(conn)
                 except BaseException:  # noqa: BLE001 — preserve the commit error
-                    logger.exception("Rollback failed after manual commit error")
+                    logger.error("Rollback failed after manual commit error")
                 raise
             await self._emit_transaction_end(committed=True)
         finally:

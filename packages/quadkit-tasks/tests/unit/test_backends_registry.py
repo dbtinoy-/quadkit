@@ -1,7 +1,7 @@
 """Tests for task backends registry."""
 
 from quadkit.tasks.backends.registry import TaskBackendRegistry
-from quadkit.tasks.config import TaskBackendConfig, TaskConfig
+from quadkit.tasks.config import TaskConfig
 
 
 class TestTaskBackendRegistry:
@@ -18,9 +18,10 @@ class TestTaskBackendRegistry:
         registry = TaskBackendRegistry.with_defaults()
 
         backends = registry.available_backends()
-        assert len(backends) == 4
+        assert len(backends) == 5
         assert "memory" in backends
         assert "redis" in backends
+        assert "redis_leased" in backends
         assert "rabbitmq" in backends
         assert "postgres" in backends
 
@@ -28,7 +29,7 @@ class TestTaskBackendRegistry:
         """Test registering a custom backend."""
         registry = TaskBackendRegistry()
 
-        def custom_factory(config: TaskConfig):
+        def custom_factory(_config: TaskConfig):
             return object()
 
         registry.register("custom", custom_factory)
@@ -39,7 +40,7 @@ class TestTaskBackendRegistry:
         """Test registering with existing key overrides."""
         registry = TaskBackendRegistry.with_defaults()
 
-        def custom_factory(config: TaskConfig):
+        def custom_factory(_config: TaskConfig):
             return object()
 
         registry.register("memory", custom_factory)
@@ -50,9 +51,9 @@ class TestTaskBackendRegistry:
     def test_available_backends_sorted(self) -> None:
         """Test available_backends returns sorted list."""
         registry = TaskBackendRegistry()
-        registry.register("z_backend", lambda cfg: object())
-        registry.register("a_backend", lambda cfg: object())
-        registry.register("m_backend", lambda cfg: object())
+        registry.register("z_backend", lambda _cfg: object())
+        registry.register("a_backend", lambda _cfg: object())
+        registry.register("m_backend", lambda _cfg: object())
 
         backends = registry.available_backends()
         assert backends == ["a_backend", "m_backend", "z_backend"]

@@ -145,12 +145,32 @@ real services:
 | `FakeAuditLogger` | audit records |
 | `FakeTracer` / `FakeSpan` | tracing |
 
-The published wheel carries the `ai`, `db` and `web` test clients and beds
-plus the fakes and fixtures that need no private package. The `auth`,
-`cache`, `events`, `search`, `storage`, `tasks`, `ui` test clients, the
-AI/DB/task fixture modules, the secrets fake and `IntegrationEnvironment`
-stay in this repository until their packages publish; asking the published
-wheel for one raises `AttributeError` naming the module.
+### Published wheel vs repository
+
+The published wheel drops exactly the modules that need a still-private package —
+the `auth`,
+`cache`, `events`, `search`, `storage`, `tasks`, and `ui` test-client
+submodules, `fixtures/tasks.py`, the secrets fake (`fakes/secrets.py`), and
+`IntegrationEnvironment` (`harness/environment.py`). Everything else ships —
+including the `ai`, `db`, and `web` beds/clients and the AI/DB/web fixture
+modules.
+
+What asking the wheel for a dropped name does depends on the access path:
+
+- The `quadkit.testing`, `quadkit.testing.fixtures`, and
+  `quadkit.testing.fakes` facades resolve lazily: `TaskTestBed`,
+  `TaskTestClient`, `IntegrationEnvironment`, the task fixtures, and
+  `FakeRotatableSecretStore` raise `AttributeError` naming the missing
+  module, and stay out of `__all__` so star-imports keep working.
+- The dropped client submodules have no facade entries:
+  `import quadkit.testing.clients.auth` (likewise cache/events/search/
+  storage/tasks/ui) raises `ModuleNotFoundError` in the wheel.
+
+Extras differ too: the wheel drops the repo-only `auth`, `cache`, `storage`,
+and `all` extras and rewrites `db` to just `aiosqlite` + `asyncpg` (no
+`quadkit-sql`). A shipped bed without its extra fails with an error naming
+the missing piece — the web beds raise a hinting `RuntimeError` pointing at
+`quadkit-testing[web]`.
 
 ## Configuration
 
@@ -178,10 +198,13 @@ vulnerabilities privately per [SECURITY.md](https://github.com/dbtinoy-/quadkit/
 
 ## Stability
 
-Version `0.0.50` in the `0.x` series, versioned independently of the
+This source-tree version may not yet be published; verify availability on
+PyPI before using the example pins below.
+
+Version `0.0.60` in the `0.x` series, versioned independently of the
 other distributions; APIs may change between minor versions until
-1.0 — pin an exact version (`quadkit-testing==0.0.50`) or a tight range
-(`>=0.0.50,<0.1.0`). Full policy:
+1.0 — pin an exact version (`quadkit-testing==0.0.60`) or a tight range
+(`>=0.0.60,<0.1.0`). Full policy:
 [stability and compatibility](https://oridecon.dev/quadkit/ecosystem/compatibility/).
 
 ## Links

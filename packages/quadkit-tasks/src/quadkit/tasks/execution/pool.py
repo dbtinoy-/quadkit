@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from quadkit.logging import LoggerProtocol as Logger
 
 try:
-    import psutil  # type: ignore[import-untyped]
+    import psutil  # type: ignore[import-untyped]  # optional untyped dependency
 
     HAS_PSUTIL = True
 except ImportError:
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
     from quadkit.contracts.core import HookRegistryProtocol
     from quadkit.contracts.infra.tasks import TaskQueueProtocol
+    from quadkit.tasks.dlq.persistent import PersistentDeadLetterQueue
     from quadkit.tasks.results.core import ResultStore
 
 _logger = get_logger(__name__)
@@ -65,7 +66,7 @@ class WorkerPool:
         size: int = 1,
         logger: Logger | None = None,
         task_manager: TaskManagerProtocol | None = None,
-        dead_letter_queue: DeadLetterQueue | None = None,
+        dead_letter_queue: DeadLetterQueue | PersistentDeadLetterQueue | None = None,
         hooks: HookRegistryProtocol | None = None,
         container: Any = None,
         middleware_pipeline: TaskMiddlewarePipeline | None = None,
@@ -95,7 +96,9 @@ class WorkerPool:
         self.workers: list[TaskWorker] = []
         self.running = False
         self._task_manager = task_manager
-        self._dead_letter_queue = dead_letter_queue or DeadLetterQueue()
+        self._dead_letter_queue = (
+            dead_letter_queue if dead_letter_queue is not None else DeadLetterQueue()
+        )
         self._hooks = hooks
         self._container = container
         self._middleware_pipeline = middleware_pipeline

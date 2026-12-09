@@ -6,7 +6,7 @@ connection lifecycle and collection access.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.auth.exceptions import EmailExistsError, UsernameExistsError
 from quadkit.auth.models.user import User, UserCredentials
@@ -159,7 +159,7 @@ class MongoDBUserStore:
 
         users = []
         cursor = self._col.find({}, skip=skip, limit=limit)
-        async for doc in cursor:  # type: ignore[attr-defined]
+        async for doc in cast("Any", cursor):
             user = await self._user_from_doc(doc)
             users.append(user)
 

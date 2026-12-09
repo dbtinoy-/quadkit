@@ -1,41 +1,21 @@
-"""Database-backed distributed lock store.
-
-Uses optimistic INSERT + conflict detection to provide advisory distributed
-locks backed by the application's database.  For high-volume locking workloads
-consider Redis-backed locks instead.
-
-Schema (apply via migrations)::
-
-    CREATE TABLE IF NOT EXISTS <table_name> (
-        lock_name  TEXT PRIMARY KEY,
-        owner      TEXT NOT NULL,
-        expires_at TIMESTAMPTZ NOT NULL
-    );
-"""
+"""PostgreSQL-backed expiring lock store using the provider result contract."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, cast
+import asyncio
+from typing import TYPE_CHECKING, Any
 
-from quadkit.primitives import clock as ambient_clock
+from quadkit.sql.stores._identifiers import validate_table_name
 
 if TYPE_CHECKING:
     from quadkit.contracts import DatabaseProviderProtocol
 
 
 class DatabaseLockStore:
-    """Persistent distributed lock store backed by a SQL table.
+    """PostgreSQL lock leases with atomic insert/reclaim and owner checks.
 
-    Implements :class:`~quadkit.contracts.stores.LockStoreProtocol` using
-    the application's shared connection pool.  Expired locks are lazily
-    reclaimed on the next ``acquire()`` attempt.
-
-    Args:
-        db_provider: Database provider injected from the DI container.
-        table_name: SQL table name used for lock storage.
-        auto_create_tables: Reserved — apply DDL via migrations in production.
-        clock: Clock for timestamps.
+    Owners are caller-provided identifiers, not fencing tokens. Callers must
+    use unique owners for each lease and fence protected external effects.
     """
 
     def __init__(
@@ -45,153 +25,114 @@ class DatabaseLockStore:
         auto_create_tables: bool = True,
     ) -> None:
         self._db = db_provider
-        self._table_name = table_name
+        self._table_name = validate_table_name(table_name)
         self._auto_create = auto_create_tables
         self._table_ensured = False
+        self._schema_lock = asyncio.Lock()
 
-    @property
-    def _now(self) -> datetime:
-        """Get current time using ambient clock."""
-        return ambient_clock.now()
+    @staticmethod
+    def _validate_owner(owner: str) -> None:
+        if not isinstance(owner, str) or not owner:
+            raise ValueError("owner must be a non-empty string")
+
+    @classmethod
+    def _validate_ttl(cls, owner: str, ttl: int) -> None:
+        cls._validate_owner(owner)
+        if type(ttl) is not int or not 0 < ttl <= 2_147_483_647:
+            raise ValueError("ttl must be a positive integer within PostgreSQL range")
+
+    @staticmethod
+    def _changed(result: Any) -> bool:
+        if (
+            getattr(result, "success", None) is not True
+            or type(getattr(result, "row_count", None)) is not int
+            or result.row_count not in (0, 1)
+        ):
+            raise RuntimeError("Invalid lock write acknowledgement; outcome unknown")
+        rows = getattr(result, "rows", None)
+        if not isinstance(rows, list) or len(rows) != result.row_count:
+            raise RuntimeError("Invalid lock write acknowledgement; outcome unknown")
+        return bool(result.row_count == 1)
+
+    @classmethod
+    def _owned_change(cls, result: Any, lock_name: str) -> bool:
+        changed = cls._changed(result)
+        if changed and (
+            not isinstance(result.rows[0], dict)
+            or result.rows[0].get("lock_name") != lock_name
+        ):
+            raise RuntimeError("Invalid lock write acknowledgement; outcome unknown")
+        return changed
 
     async def _ensure_table(self) -> None:
-        """Create the store's table on first use when auto-create is enabled."""
         if not self._auto_create or self._table_ensured:
             return
-        conn = await self._db.acquire()
-        try:
-            await conn.execute(
-                f"""
-                CREATE TABLE IF NOT EXISTS {self._table_name} (
-                    lock_name  TEXT PRIMARY KEY,
-                    owner      TEXT NOT NULL,
-                    expires_at TIMESTAMPTZ NOT NULL
-                )
-                """
+        async with self._schema_lock:
+            # Re-read under the lock: another coroutine may have created the
+            # table while we awaited it. The bool-typed local defeats mypy's
+            # narrowing (which cannot see cross-coroutine mutation).
+            ensured: bool = self._table_ensured
+            if ensured:
+                return
+            result = await self._db.execute_query(
+                f"CREATE TABLE IF NOT EXISTS {self._table_name} ("  # noqa: S608 — validated identifier
+                "lock_name TEXT PRIMARY KEY, owner TEXT NOT NULL, "
+                "expires_at TIMESTAMPTZ NOT NULL)"
             )
-        finally:
-            await self._db.release(conn)
-        self._table_ensured = True
+            if getattr(result, "success", None) is not True:
+                raise RuntimeError("Lock table initialization failed")
+            self._table_ensured = True
 
-    async def acquire(
-        self,
-        lock_name: str,
-        owner: str,
-        ttl: int,
-    ) -> bool:
-        """Attempt to acquire the named lock.
-
-        Returns ``True`` if the lock was acquired (or reclaimed after expiry);
-        ``False`` if a non-expired lock already exists under a different owner.
-        """
+    async def acquire(self, lock_name: str, owner: str, ttl: int) -> bool:
+        """Atomically acquire an absent or expired lease using database time."""
+        self._validate_ttl(owner, ttl)
         await self._ensure_table()
-        conn = await self._db.acquire()
-        try:
-            expires_at = self._now + timedelta(seconds=ttl)
-
-            # Attempt an optimistic insert.  ON CONFLICT DO NOTHING lets us check
-            # the result tag to determine whether we won the race.
-            # The driver connection returns a command tag (e.g. ``INSERT 0 1``)
-            # for DML; the contracts typing models it as ``QueryResult``.
-            cmd_tag: str = cast(
-                "str",
-                await conn.execute(
-                    f"""
-                INSERT INTO {self._table_name} (lock_name, owner, expires_at)
-                VALUES ($1, $2, $3)
-                ON CONFLICT (lock_name) DO NOTHING
-                """,  # noqa: S608 -- self._table_name set at init, values parameterized
-                    lock_name,
-                    owner,
-                    expires_at,
-                ),
-            )
-
-            if cmd_tag == "INSERT 0 1":
-                return True
-
-            # Lock exists — check whether it has expired.
-            row = await conn.fetchrow(
-                f"SELECT expires_at FROM {self._table_name} WHERE lock_name = $1",  # noqa: S608 -- self._table_name set at init, values parameterized
-                lock_name,
-            )
-
-            if row and row["expires_at"] < self._now:
-                # Expired — attempt to claim it atomically.
-                cmd_tag = cast(
-                    "str",
-                    await conn.execute(
-                        f"""
-                    UPDATE {self._table_name}
-                    SET owner = $2, expires_at = $3
-                    WHERE lock_name = $1 AND expires_at < NOW()
-                    """,  # noqa: S608 -- self._table_name set at init, values parameterized
-                        lock_name,
-                        owner,
-                        expires_at,
-                    ),
-                )
-                return cmd_tag != "UPDATE 0"
-
+        result = await self._db.execute_query(
+            f"INSERT INTO {self._table_name} AS current_lock (lock_name, owner, expires_at) "  # noqa: S608 — validated identifier
+            "VALUES ($1, $2, clock_timestamp() + make_interval(secs => $3::double precision)) "
+            "ON CONFLICT (lock_name) DO UPDATE SET "
+            "owner = EXCLUDED.owner, "
+            "expires_at = clock_timestamp() + make_interval(secs => $3::double precision) "
+            "WHERE current_lock.expires_at <= clock_timestamp() "
+            "RETURNING lock_name = $1 AND owner = $2 AND expires_at > clock_timestamp() AS lease_live",
+            [lock_name, owner, ttl],
+        )
+        changed = self._changed(result)
+        rows = getattr(result, "rows", None)
+        if not isinstance(rows, list) or len(rows) != int(changed):
+            raise RuntimeError("Invalid lock acknowledgement; outcome unknown")
+        if not changed:
             return False
-        finally:
-            await self._db.release(conn)
+        if not isinstance(rows[0], dict) or rows[0].get("lease_live") is not True:
+            raise RuntimeError(
+                "Invalid or expired lock acknowledgement; outcome unknown"
+            )
+        return True
 
     async def release(self, lock_name: str, owner: str) -> bool:
-        """Release the lock *only if* it is held by *owner*.
-
-        Returns ``True`` if the lock was released; ``False`` if it was not
-        held by *owner* or did not exist.
-        """
+        """Delete only a currently live lease owned by *owner*."""
+        self._validate_owner(owner)
         await self._ensure_table()
-        conn = await self._db.acquire()
-        try:
-            cmd_tag = cast(
-                "str",
-                await conn.execute(
-                    f"""
-                DELETE FROM {self._table_name}
-                WHERE lock_name = $1 AND owner = $2
-                """,  # noqa: S608 -- self._table_name set at init, values parameterized
-                    lock_name,
-                    owner,
-                ),
-            )
-            return cmd_tag != "DELETE 0"
-        finally:
-            await self._db.release(conn)
+        result = await self._db.execute_query(
+            f"DELETE FROM {self._table_name} "  # noqa: S608 — validated identifier
+            "WHERE lock_name = $1 AND owner = $2 AND expires_at > clock_timestamp() "
+            "RETURNING lock_name",
+            [lock_name, owner],
+        )
+        return self._owned_change(result, lock_name)
 
-    async def extend(
-        self,
-        lock_name: str,
-        owner: str,
-        ttl: int,
-    ) -> bool:
-        """Extend the TTL of a currently-held lock.
-
-        Returns ``True`` if the extension was applied; ``False`` if the lock
-        is not held by *owner*.
-        """
+    async def extend(self, lock_name: str, owner: str, ttl: int) -> bool:
+        """Renew only a currently live lease owned by *owner*."""
+        self._validate_ttl(owner, ttl)
         await self._ensure_table()
-        conn = await self._db.acquire()
-        try:
-            new_expires_at = self._now + timedelta(seconds=ttl)
-            cmd_tag = cast(
-                "str",
-                await conn.execute(
-                    f"""
-                UPDATE {self._table_name}
-                SET expires_at = $3
-                WHERE lock_name = $1 AND owner = $2
-                """,  # noqa: S608 -- self._table_name set at init, values parameterized
-                    lock_name,
-                    owner,
-                    new_expires_at,
-                ),
-            )
-            return cmd_tag != "UPDATE 0"
-        finally:
-            await self._db.release(conn)
+        result = await self._db.execute_query(
+            f"UPDATE {self._table_name} "  # noqa: S608 — validated identifier
+            "SET expires_at = clock_timestamp() + make_interval(secs => $3::double precision) "
+            "WHERE lock_name = $1 AND owner = $2 AND expires_at > clock_timestamp() "
+            "RETURNING lock_name",
+            [lock_name, owner, ttl],
+        )
+        return self._owned_change(result, lock_name)
 
 
 __all__ = ["DatabaseLockStore"]

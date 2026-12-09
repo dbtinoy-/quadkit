@@ -26,6 +26,7 @@ from quadkit.di.module.errors import format_visibility_error
 from quadkit.di.resolution.invoker import FunctionInvoker
 
 if TYPE_CHECKING:
+    from quadkit.contracts.core.di import ContainerResolverProtocol
     from quadkit.di.container.container import Container
     from quadkit.di.resolution.registry import ServiceRegistry
     from quadkit.di.resolution.resolver import ServiceResolver
@@ -152,7 +153,10 @@ class ContainerResolutionMixin:
             invoker = container.create_invoker()
             result = await invoker.call(my_function)
         """
-        return FunctionInvoker(self._service_resolver, self._hints_cache)  # type: ignore[arg-type]
+        return FunctionInvoker(
+            cast("ContainerResolverProtocol", self._service_resolver),
+            self._hints_cache,
+        )
 
     # -- Resolution --------------------------------------------------------
 

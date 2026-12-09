@@ -59,7 +59,7 @@ class ReadOnlyRepositoryProtocol(Protocol, Generic[T]):
         """
         ...
 
-    async def find_by_spec(self, spec: SpecificationProtocol[T]) -> list[T]:  # type: ignore[valid-type]
+    async def find_by_spec(self, spec: SpecificationProtocol[T]) -> list[T]:  # type: ignore[valid-type]  # recursive type alias that mypy cannot resolve here
         """Find entities matching a complex specification.
 
         Args:

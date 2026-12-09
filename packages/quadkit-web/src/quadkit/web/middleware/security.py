@@ -6,6 +6,7 @@ Consumes SecurityConfig directly from application.yaml structure.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from quadkit.logging import get_logger
@@ -19,6 +20,28 @@ from quadkit.web.security.config import (
 from quadkit.web.security.sanitization import HeaderSanitizer
 
 logger = get_logger(__name__)
+
+
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
+
+
+def _header_name(value: str) -> bytes:
+    """Validate configured names as ASCII HTTP field-name tokens."""
+    if not isinstance(value, str) or not _HEADER_NAME.fullmatch(value):
+        raise ValueError("Invalid configured HTTP header name")
+    return value.lower().encode("ascii")
+
+
+def _header_value(value: str) -> bytes:
+    """Reject response splitting and prohibited HTTP control characters."""
+    if not isinstance(value, str) or any(
+        (ord(char) < 32 and char != "\t") or ord(char) == 127 for char in value
+    ):
+        raise ValueError("Invalid configured HTTP header value")
+    try:
+        return value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("Invalid configured HTTP header value") from None
 
 
 if TYPE_CHECKING:
@@ -108,7 +131,7 @@ class SecurityHeadersMiddleware:
                 ):
                     csp = self._build_csp_header()
                     if csp:
-                        headers.append((b"content-security-policy", csp.encode()))
+                        headers.append((b"content-security-policy", _header_value(csp)))
                         existing.add(b"content-security-policy")
 
                 # Custom headers from config dict — sanitize values before encoding
@@ -121,9 +144,9 @@ class SecurityHeadersMiddleware:
                     )
                     if not safe_value:
                         continue
-                    name = header_name.lower().encode()
+                    name = _header_name(header_name)
                     if name not in existing:
-                        headers.append((name, safe_value.encode()))
+                        headers.append((name, _header_value(safe_value)))
                         existing.add(name)
 
                 # Strict-Transport-Security (only in production with HTTPS)
@@ -132,7 +155,7 @@ class SecurityHeadersMiddleware:
                     and b"strict-transport-security" not in existing
                 ):
                     hsts = self._build_hsts_header()
-                    headers.append((b"strict-transport-security", hsts.encode()))
+                    headers.append((b"strict-transport-security", _header_value(hsts)))
                     existing.add(b"strict-transport-security")
 
                 # Referrer-Policy (use referrer_policy field if not already in custom_headers)
@@ -142,7 +165,10 @@ class SecurityHeadersMiddleware:
                     and b"referrer-policy" not in existing
                 ):
                     headers.append(
-                        (b"referrer-policy", self.config.referrer_policy.encode()),
+                        (
+                            b"referrer-policy",
+                            _header_value(self.config.referrer_policy),
+                        ),
                     )
                     existing.add(b"referrer-policy")
 
@@ -152,7 +178,7 @@ class SecurityHeadersMiddleware:
                     and b"permissions-policy" not in existing
                 ):
                     policy = self._build_permissions_policy_header()
-                    headers.append((b"permissions-policy", policy.encode()))
+                    headers.append((b"permissions-policy", _header_value(policy)))
                     existing.add(b"permissions-policy")
 
                 # Cross-Origin policies
@@ -161,21 +187,21 @@ class SecurityHeadersMiddleware:
                         headers.append(
                             (
                                 b"cross-origin-embedder-policy",
-                                self.config.cross_origin.embedder_policy.encode(),
+                                _header_value(self.config.cross_origin.embedder_policy),
                             ),
                         )
                     if b"cross-origin-opener-policy" not in existing:
                         headers.append(
                             (
                                 b"cross-origin-opener-policy",
-                                self.config.cross_origin.opener_policy.encode(),
+                                _header_value(self.config.cross_origin.opener_policy),
                             ),
                         )
                     if b"cross-origin-resource-policy" not in existing:
                         headers.append(
                             (
                                 b"cross-origin-resource-policy",
-                                self.config.cross_origin.resource_policy.encode(),
+                                _header_value(self.config.cross_origin.resource_policy),
                             ),
                         )
 
@@ -233,7 +259,9 @@ class DocsCSPMiddleware:
                     for h in message.get("headers", [])
                     if bytes(h[0]).lower() != b"content-security-policy"
                 ]
-                headers.append((b"content-security-policy", self._policy.encode()))
+                headers.append(
+                    (b"content-security-policy", _header_value(self._policy))
+                )
                 message["headers"] = headers
             await send(message)
 

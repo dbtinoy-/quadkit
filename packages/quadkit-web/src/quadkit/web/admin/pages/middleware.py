@@ -40,8 +40,8 @@ class WebMiddlewarePage:
         try:
             names = self._middleware_registry.get_middleware_order()
             stack = getattr(self._middleware_registry, "_middleware_stack", [])
-        except Exception as exc:
-            logger.warning("web_middleware.list_failed", error=str(exc))
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
+            logger.warning("web_middleware.list_failed", error_type=type(exc).__name__)
             names = []
             stack = []
 

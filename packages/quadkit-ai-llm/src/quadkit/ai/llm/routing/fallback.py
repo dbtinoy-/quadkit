@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.ai.llm.exceptions import sanitize_llm_error
 from quadkit.contracts.ai.models import ModelRequest, ModelResponse
@@ -154,8 +154,8 @@ class FallbackChain:
             # Try to execute
             try:
                 complete_messages = [{"role": "user", "content": request.prompt}]
-                response = await client.complete(
-                    complete_messages,  # type: ignore[arg-type]
+                raw_response = await client.complete(
+                    cast("Any", complete_messages),
                     model=model_id,
                     temperature=request.temperature
                     if isinstance(request, ModelRequest)
@@ -164,10 +164,11 @@ class FallbackChain:
                     if isinstance(request, ModelRequest)
                     else None,
                 )
-                if isinstance(response, Result):
-                    if response.is_err():
-                        raise sanitize_llm_error(response.unwrap_err()) from None
-                    response = response.unwrap()
+                response: object = raw_response
+                if isinstance(raw_response, Result):
+                    if raw_response.is_err():
+                        raise sanitize_llm_error(raw_response.unwrap_err()) from None
+                    response = raw_response.unwrap()
 
                 logger.info("fallback_success", attempt=i + 1)
                 self.attempts.append(

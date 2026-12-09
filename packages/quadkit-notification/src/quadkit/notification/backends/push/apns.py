@@ -71,22 +71,30 @@ class APNsPush:
         if stripped.startswith("-----BEGIN"):
             return stripped
         # Treat as a filesystem path to a .p8 key file.
-        with open(stripped) as fh:  # noqa: PTH123
+        with open(stripped, encoding="utf-8") as fh:  # noqa: PTH123
             return fh.read()
 
     def _make_jwt(self) -> str:
         """Generate a signed ES256 JWT token for APNs bearer authentication."""
-        import jwt
+        try:
+            import jwt
+        except ImportError as exc:
+            raise ImportError(
+                "PyJWT is required for APNsPush. "
+                "Install with: pip install quadkit-notification[apns]"
+            ) from exc
 
         key_data = self._load_private_key()
         issued_at = int(time.time())
         payload = {"iss": self._team_id, "iat": issued_at}
         # PyJWT merges extra_headers into the JWT header block.
-        return jwt.encode(
-            payload,
-            key_data,
-            algorithm="ES256",
-            headers={"kid": self._key_id},
+        return str(
+            jwt.encode(
+                payload,
+                key_data,
+                algorithm="ES256",
+                headers={"kid": self._key_id},
+            )
         )
 
     async def _send_to_token(
@@ -95,7 +103,13 @@ class APNsPush:
         message: PushMessage,
     ) -> Result[MessageDeliveryReceipt, NotificationError]:
         """Deliver one push notification to a single APNs device token."""
-        import httpx
+        try:
+            import httpx
+        except ImportError as exc:
+            raise ImportError(
+                "httpx is required for APNsPush. "
+                "Install with: pip install quadkit-notification[apns]"
+            ) from exc
 
         base_url = APNS_SANDBOX_URL if self._sandbox else APNS_BASE_URL
         url = f"{base_url}/3/device/{device_token}"
@@ -168,7 +182,7 @@ class APNsPush:
             logger.warning(
                 "apns_network_error",
                 token_prefix=device_token[:8],
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
             return Err(APNsNotificationError(f"Network error: {exc}"))
 
@@ -228,10 +242,12 @@ class APNsPush:
         Returns:
             :class:`~quadkit.contracts.core.HealthCheckResult`.
         """
-        import httpx
-
         base_url = APNS_SANDBOX_URL if self._sandbox else APNS_BASE_URL
+        # Inside the try: a missing optional transport must report
+        # UNHEALTHY, never raise out of a health check.
         try:
+            import httpx
+
             async with httpx.AsyncClient(http2=True, timeout=timeout) as client:
                 resp = await client.head(base_url)
             status = (

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from quadkit.contracts.observability.metrics import (
     MetricsBackendProtocol as MonitoringBackend,
@@ -64,6 +64,29 @@ _HOOK_PACKAGE_BY_NAME = {
 _HOOK_EVENT_COUNTER_NAME = "quadkit_hook_events_total"
 
 
+def _endpoint_auth_token(config: Any) -> str | None:
+    """Return the configured endpoint bearer token, or ``None`` when unset.
+
+    Args:
+        config: The resolved :class:`~quadkit.monitor.config.MonitorConfig`,
+            or ``None`` before late config binding.
+
+    Returns:
+        The plaintext token for the middleware to compare against, or ``None``
+        when no token is configured (endpoint open, subject to the startup
+        exposure check).
+    """
+    endpoints = getattr(config, "endpoints", None)
+    token = getattr(endpoints, "auth_token", None)
+    if token is None:
+        return None
+    # ``SecretStr`` keeps the value out of reprs/logs; the middleware needs the
+    # plaintext to compare, so unwrap at this single boundary.
+    get_secret = getattr(token, "get_secret_value", None)
+    value = get_secret() if callable(get_secret) else str(token)
+    return value or None
+
+
 class _MonitorRegistrationMixin(_MonitorAttrsMixin):
     """See :class:`MonitorProvider`."""
 
@@ -89,6 +112,16 @@ class _MonitorRegistrationMixin(_MonitorAttrsMixin):
         injected = self._config if isinstance(self._config, MonitorConfig) else None
         self._config = self._requested_config or injected or MonitorConfig()
         self._compose_tracing()
+
+        endpoints = getattr(self._config, "endpoints", None)
+        if getattr(endpoints, "allow_unauthenticated", False):
+            logger.warning(
+                "monitor_endpoints_allow_unauthenticated",
+                hint=(
+                    "health/metrics accept unauthenticated requests; "
+                    "only use behind a gateway that authenticates upstream"
+                ),
+            )
 
         container.singleton(MonitorProvider, lambda: self)
         container.singleton(MetricsCollectorProtocol, lambda: self.metrics_collector)
@@ -179,7 +212,14 @@ class _MonitorRegistrationMixin(_MonitorAttrsMixin):
         from quadkit.monitor.middleware.prometheus import CollectorMetricsApp
 
         _collector_ref = self.metrics_collector
-        _collector_app = CollectorMetricsApp(metrics_collector=_collector_ref)
+        # The scrape endpoint enforces the configured bearer token. Reading it
+        # from config here is what makes ``endpoints.auth_token`` real: without
+        # this the field would parse and change nothing, and every deployment
+        # that set it would still serve /metrics openly.
+        _collector_app = CollectorMetricsApp(
+            metrics_collector=_collector_ref,
+            auth_token=_endpoint_auth_token(self._config),
+        )
         container.singleton(
             "prometheus_metrics_app",
             lambda: _collector_app,
@@ -234,7 +274,7 @@ class _MonitorRegistrationMixin(_MonitorAttrsMixin):
                 logger.warning(
                     "monitor_ep_load_failed",
                     entry_point=ep.name,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
                 continue
             if not (isinstance(candidate, type) and issubclass(candidate, _Provider)):
@@ -256,5 +296,5 @@ class _MonitorRegistrationMixin(_MonitorAttrsMixin):
                     "monitor_ep_register_failed",
                     entry_point=ep.name,
                     provider=candidate.__name__,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )

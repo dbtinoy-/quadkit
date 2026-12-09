@@ -37,6 +37,9 @@ class ClaimTelemetryFilter:
         return isinstance(exc, TelemetryError)
 
     async def handle(self, exc: Exception, _request: Any) -> JSONResponse:
+        # Test double: an application-defined filter, which the framework must
+        # pass through untouched rather than redact.
+        # response-disclosure: test double for an application filter
         return JSONResponse(
             content={"handled_by": "application-wide", "detail": str(exc)},
             status_code=418,

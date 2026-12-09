@@ -125,6 +125,9 @@ web:
   # debug_routes: false  # Enable debug routes
   # enable_debug_routes_env_gate: false  # Require explicit opt-in for debug route registration.
   # debug_routes_token: null  # Token required to access debug routes (sent as X-Debug-Token header).
+  # debug_routes_require_middleware: null  # Only grant debug-route access when this named middleware is registered.
+  # debug_routes_rate_limit: 0  # Maximum debug-route requests per window (0 disables).
+  # debug_routes_rate_window_seconds: 60  # Window in seconds for the debug-route rate limit.
   # enable_identity_resolution: false  # Automatically resolve OAuth external IDs to internal UUIDs in authenticated requests
   # enable_auth: false  # Enable built-in authentication middleware. Requires authenticators to be registered in the container.
   # max_body_size: 10485760  # Maximum allowed request body size in bytes. Requests with a Content-Length header exceeding this limit receive a 413 response before the body is read. Set to None to disable the body size limit (not recommended in production).
@@ -143,6 +146,9 @@ auth:
   # name: auth
   # enabled: true
   # env: null  # Deployment environment
+  # test_stub: false  # Marks config as a test-only stub. Rejected in production/staging.
+  # user_store: memory  # Identity store: 'memory' keeps users in-process (dev/test; accounts vanish on restart); 'sql' persists them through the application's DatabaseProviderProtocol. An explicit user_store passed to AuthModule.configure() wins over this.
+  # user_table: users  # Table the SQL identity store owns (created at boot when missing). Ignored unless user_store is 'sql'.
   users:  # Initial users
     - name: admin
       email: admin@example.com

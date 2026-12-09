@@ -26,7 +26,7 @@ class InstalledQuadkitPackagesCheck(HealthCheck):
         """Scan the active environment for installed quadkit-* distributions."""
         pkgs: dict[str, str] = {}
         for dist in distributions():
-            name: str = dist.metadata["Name"] if dist.metadata.get("Name") else ""  # type: ignore[attr-defined]
+            name: str = dist.metadata["Name"] if dist.metadata.get("Name") else ""  # type: ignore[attr-defined]  # reaching a private attribute the runtime has but the stubs omit
             if name.startswith("quadkit"):
                 version: str = (
                     dist.metadata["Version"] if "Version" in dist.metadata else "?"  # noqa: SIM401

@@ -12,9 +12,15 @@ from collections.abc import Awaitable, Callable, Sequence
 import re
 from typing import TYPE_CHECKING, Any
 
-from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
-from starlette.routing import Route
+try:
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse, Response
+    from starlette.routing import Route
+except ImportError as exc:
+    raise ImportError(
+        "starlette is required for the inbox HTTP adapter. "
+        "Install with: pip install quadkit-notification[http]"
+    ) from exc
 
 if TYPE_CHECKING:
     from quadkit.contracts.notification.inbox import InboxMessage

@@ -55,16 +55,19 @@ class TestStorageConfigIntegration:
         assert isinstance(config_dict, dict)
 
     @pytest.mark.integration
-    def test_config_has_backend(self):
-        """Test StorageConfig has backend field."""
-        config = StorageConfig(backend="local")
-        assert config.backend == "local"
+    def test_config_has_default_driver(self):
+        """Test StorageConfig selects its default driver explicitly."""
+        config = StorageConfig(default_driver="local")
+        assert config.default_driver == "local"
 
     @pytest.mark.integration
-    def test_config_has_base_url(self):
-        """Test StorageConfig has base_url field."""
-        config = StorageConfig(base_url="http://localhost:9000")
-        assert config.base_url == "http://localhost:9000"
+    def test_local_backend_has_base_url(self):
+        """Test the base URL belongs to the configured local backend."""
+        from quadkit.storage.config import StorageLocalConfig
+
+        local = StorageLocalConfig(base_url="http://localhost:9000")
+        config = StorageConfig(default_driver="local", drivers={"local": local})
+        assert config.drivers["local"].base_url == "http://localhost:9000"
 
 
 class TestStorageModuleIntegration:

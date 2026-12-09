@@ -11,7 +11,7 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import aiofiles
 
@@ -19,7 +19,7 @@ from quadkit import serialization
 from quadkit.contracts.core import HealthCheckResult, HealthStatus
 from quadkit.contracts.infra.storage import FileInfo, Uploadable
 from quadkit.contracts.infra.storage import UploadOptions as UploadOptionsContract
-from quadkit.logging import get_logger
+from quadkit.logging import get_logger, safe_error_type
 from quadkit.storage.backends.base import AbstractDriver
 from quadkit.storage.exceptions import (
     StorageError,
@@ -28,6 +28,9 @@ from quadkit.storage.exceptions import (
 )
 from quadkit.storage.lib.content_type import get_content_type
 from quadkit.storage.lib.paths import normalize_path
+
+if TYPE_CHECKING:
+    from quadkit.storage.config import StorageOperationConfig
 
 logger = get_logger(__name__)
 
@@ -41,9 +44,14 @@ class LocalDriver(AbstractDriver):
         self,
         root_dir: str = "./storage",
         base_url: str = "http://localhost:8000/storage",
+        service_config: StorageOperationConfig | None = None,
     ):
         self.root_dir = Path(root_dir).resolve()
         self.base_url = base_url.rstrip("/")
+        # Upload policy (size limit, allowed MIME types). The DI provider
+        # passes ``StorageConfig.service``; a driver constructed directly keeps
+        # ``None`` and skips enforcement rather than inventing a policy.
+        self.service_config = service_config
 
     def _get_full_path(self, path: str) -> Path:
         """Get the full path for a storage path, with security checks"""
@@ -110,7 +118,7 @@ class LocalDriver(AbstractDriver):
             async with aiofiles.open(temp_path, "wb") as stream:
                 await stream.write(serialization.dumps(record))
             await asyncio.to_thread(temp_path.replace, metadata_path)
-        except Exception:
+        except Exception:  # noqa: BLE001 — removes the partial temporary file before propagating
             if await asyncio.to_thread(temp_path.exists):
                 await asyncio.to_thread(temp_path.unlink)
             raise
@@ -125,8 +133,8 @@ class LocalDriver(AbstractDriver):
                 payload = await stream.read()
             record = serialization.loads(payload)
             return record if isinstance(record, dict) else None
-        except Exception:
-            logger.exception("storage.local.metadata_read_failed", path=str(full_path))
+        except Exception:  # noqa: BLE001 — a missing or corrupt sidecar means no metadata, which is a valid state
+            logger.error("storage.local.metadata_read_failed")
             return None
 
     async def _delete_metadata(self, full_path: Path) -> None:
@@ -188,13 +196,7 @@ class LocalDriver(AbstractDriver):
             suffix=".tmp",
         )
         temp_path = Path(temp_path_str)
-        renamed = False
-
-        logger.debug(
-            "upload: starting atomic upload path=%s temp=%s",
-            path,
-            temp_path_str,
-        )
+        logger.debug("upload: starting atomic upload")
 
         try:
             # Close the file descriptor (we'll use aiofiles)
@@ -222,14 +224,21 @@ class LocalDriver(AbstractDriver):
                 async with aiofiles.open(temp_path, "wb") as f:
                     await f.write(data_bytes)
 
-            elif hasattr(data, "read"):  # BinaryIO
-                content = data.read()
-                if isinstance(content, str):
-                    content = content.encode("utf-8")
-                if hasher:
-                    hasher.update(content)
+            elif hasattr(data, "read"):  # synchronous file-like object
                 async with aiofiles.open(temp_path, "wb") as f:
-                    await f.write(content)
+                    while True:
+                        content = await asyncio.to_thread(data.read, 64 * 1024)
+                        if not isinstance(content, (bytes, str)):
+                            raise TypeError("stream read must return bytes or str")
+                        if not content:
+                            break
+                        if len(content) > 64 * 1024:
+                            raise ValueError("stream read exceeded requested size")
+                        if isinstance(content, str):
+                            content = content.encode("utf-8")
+                        if hasher:
+                            hasher.update(content)
+                        await f.write(content)
 
             elif hasattr(data, "__aiter__"):  # AsyncIterator
                 async with aiofiles.open(temp_path, "wb") as f:
@@ -248,20 +257,26 @@ class LocalDriver(AbstractDriver):
                 if expected_checksum:
                     actual_checksum = hasher.hexdigest()
                     if actual_checksum != expected_checksum:
-                        logger.error(
-                            "upload: checksum mismatch path=%s expected=%s actual=%s",
-                            path,
-                            expected_checksum,
-                            actual_checksum,
-                        )
+                        logger.error("upload: checksum mismatch")
                         raise StorageError(
                             f"Checksum mismatch expected={expected_checksum} actual={actual_checksum}",
                         )
 
+            # Enforce the configured size and MIME policy now that the bytes
+            # are on disk (size is known, and the head can be sniffed) but
+            # before the rename publishes the file. A rejected upload leaves
+            # nothing behind that a download could find.
+            size_bytes = await asyncio.to_thread(lambda: temp_path.stat().st_size)
+            resolved_type = content_type or get_content_type(str(full_path))
+            await self._check_upload_policy_async(
+                temp_path=temp_path,
+                size_bytes=size_bytes,
+                content_type=resolved_type,
+            )
+
             # Atomic rename (only succeeds if temp file fully written)
             await asyncio.to_thread(temp_path.rename, full_path)
-            renamed = True
-            logger.info("upload: atomic upload complete path=%s", path)
+            logger.info("upload: atomic upload complete")
 
             # Persist metadata separately from the content so a later info/list
             # call (or a new process) returns the same information as upload.
@@ -283,36 +298,24 @@ class LocalDriver(AbstractDriver):
                 metadata=opt_metadata,
             )
 
-        except Exception as e:
-            # Cleanup: always delete temp file on any error
-            logger.warning(
-                "upload: error during upload, cleaning up temp file path=%s temp=%s error=%s",
-                path,
-                temp_path_str,
-                str(e),
-            )
+        except BaseException as e:  # noqa: BLE001 — exception boundary: classify and raise a typed error
+            # Best effort cleanup also on cancellation; blocking thread work may
+            # still be running, and post-rename outcomes remain uncertain.
+            logger.warning("upload: failed", error_type=safe_error_type(e))
             if await asyncio.to_thread(temp_path.exists):
                 try:
                     await asyncio.to_thread(temp_path.unlink)
                 except OSError:
-                    logger.exception(
-                        "upload: failed to cleanup temp file temp=%s",
-                        temp_path_str,
-                    )
-            if renamed:
-                try:
-                    if await asyncio.to_thread(full_path.exists):
-                        await asyncio.to_thread(full_path.unlink)
-                    await self._delete_metadata(full_path)
-                except OSError:
-                    logger.exception(
-                        "upload: failed to cleanup incomplete object path=%s", path
-                    )
-            # Re-raise StorageError directly, wrap others
-            if isinstance(e, StorageError):
+                    logger.error("upload: failed to cleanup temp file")
+            # After rename the destination may already belong to a concurrent
+            # writer. Deleting it on metadata failure can destroy their object.
+            # The resulting content/metadata state is uncertain; callers must
+            # reconcile it rather than assuming rollback.
+            # Cancellation and other BaseExceptions must retain their semantics.
+            if not isinstance(e, Exception) or isinstance(e, StorageError):
                 raise
             raise StorageError(
-                f"Upload failed for {path!r}: {e}",
+                f"Upload failed ({safe_error_type(e)})",
                 details={"path": path, "root_dir": str(self.root_dir)},
                 hint="Check disk space and write permissions for the storage root directory.",
             ) from e
@@ -335,6 +338,7 @@ class LocalDriver(AbstractDriver):
         self, path: str, chunk_size: int = 8192
     ) -> AsyncGenerator[bytes, None]:
         """Stream file content from local file system"""
+        self._validate_chunk_size(chunk_size)
         full_path = self._get_full_path(path)
 
         if not await asyncio.to_thread(full_path.exists):
@@ -489,13 +493,15 @@ class LocalDriver(AbstractDriver):
                 },
                 duration_ms=latency_ms,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             latency_ms = (time.time() - start_time) * 1000
-            logger.exception("Local storage health check failed")
+            logger.error(
+                "Local storage health check failed", error_type=type(e).__name__
+            )
             return HealthCheckResult(
                 component="storage.local",
                 status=HealthStatus.UNHEALTHY,
-                error=str(e),
+                error=type(e).__name__,
                 duration_ms=latency_ms,
             )
 

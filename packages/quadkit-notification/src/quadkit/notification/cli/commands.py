@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-import typer
+try:
+    import typer
+except ImportError as exc:
+    raise ImportError(
+        "typer is required for the notification CLI. "
+        "Install with: pip install quadkit-notification[cli]"
+    ) from exc
 
 
 def create_notify_app() -> typer.Typer:

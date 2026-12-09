@@ -53,8 +53,10 @@ class MySQLConnection(DatabaseConnection):
                     else:
                         await self._conn.execute(query)
                     return self._conn.affected_rows
-                except MySQLError as e:  # type: ignore[misc]
-                    logger.exception("MySQL query execution failed")
+                except MySQLError as e:
+                    logger.error(
+                        "MySQL query execution failed", error_type=type(e).__name__
+                    )
                     raise QueryError(
                         f"Query execution failed: {e}",
                         details={"query": query, "error": str(e)},
@@ -66,7 +68,7 @@ class MySQLConnection(DatabaseConnection):
                     DatabaseTimeoutError,
                     Exception,
                 ) as e:
-                    logger.exception("MySQL query execution failed (unexpected)")
+                    logger.error("MySQL query execution failed (unexpected)")
                     raise QueryError(
                         f"Query execution failed: {e}",
                         details={"query": query, "error": str(e)},
@@ -78,8 +80,10 @@ class MySQLConnection(DatabaseConnection):
                 else:
                     await self._conn.execute(query)
                 return self._conn.affected_rows
-            except MySQLError as e:  # type: ignore[misc]
-                logger.exception("MySQL query execution failed")
+            except MySQLError as e:
+                logger.error(
+                    "MySQL query execution failed", error_type=type(e).__name__
+                )
                 raise QueryError(
                     f"Query execution failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -91,7 +95,7 @@ class MySQLConnection(DatabaseConnection):
                 DatabaseTimeoutError,
                 Exception,
             ) as e:
-                logger.exception("MySQL query execution failed (unexpected)")
+                logger.error("MySQL query execution failed (unexpected)")
                 raise QueryError(
                     f"Query execution failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -107,8 +111,8 @@ class MySQLConnection(DatabaseConnection):
             async with self._conn.cursor() as cursor:
                 await cursor.executemany(query, params_list)
                 await self._conn.commit()
-        except MySQLError as e:  # type: ignore[misc]
-            logger.exception("MySQL batch execution failed")
+        except MySQLError as e:
+            logger.error("MySQL batch execution failed", error_type=type(e).__name__)
             raise QueryError(
                 f"Batch execution failed: {e}",
                 details={"query": query, "error": str(e)},
@@ -120,7 +124,7 @@ class MySQLConnection(DatabaseConnection):
             DatabaseTimeoutError,
             Exception,
         ) as e:
-            logger.exception("Unexpected error in MySQL batch operation")
+            logger.error("Unexpected error in MySQL batch operation")
             raise QueryError(
                 f"Batch execution failed: {e}",
                 details={"query": query, "error": str(e)},
@@ -146,8 +150,10 @@ class MySQLConnection(DatabaseConnection):
                             await cursor.execute(query)
                         result = await cursor.fetchone()
                         return cast("dict[str, Any] | None", result)
-                except MySQLError as e:  # type: ignore[misc]  # type: ignore[misc]
-                    logger.exception("MySQL query fetch failed")
+                except MySQLError as e:
+                    logger.error(
+                        "MySQL query fetch failed", error_type=type(e).__name__
+                    )
                     raise QueryError(
                         f"Query fetch failed: {e}",
                         details={"query": query, "error": str(e)},
@@ -159,7 +165,7 @@ class MySQLConnection(DatabaseConnection):
                     DatabaseTimeoutError,
                     Exception,
                 ) as e:
-                    logger.exception("Unexpected error in MySQL fetch operation")
+                    logger.error("Unexpected error in MySQL fetch operation")
                     raise QueryError(
                         f"Query fetch failed: {e}",
                         details={"query": query, "error": str(e)},
@@ -173,8 +179,8 @@ class MySQLConnection(DatabaseConnection):
                         await cursor.execute(query)
                     result = await cursor.fetchone()
                     return cast("dict[str, Any] | None", result)
-            except MySQLError as e:  # type: ignore[misc]
-                logger.exception("MySQL query fetch failed")
+            except MySQLError as e:
+                logger.error("MySQL query fetch failed", error_type=type(e).__name__)
                 raise QueryError(
                     f"Query fetch failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -186,7 +192,7 @@ class MySQLConnection(DatabaseConnection):
                 DatabaseTimeoutError,
                 Exception,
             ) as e:
-                logger.exception("Unexpected error in MySQL fetch operation")
+                logger.error("Unexpected error in MySQL fetch operation")
                 raise QueryError(
                     f"Query fetch failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -212,8 +218,10 @@ class MySQLConnection(DatabaseConnection):
                             await cursor.execute(query)
                         result = await cursor.fetchall()
                         return result or []
-                except MySQLError as e:  # type: ignore[misc]  # type: ignore[misc]
-                    logger.exception("MySQL query fetch all failed")
+                except MySQLError as e:
+                    logger.error(
+                        "MySQL query fetch all failed", error_type=type(e).__name__
+                    )
                     raise QueryError(
                         f"Query fetch all failed: {e}",
                         details={"query": query, "error": str(e)},
@@ -224,7 +232,7 @@ class MySQLConnection(DatabaseConnection):
                     DatabaseConnectionError,
                     DatabaseTimeoutError,
                 ) as e:
-                    logger.exception("Unexpected error in MySQL fetch all operation")
+                    logger.error("Unexpected error in MySQL fetch all operation")
                     raise QueryError(
                         f"Query fetch all failed: {e}",
                         details={"query": query, "error": str(e)},
@@ -238,8 +246,10 @@ class MySQLConnection(DatabaseConnection):
                         await cursor.execute(query)
                     result = await cursor.fetchall()
                     return result or []
-            except MySQLError as e:  # type: ignore[misc]
-                logger.exception("MySQL query fetch all failed")
+            except MySQLError as e:
+                logger.error(
+                    "MySQL query fetch all failed", error_type=type(e).__name__
+                )
                 raise QueryError(
                     f"Query fetch all failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -250,7 +260,7 @@ class MySQLConnection(DatabaseConnection):
                 DatabaseConnectionError,
                 DatabaseTimeoutError,
             ) as e:
-                logger.exception("Unexpected error in MySQL fetch all operation")
+                logger.error("Unexpected error in MySQL fetch all operation")
                 raise QueryError(
                     f"Query fetch all failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -278,7 +288,7 @@ class MySQLConnection(DatabaseConnection):
             ConnectionError,
             RuntimeError,
         ):  # pragma: no cover - best-effort close
-            logger.exception("Failed to close MySQL connection")
+            logger.error("Failed to close MySQL connection")
 
 
 # ...

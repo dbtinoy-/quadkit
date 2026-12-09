@@ -126,24 +126,21 @@ class LoggingInterceptor(WebInterceptorProtocol):
 
             return result
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — logs the elapsed time and re-raises, so the response path sees the real error
             # Log error
             elapsed = (ambient_clock.monotonic() - start_time) * 1000
             cast("Any", self._logger).error(
-                "Error: %s %s - %s: %s (%.1fms)",
+                "Error: %s %s - %s (%.1fms)",
                 method,
                 path,
                 type(e).__name__,
-                e,
                 elapsed,
                 extra={
                     "method": method,
                     "path": path,
-                    "error": str(e),
                     "error_type": type(e).__name__,
                     "elapsed_ms": elapsed,
                 },
-                exc_info=True,
             )
             raise
 

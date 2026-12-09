@@ -51,7 +51,7 @@ class SqlQueriesPage:
 
         try:
             entries = await self._query_logger.get_recent_queries(limit=10_000)
-        except Exception:
+        except Exception:  # noqa: BLE001 — an unreadable query log renders an error page, not a 500
             return PageContent(
                 title="Recent Queries",
                 body=EmptyContent(

@@ -38,7 +38,7 @@ class AuthUsersPage:
 
         try:
             users = await self._user_store.list_users()
-        except Exception:
+        except Exception:  # noqa: BLE001 — a failing user store renders an error page, not a 500
             logger.warning("auth_users.list_users_failed")
             return PageContent(
                 title="Users",

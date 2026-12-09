@@ -80,7 +80,9 @@ class QueryBusImpl(Bus[Query, Any], QueryBusProtocol):
             if isinstance(e, (HandlerNotFoundError, QueryExecutionError, DomainError)):
                 raise
             with contextlib.suppress(OSError, ValueError, TypeError):
-                logger.exception("Query %s failed", query_type.__name__)
+                logger.error(
+                    "Query %s failed", query_type.__name__, error_type=type(e).__name__
+                )
             raise QueryExecutionError(
                 query_type=query_type.__name__,
                 error=str(e),

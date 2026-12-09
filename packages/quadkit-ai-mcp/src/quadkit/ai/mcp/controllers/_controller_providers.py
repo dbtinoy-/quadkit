@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.ai.mcp.controllers._internal import (
     _build_input_schema,
@@ -129,12 +129,14 @@ class ControllerResourceProvider:
 
         if uri in self._resource_map:
             ctrl, handler_name = self._resource_map[uri]
-            return await getattr(ctrl, handler_name)(uri)
+            return cast("dict[str, Any]", await getattr(ctrl, handler_name)(uri))
 
         for pattern, (ctrl, handler_name) in self._resource_map.items():
             kwargs = _match_uri_pattern(pattern, uri)
             if kwargs is not None:
-                return await getattr(ctrl, handler_name)(**kwargs)
+                return cast(
+                    "dict[str, Any]", await getattr(ctrl, handler_name)(**kwargs)
+                )
 
         raise MCPResourceError(
             message=f"No resource registered for URI: {uri!r}",
@@ -231,4 +233,4 @@ class ControllerPromptProvider:
                     {"role": "user", "content": {"type": "text", "text": result}}
                 ],
             }
-        return result
+        return cast("dict[str, Any]", result)

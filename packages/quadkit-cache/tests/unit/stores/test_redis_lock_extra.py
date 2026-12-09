@@ -7,12 +7,12 @@ from typing import Any
 import pytest
 
 from quadkit.cache.stores.redis_lock import RedisLockStore
+from quadkit.contracts.core.health import HealthStatus
 from quadkit.contracts.exceptions.components import (
     LockAcquisitionError,
     LockNotHeldError,
     LockOwnershipError,
 )
-from quadkit.contracts.core.health import HealthStatus
 
 
 class _FakeClient:
@@ -121,7 +121,7 @@ async def test_extend_success() -> None:
     client.eval_result = 1
     store = RedisLockStore(client=client)
     assert await store.extend("res", "svc:abc", ttl=60) is None
-    script, numkeys, args = client.eval_calls[0]
+    _script, numkeys, args = client.eval_calls[0]
     assert numkeys == 1
     assert args[1] == "svc:abc"
     assert args[2] == 60000
@@ -241,7 +241,7 @@ async def test_health_check_unhealthy() -> None:
     store = RedisLockStore(url="redis://x", client=client)
     result = await store.health_check()
     assert result.status is HealthStatus.UNHEALTHY
-    assert "down" in result.error
+    assert result.error == "ConnectionError"
 
 
 @pytest.mark.asyncio

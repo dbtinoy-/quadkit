@@ -50,12 +50,8 @@ async def test_flush_delivers_after_transient_failure() -> None:
     store = MemoryDeliveryStore()
     clock_impl = _MutableClock()
     backend = FlakyBackend(fail_times=1)
-    mailer = DeferredRetryMailer(
-        backend, store, max_retries=2, base_delay=10.0
-    )
-    message = EmailMessage(
-        to=["ada@example.com"], subject="Reset", body="Click here"
-    )
+    mailer = DeferredRetryMailer(backend, store, max_retries=2, base_delay=10.0)
+    message = EmailMessage(to=["ada@example.com"], subject="Reset", body="Click here")
     dispatcher = NotificationDeliveryDispatcher([MailerDeliveryChannel(backend)])
 
     with clock.use(clock_impl):
@@ -89,31 +85,33 @@ async def test_aligned_deferred_retry_policy_dead_letters_at_attempt_limit() -> 
     store = MemoryDeliveryStore()
     clock_impl = _MutableClock()
     backend = FlakyBackend(fail_times=2)
-    mailer = DeferredRetryMailer(
-        backend, store, max_retries=2, base_delay=10.0
-    )
+    mailer = DeferredRetryMailer(backend, store, max_retries=2, base_delay=10.0)
     dispatcher = NotificationDeliveryDispatcher([MailerDeliveryChannel(backend)])
-    message = EmailMessage(
-        to=["ada@example.com"], subject="Reset", body="Click here"
-    )
+    message = EmailMessage(to=["ada@example.com"], subject="Reset", body="Click here")
 
     with clock.use(clock_impl):
         send_result = await mailer.send(message)
         assert send_result.is_ok()
         delivery_id = send_result.unwrap()
         clock_impl.current += timedelta(seconds=10)
-        assert await flush_retries(
-            store,
-            dispatcher,
-            max_attempts=mailer.max_retries,
-            base_delay=mailer.base_delay,
-        ) == 0
+        assert (
+            await flush_retries(
+                store,
+                dispatcher,
+                max_attempts=mailer.max_retries,
+                base_delay=mailer.base_delay,
+            )
+            == 0
+        )
 
     record = await store.get_delivery(delivery_id)
     assert record is not None
     assert record.status == DeliveryStatus.FAILED
     assert record.attempts == mailer.max_retries
-    assert [attempt["attempt_number"] for attempt in store._attempts[delivery_id]] == [1, 2]
+    assert [attempt["attempt_number"] for attempt in store._attempts[delivery_id]] == [
+        1,
+        2,
+    ]
 
 
 @pytest.mark.asyncio
@@ -163,26 +161,32 @@ async def test_worker_retries_with_backoff_then_dead_letters() -> None:
                 body="Click here",
             )
         )
-        assert await flush_retries(
-            store, dispatcher, max_attempts=2, base_delay=10, max_delay=30
-        ) == 0
+        assert (
+            await flush_retries(
+                store, dispatcher, max_attempts=2, base_delay=10, max_delay=30
+            )
+            == 0
+        )
         first = await store.get_delivery(delivery_id)
         assert first is not None
         assert first.status == DeliveryStatus.RETRYING
         assert first.retry_after == clock_impl.current + timedelta(seconds=10)
-        assert "smtp unavailable" in first.last_error
+        assert first.last_error == "NotificationError"
         assert len(store._attempts[delivery_id]) == 1
         assert store._attempts[delivery_id][0]["outcome"] == "failed"
 
         clock_impl.current += timedelta(seconds=10)
-        assert await flush_retries(
-            store, dispatcher, max_attempts=2, base_delay=10, max_delay=30
-        ) == 0
+        assert (
+            await flush_retries(
+                store, dispatcher, max_attempts=2, base_delay=10, max_delay=30
+            )
+            == 0
+        )
         terminal = await store.get_delivery(delivery_id)
         assert terminal is not None
         assert terminal.status == DeliveryStatus.FAILED
         assert terminal.attempts == 2
-        assert "smtp unavailable" in terminal.last_error
+        assert terminal.last_error == "NotificationError"
         assert [attempt["outcome"] for attempt in store._attempts[delivery_id]] == [
             "failed",
             "failed",

@@ -38,9 +38,8 @@ class WorkflowEdge:
             When ``None`` the edge is unconditional.
         label: Optional human-readable label for documentation/debugging.
         is_parallel: Hint that this edge should be executed concurrently
-            with sibling edges from the same source.  The engine enables
-            parallelism automatically when multiple conditions are satisfied;
-            this flag provides an explicit override.
+            with sibling edges from the same source. This is metadata only;
+            the engine uses ``GraphConfig.parallel_branches`` for the wave.
     """
 
     source: str

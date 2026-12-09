@@ -47,3 +47,58 @@ class TestEncryptedEvent:
 
         with pytest.raises(TypeError):
             encrypted_event("positional")  # type: ignore[call-arg]
+
+
+class TestEncryptedSerializerRoundtrip:
+    """`EncryptedEventSerializer` must encrypt marked events end to end.
+
+    Regression: `serialize()` called `.encode()` on the `bytes` returned
+    by `dumps()`, so every marked event crashed with `AttributeError`.
+    """
+
+    def test_encrypt_decrypt_roundtrip(self) -> None:
+        from cryptography.fernet import Fernet
+
+        from quadkit.events import Event
+        from quadkit.events.encryption.serializer import EncryptedEventSerializer
+
+        @encrypted_event(key_alias="test-key")
+        class SecretEvent(Event):
+            ssn: str = ""
+
+        key = Fernet.generate_key()
+
+        class FakeStore:
+            def get_secret(self, alias: str) -> bytes:
+                assert alias == "test-key"
+                return key
+
+        class StubInner:
+            _event_type_registry = {"SecretEvent": SecretEvent}
+
+            def serialize(self, event: SecretEvent) -> dict:
+                return {"event_type": "SecretEvent", "ssn": event.ssn}
+
+        serializer = EncryptedEventSerializer(FakeStore())
+        serializer._inner = StubInner()
+
+        record = serializer.serialize(SecretEvent(ssn="123-45-6789"))
+        assert record["_enc"] == 1
+        assert "123-45-6789" not in record["payload"]
+        assert serializer.deserialize(record)["ssn"] == "123-45-6789"
+
+    def test_plaintext_passthrough(self) -> None:
+        from quadkit.events import Event
+        from quadkit.events.encryption.serializer import EncryptedEventSerializer
+
+        class PlainEvent(Event):
+            note: str = ""
+
+        class FakeStore:
+            def get_secret(self, alias: str) -> bytes:  # pragma: no cover
+                raise AssertionError("no key lookup for plaintext events")
+
+        serializer = EncryptedEventSerializer(FakeStore())
+        record = serializer.serialize(PlainEvent(note="hello"))
+        assert "_enc" not in record
+        assert serializer.deserialize(record) is record

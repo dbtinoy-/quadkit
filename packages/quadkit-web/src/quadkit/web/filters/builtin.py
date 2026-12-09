@@ -119,7 +119,9 @@ class DependencyResolutionFilter:
         """Transform DependencyResolutionError into a 500 RFC 7807 JSONResponse."""
         from quadkit.web.errors.problem_detail import ProblemDetail
 
-        pd = ProblemDetail.internal_error(detail=getattr(exc, "detail", str(exc)))
+        pd = ProblemDetail.internal_error(
+            detail=getattr(exc, "detail", None) or "Dependency resolution failed"
+        )
         return JSONResponse(
             content=pd.to_dict(),
             status_code=500,

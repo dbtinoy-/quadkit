@@ -29,12 +29,16 @@ class QueueProtocol(Protocol):
         """Close the connection and release resources."""
         ...
 
-    async def publish(self, topic: str, message: BusMessage) -> None:
+    async def publish(self, topic: str, message: BusMessage) -> BusMessage | None:
         """Publish a message to a topic.
 
         Args:
             topic: Destination topic or queue name.
             message: The message to publish.
+
+        Returns:
+            None, or the published envelope for in-memory implementations.
+            A return value does not prove durable delivery.
 
         Raises:
             QueueError: For expected publish failures (quota, auth, etc.).
@@ -74,7 +78,7 @@ class MessageConsumerProtocol(Protocol):
         ...
 
     async def stop(self) -> None:
-        """Stop consuming and drain in-flight messages."""
+        """Request consumption to stop; draining is implementation-specific."""
         ...
 
 

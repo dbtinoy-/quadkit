@@ -43,7 +43,7 @@ class QueryMiddlewarePipeline:
             ):
                 # A broken before-hook must not abort the query, and the
                 # after-hooks (metrics/audit) must still observe it.
-                logger.exception("Error in before_query middleware")
+                logger.error("Error in before_query middleware")
 
         ctx.start_time = ambient_clock.monotonic()
         try:
@@ -71,6 +71,6 @@ class QueryMiddlewarePipeline:
                     ValueError,
                     TypeError,
                 ):
-                    logger.exception("Error in after_query middleware")
+                    logger.error("Error in after_query middleware")
 
         return ctx.result

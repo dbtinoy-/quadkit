@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.ai.llm.exceptions import (
     InvalidRequestError,
@@ -81,7 +81,7 @@ class LLMServiceWithResultPattern:
             model=model_to_use,
             thinking=None,
         )
-        return Ok(completion_data)  # type: ignore[arg-type]
+        return Ok(cast("Any", completion_data))
 
     async def stream_chat(
         self,

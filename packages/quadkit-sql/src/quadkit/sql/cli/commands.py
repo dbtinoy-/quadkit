@@ -10,7 +10,13 @@ command surfaces.
 
 from __future__ import annotations
 
-import typer
+try:
+    import typer
+except ImportError as exc:
+    raise ImportError(
+        "typer is required for the SQL CLI. "
+        "Install it with: pip install quadkit-sql[cli]"
+    ) from exc
 
 
 def create_db_app() -> typer.Typer:

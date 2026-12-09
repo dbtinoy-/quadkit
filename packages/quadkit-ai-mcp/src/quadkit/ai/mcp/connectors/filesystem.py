@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from quadkit.ai.mcp.connectors._args import guard_tool_args
 from quadkit.ai.mcp.types import MCPResource, MCPToolDefinition, MCPToolResult
 from quadkit.logging import (
     get_logger,
@@ -140,6 +141,7 @@ class FilesystemConnector:
             )
         return tools
 
+    @guard_tool_args
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> MCPToolResult:
         """Dispatch tool calls to handler methods.
 

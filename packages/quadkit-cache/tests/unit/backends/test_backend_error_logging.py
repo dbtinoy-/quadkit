@@ -45,7 +45,7 @@ async def test_memcached_get_logs_and_increments_errors():
 
     with patch.object(memcached_backend_module, "logger") as mock_log:
         result = await backend.get("key")
-        assert result is None
+        assert result.is_err(), "a failed get must not look like a cache miss"
         assert backend._metrics.errors >= 1
         mock_log.warning.assert_called()
         assert "Memcached get failed" in mock_log.warning.call_args[0][0]

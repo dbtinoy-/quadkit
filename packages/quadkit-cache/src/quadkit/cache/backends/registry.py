@@ -88,11 +88,13 @@ class BackendRegistry(_CoreBackendRegistry):
             const.BACKEND_TYPE_MEMCACHED: MemcachedBackendRegistry(),
         }
 
-    def register(  # type: ignore[override]
+    def register(
         self,
-        registry_or_key: CacheBackendRegistry | str,
+        key: str | CacheBackendRegistry,
         value: Any = None,
-    ) -> None:
+        *,
+        allow_overwrite: bool | None = None,
+    ) -> Any:
         """Register a backend factory.
 
         Supports both the legacy single-argument form
@@ -101,28 +103,28 @@ class BackendRegistry(_CoreBackendRegistry):
         used by entry-point discovery.
 
         Args:
-            registry_or_key: A factory instance *or* a string key.
-            value: The factory when *registry_or_key* is a string key.
+            key: A factory instance *or* a string key.
+            value: The factory when *key* is a string key.
+            allow_overwrite: Override existing registration when True.
 
         Raises:
             ValueError: If the key cannot be inferred from a factory instance.
         """
-        if isinstance(registry_or_key, str):
-            super().register(registry_or_key, value)
-        else:
-            factory = registry_or_key
-            for bt in [
-                const.BACKEND_TYPE_MEMORY,
-                const.BACKEND_TYPE_REDIS,
-                const.BACKEND_TYPE_MEMCACHED,
-            ]:
-                if factory.can_create(bt):
-                    super().register(bt, factory)
-                    return
-            raise ValueError(
-                f"Cannot infer backend type key from factory {factory!r}; "
-                "use register(key, factory) instead."
-            )
+        if isinstance(key, str):
+            return super().register(key, value, allow_overwrite=allow_overwrite)
+        factory = key
+        for bt in [
+            const.BACKEND_TYPE_MEMORY,
+            const.BACKEND_TYPE_REDIS,
+            const.BACKEND_TYPE_MEMCACHED,
+        ]:
+            if factory.can_create(bt):
+                super().register(bt, factory)
+                return None
+        raise ValueError(
+            f"Cannot infer backend type key from factory {factory!r}; "
+            "use register(key, factory) instead."
+        )
 
     def get_backend(self, backend_type: str, **kwargs: Any) -> Any:
         """Return a backend instance for *backend_type*.

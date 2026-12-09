@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.data.sql.database import (
     DeleteResult,
@@ -23,11 +23,23 @@ from quadkit.sql.exceptions import (
 logger = get_logger(__name__)
 
 
-class _QueryMixin:
+if TYPE_CHECKING:
+
+    class _QueryMixinBase:
+        _ensure_resilience_pipeline: Any
+        boot: Any
+        config: Any
+        db_provider: Any
+        tracer: Any
+else:
+    _QueryMixinBase = object
+
+
+class _QueryMixin(_QueryMixinBase):
     """Mixin providing query execution methods for DatabaseService.
 
     All ``self.*`` attribute accesses here are satisfied by ``DatabaseService.__init__``
-    or sibling mixins; ``# type: ignore[attr-defined]`` comments suppress mypy errors
+    or sibling mixins; ```` comments suppress mypy errors
     for attributes not declared on this mixin but guaranteed to exist at runtime.
     """
 
@@ -41,12 +53,12 @@ class _QueryMixin:
         Returns:
             QueryResult with rows, row_count, and execution metadata.
         """
-        if not self.db_provider:  # type: ignore[attr-defined]
-            await self.boot()  # type: ignore[attr-defined]
+        if not self.db_provider:
+            await self.boot()
         start_counter = time.perf_counter()
-        pipeline = self._ensure_resilience_pipeline()  # type: ignore[attr-defined]
+        pipeline = self._ensure_resilience_pipeline()
 
-        name = getattr(self.config, "name", "database")  # type: ignore[attr-defined]
+        name = getattr(self.config, "name", "database")
 
         async def _record_metrics(
             p_name: str, duration_ms: float, error: bool = False
@@ -63,19 +75,19 @@ class _QueryMixin:
                 await metrics.counter("db.query.count", 1)
                 if error:
                     await metrics.counter("db.query.errors", 1)
-            except Exception as e:
-                logger.debug("metrics_recording_failed", error=str(e))
+            except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
+                logger.debug("metrics_recording_failed", error_type=type(e).__name__)
 
         try:
-            if self.tracer:  # type: ignore[attr-defined]
+            if self.tracer:
                 try:
-                    with self.tracer.start_span(f"db.{name}"):  # type: ignore[attr-defined]
+                    with self.tracer.start_span(f"db.{name}"):
                         if pipeline:
                             res = await pipeline.execute(
-                                lambda: self.db_provider.execute_query(query, params),  # type: ignore[attr-defined]
+                                lambda: self.db_provider.execute_query(query, params),
                             )
                         else:
-                            res = await self.db_provider.execute_query(query, params)  # type: ignore[attr-defined]
+                            res = await self.db_provider.execute_query(query, params)
 
                         duration = (time.perf_counter() - start_counter) * 1000
                         await _record_metrics(name, duration)
@@ -96,10 +108,10 @@ class _QueryMixin:
 
             if pipeline:
                 res = await pipeline.execute(
-                    lambda: self.db_provider.execute_query(query, params),  # type: ignore[attr-defined]
+                    lambda: self.db_provider.execute_query(query, params),
                 )
             else:
-                res = await self.db_provider.execute_query(query, params)  # type: ignore[attr-defined]
+                res = await self.db_provider.execute_query(query, params)
 
             duration = (time.perf_counter() - start_counter) * 1000
             await _record_metrics(name, duration)
@@ -114,7 +126,7 @@ class _QueryMixin:
             RuntimeError,
             TimeoutError,
         ):
-            if not self.tracer:  # type: ignore[attr-defined]
+            if not self.tracer:
                 duration = (time.perf_counter() - start_counter) * 1000
                 await _record_metrics(name, duration, error=True)
             raise
@@ -165,12 +177,12 @@ class _QueryMixin:
 
     async def execute_insert(self, table: str, data: dict[str, Any]) -> InsertResult:
         """Insert a row into a table."""
-        if not self.db_provider:  # type: ignore[attr-defined]
-            await self.boot()  # type: ignore[attr-defined]
+        if not self.db_provider:
+            await self.boot()
         try:
             return cast(
                 "InsertResult",
-                await self.db_provider.execute_insert(table, data),  # type: ignore[attr-defined]
+                await self.db_provider.execute_insert(table, data),
             )
         except (QueryError, DatabaseError) as exc:
             # Integrity violations (foreign key, unique, NOT NULL, CHECK)
@@ -205,12 +217,12 @@ class _QueryMixin:
         params: Any = None,
     ) -> UpdateResult:
         """Update rows in a table."""
-        if not self.db_provider:  # type: ignore[attr-defined]
-            await self.boot()  # type: ignore[attr-defined]
+        if not self.db_provider:
+            await self.boot()
         try:
             return cast(
                 "UpdateResult",
-                await self.db_provider.execute_update(table, data, where, params),  # type: ignore[attr-defined]
+                await self.db_provider.execute_update(table, data, where, params),
             )
         except (QueryError, DatabaseError) as exc:
             if isinstance(
@@ -229,12 +241,12 @@ class _QueryMixin:
         self, table: str, where: str, params: Any = None
     ) -> DeleteResult:
         """Delete rows from a table."""
-        if not self.db_provider:  # type: ignore[attr-defined]
-            await self.boot()  # type: ignore[attr-defined]
+        if not self.db_provider:
+            await self.boot()
         try:
             return cast(
                 "DeleteResult",
-                await self.db_provider.execute_delete(table, where, params),  # type: ignore[attr-defined]
+                await self.db_provider.execute_delete(table, where, params),
             )
         except (QueryError, DatabaseError) as exc:
             if isinstance(
@@ -308,17 +320,17 @@ class _QueryMixin:
         Returns:
             QueryResult normalised from the driver response.
         """
-        if not self.db_provider:  # type: ignore[attr-defined]
-            await self.boot()  # type: ignore[attr-defined]
+        if not self.db_provider:
+            await self.boot()
         start_counter = time.perf_counter()
-        pipeline = self._ensure_resilience_pipeline()  # type: ignore[attr-defined]
+        pipeline = self._ensure_resilience_pipeline()
 
         if pipeline:
             res = await pipeline.execute(
-                lambda: self.db_provider.execute(sql, params),  # type: ignore[attr-defined]
+                lambda: self.db_provider.execute(sql, params),
             )
         else:
-            res = await self.db_provider.execute(sql, params)  # type: ignore[attr-defined]
+            res = await self.db_provider.execute(sql, params)
 
         duration = (time.perf_counter() - start_counter) * 1000
         metrics = getattr(self, "metrics", None)
@@ -330,5 +342,7 @@ class _QueryMixin:
                     await metrics.histogram("db.query.latency", duration)
                     await metrics.counter("db.query.count", 1)
                 except Exception as e:  # noqa: BLE001 — metrics must never break queries
-                    logger.debug("metrics_recording_failed", error=str(e))
+                    logger.debug(
+                        "metrics_recording_failed", error_type=type(e).__name__
+                    )
         return self._to_query_result(res, duration)

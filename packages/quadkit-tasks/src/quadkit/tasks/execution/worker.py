@@ -6,6 +6,7 @@ This module provides individual worker implementation for task execution.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +15,7 @@ from quadkit.result import Err, Ok, Result
 from quadkit.tasks.config import TaskWorkerConfig
 
 # Import DLQ for failed job management
+from quadkit.tasks.dlq.core import DeadLetterQueue
 from quadkit.tasks.exceptions import (
     TaskCancelledError,
     TaskError,
@@ -49,6 +51,41 @@ if TYPE_CHECKING:
 
     from quadkit.contracts.core import HookRegistryProtocol
     from quadkit.contracts.infra.tasks import TaskQueueProtocol
+
+
+#: Carries the middleware-recorded "Task failed (<Type>)" label on the wrapper
+#: so the failure handler can report the handler's own exception type.
+_HANDLER_FAILURE_DETAIL = "handler_failure"
+
+
+def _reported_error_type(error: TaskError, fallback: str) -> str:
+    """Return the handler's exception type when the wrapper carries one.
+
+    A handler failure reaches this layer wrapped in ``TaskExecutionError``,
+    whose own name says nothing about what went wrong. The middleware chain
+    already recorded the real type in the wrapped result's message, and it is
+    passed along in ``details``; prefer that, since it is the value an operator
+    needs in the DLQ and the dashboard.
+
+    The carried label is re-validated here rather than trusted: it is stored
+    in a ``details`` mapping that other code can write to, and it ends up in
+    operator-visible text.
+
+    Args:
+        error: The raised task error.
+        fallback: The type name to use when no label is carried.
+
+    Returns:
+        An identifier safe to place in a failure message.
+    """
+    details = getattr(error, "details", None)
+    if not isinstance(details, dict):
+        return fallback
+    carried = details.get(_HANDLER_FAILURE_DETAIL)
+    if not isinstance(carried, str):
+        return fallback
+    match = re.fullmatch(r"Task failed \(([A-Za-z_][A-Za-z0-9_]*)\)", carried)
+    return match.group(1) if match else fallback
 
 
 def _safe_task_error(error: TaskError) -> TaskError:
@@ -120,13 +157,20 @@ class TaskWorker(WorkerConcurrencyMixin):
         self.stats = WorkerJobStats(worker_id=worker_id)
         self.running = False
         self._draining = False  # Graceful drain mode flag
+        self._delivery_active = (
+            False  # Dequeue, execution, or queue settlement in progress
+        )
         self.current_job: JobProtocol | None = None
         self._task: asyncio.Task[Any] | None = None
 
         # Initialize middleware pipeline
         self._middleware = middleware_pipeline or create_default_pipeline(self.config)
 
-        self.dlq = _svc.dead_letter_queue
+        self.dlq = (
+            _svc.dead_letter_queue
+            if _svc.dead_letter_queue is not None
+            else DeadLetterQueue()
+        )
         self.result_store = _svc.result_store
         self.progress_store = _svc.progress_store
         self.dashboard = _svc.dashboard
@@ -229,7 +273,17 @@ class TaskWorker(WorkerConcurrencyMixin):
                     job_result_inner = await self._execute_with_middleware(handler, job)
 
                 if not job_result_inner.success:
-                    raise TaskExecutionError("Task handler failed")
+                    # The middleware chain already recorded the *handler's*
+                    # exception type in the JobResult message. Raising a bare
+                    # TaskExecutionError loses it: the failure handler derives
+                    # the reported type from the exception, so every handler
+                    # failure surfaced as the wrapper's own name and the DLQ
+                    # recorded "Task failed (TaskExecutionError)" instead of
+                    # the real cause. Carry the recorded label through.
+                    raise TaskExecutionError(
+                        "Task handler failed",
+                        details={_HANDLER_FAILURE_DETAIL: job_result_inner.error or ""},
+                    )
                 return job_result_inner
 
             # Execute with retry policy if injected; otherwise single attempt (fail-open)
@@ -281,7 +335,7 @@ class TaskWorker(WorkerConcurrencyMixin):
 
         except TaskError as exc:
             # Preserve the safe domain category without carrying message/details.
-            error_type = safe_error_type(exc)
+            error_type = _reported_error_type(exc, safe_error_type(exc))
             safe_error = _safe_task_error(exc)
             error_msg = f"Task failed ({error_type})"
             await self._handle_job_failure(
@@ -352,6 +406,9 @@ class TaskWorker(WorkerConcurrencyMixin):
             )
 
         job.mark_failed(safe_error_msg)
+        # A post-handler failure may follow mark_completed(). Do not route a
+        # stale (possibly non-copyable) success result with the failed job.
+        job.result = job_result
         await self._emit_action(
             "task.failed",
             TaskFailedHook(task_name=job.name, task_id=job.id, reason=safe_error_msg),
@@ -372,14 +429,7 @@ class TaskWorker(WorkerConcurrencyMixin):
             job: Failed job to send to DLQ
             error_msg: Optional error message from the failure
         """
-        await send_to_dlq(
-            self.dlq,
-            self.queue,
-            job,
-            error_msg,
-            worker_id=self.worker_id,
-            logger_instance=self.logger,
-        )
+        await send_to_dlq(self.dlq, job, error_msg, logger_instance=self.logger)
 
     async def _resolve_dependencies(
         self,

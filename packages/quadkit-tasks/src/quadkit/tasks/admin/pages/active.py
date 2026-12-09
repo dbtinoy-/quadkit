@@ -40,7 +40,7 @@ class TasksActivePage:
                 for w in self._worker_pool.workers
                 if w.current_job is not None
             ]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.warning(
                 "tasks_active.pool_unavailable",
                 error_type=safe_error_type(exc),

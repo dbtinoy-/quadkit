@@ -45,7 +45,7 @@ async def resolve_redis_client(
             logger.debug(
                 "rate_limit_redis_client_miss",
                 lookup=str(lookup),
-                error=str(e),
+                error_type=type(e).__name__,
             )
             continue
         if client is not None:

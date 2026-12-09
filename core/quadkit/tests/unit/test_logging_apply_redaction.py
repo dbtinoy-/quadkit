@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-import structlog
 
 from quadkit.logging import apply_config, configure_logging, get_logger, reset_logging
 from quadkit.logging.config import LoggingConfig, RedactionConfig, SamplingConfig
@@ -108,7 +107,9 @@ class TestRedactionE2E:
         configure_logging(level="DEBUG", json_format=True)
 
         logger = get_logger()
-        logger.info("payment_failed", password="hunter2", user_id=7)
+        logger.info(  # sensitive-log-field: test verifies redaction
+            "payment_failed", password="hunter2", user_id=7
+        )
 
         captured = capsys.readouterr()
         outerr = captured.out + captured.err
@@ -133,7 +134,9 @@ class TestRedactionE2E:
         configure_logging(level="DEBUG", json_format=True, redaction_enabled=False)
 
         logger = get_logger()
-        logger.info("payment_failed", password="hunter2")
+        logger.info(  # sensitive-log-field: test verifies redaction-disabled passthrough
+            "payment_failed", password="hunter2"
+        )
 
         captured = capsys.readouterr()
         outerr = captured.out + captured.err

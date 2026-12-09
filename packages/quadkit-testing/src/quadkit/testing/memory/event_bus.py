@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 
 from quadkit.contracts.events import EventBusProtocol as EventBusProtocol
 from quadkit.contracts.events import EventHandlerProtocol
+from quadkit.contracts.exceptions.events import EventError
+from quadkit.result import Ok, Result
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -127,24 +129,34 @@ class InMemoryEventBus(EventBusProtocol):
         self,
         event_type: type | str,
         handler: EventHandlerProtocol | Callable[..., Awaitable[Any]],
-    ) -> None:
+    ) -> bool:
         """Remove a previously registered handler for an event type.
 
-        If the handler is not found, this is a no-op.
+        Removing a handler that was never registered is a no-op, which is why
+        the result is reported rather than assumed: a caller that cares
+        whether it actually disconnected something -- a test asserting
+        idempotence, a teardown deciding whether to drain -- cannot recover
+        that from a bare ``None``.
 
         Args:
             event_type: The domain event class the handler was subscribed to.
             handler: The handler instance to remove.
+
+        Returns:
+            ``True`` when a matching subscription was removed, ``False`` when
+            there was none to remove.
         """
         if event_type == "*":
-            self._wildcard_handlers = [
-                (p, h) for p, h in self._wildcard_handlers if h is not handler
-            ]
-            return
+            remaining = [(p, h) for p, h in self._wildcard_handlers if h is not handler]
+            removed = len(remaining) != len(self._wildcard_handlers)
+            self._wildcard_handlers = remaining
+            return removed
         handlers = self._handlers.get(event_type)
         if handlers is None:
-            return
-        self._handlers[event_type] = [(p, h) for p, h in handlers if h is not handler]
+            return False
+        remaining = [(p, h) for p, h in handlers if h is not handler]
+        self._handlers[event_type] = remaining
+        return len(remaining) != len(handlers)
 
     async def flush(self) -> None:
         """Wait until all pending events have been dispatched.
@@ -198,7 +210,7 @@ class InMemoryEventBus(EventBusProtocol):
             if handlers and isinstance(et, type)
         }
 
-    async def publish(self, event: DomainEvent) -> None:  # type: ignore[override]
+    async def publish(self, event: Any) -> Result[None, EventError]:
         """Publish a domain event to all subscribed handlers.
 
         If middleware is configured, the event passes through the middleware
@@ -210,6 +222,7 @@ class InMemoryEventBus(EventBusProtocol):
             event: The domain event instance to publish.
         """
         await self._pipeline.execute(event, self._dispatch_to_handlers)
+        return Ok(None)
 
     async def publish_many(self, events: list[DomainEvent]) -> None:
         """Publish multiple domain events sequentially.
@@ -272,7 +285,7 @@ class InMemoryEventBus(EventBusProtocol):
                         await _invoke()
                 else:
                     await _invoke()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — reports to the configured handler-error hook, or re-raises when there is none
                 if self._on_handler_error is not None:
                     self._on_handler_error(event, handler, exc)
                 else:

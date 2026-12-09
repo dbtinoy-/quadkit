@@ -18,12 +18,12 @@ For tests:
         assert identity.generate_for("user") == "id-1"
 """
 
-from __future__ import annotations  # noqa: I001
-
-import contextvars
+from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import contextvars
+from typing import Any, cast  # noqa: I001
 
 from quadkit.contracts.core.identity import IdGeneratorProtocol
 from quadkit.identity.generator import Uuid4Generator
@@ -52,7 +52,7 @@ except ImportError:
             return self._value
 
     _FallbackContextVar.__name__ = "FallbackContextVar"
-    _ambient = _FallbackContextVar()  # type: ignore[assignment]
+    _ambient = cast("Any", _FallbackContextVar())
 
 
 def install(implementation: IdGeneratorProtocol) -> None:

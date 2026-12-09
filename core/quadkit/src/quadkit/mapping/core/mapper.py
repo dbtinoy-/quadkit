@@ -194,9 +194,7 @@ class ObjectMapperImpl:
             result = mapper_func(source)
         except MappingExecutionError:
             raise
-        except (
-            Exception
-        ) as exc:  # any non-MappingExecutionError re-raised as domain error
+        except Exception as exc:  # noqa: BLE001 — any non-MappingExecutionError is re-raised as the domain error; was: any non-MappingExecutionError re-raised as domain error
             raise MappingExecutionError(
                 f"Mapper from {source_type.__name__!r} to {dest_type.__name__!r} raised an error"
             ) from exc
@@ -347,7 +345,9 @@ class ObjectMapperImpl:
                 try:
                     value = self.auto_map(value, dest_hint)
                 except Exception as exc:  # noqa: BLE001  # pragma: no cover - best effort
-                    logger.debug("auto_map_type_conversion_failed", error=str(exc))
+                    logger.debug(
+                        "auto_map_type_conversion_failed", error_type=type(exc).__name__
+                    )
 
             matched[dest_name] = value
 
@@ -376,7 +376,7 @@ class ObjectMapperImpl:
                     )
 
         if hasattr(dest_type, "model_validate"):
-            result = dest_type.model_validate(matched)  # type: ignore[attr-defined]
+            result = cast("Any", dest_type).model_validate(matched)
         else:
             result = dest_type(**matched)
 

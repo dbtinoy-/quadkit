@@ -8,6 +8,7 @@ from quadkit.workflow.config import GraphConfig
 from quadkit.workflow.exceptions import GraphValidationError
 from quadkit.workflow.graph.edge import WorkflowEdge
 from quadkit.workflow.graph.engine import WorkflowEngine
+from quadkit.workflow.graph.policy import NodeExecutionPolicy, OnErrorMode
 from quadkit.workflow.nodes.agent_node import AgentNode
 from quadkit.workflow.nodes.gate_node import GateNode
 from quadkit.workflow.nodes.human_node import HumanNode
@@ -18,6 +19,7 @@ from quadkit.workflow.nodes.tool_node import ToolNode
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from quadkit.workflow.execution.pause import CheckpointStoreProtocol
     from quadkit.workflow.graph.node import AbstractWorkflowNode
 
 
@@ -27,6 +29,9 @@ class WorkflowBuilder:
     Args:
         name: Workflow identifier used in logs and checkpoints.
         config: Default runtime configuration.
+        version: Definition version stamped on checkpoints.
+        checkpoint_store: Pause-state store for durable pauses.  Defaults to
+            an in-memory store created by the engine.
     """
 
     def __init__(
@@ -34,11 +39,14 @@ class WorkflowBuilder:
         name: str,
         config: GraphConfig | None = None,
         version: int = 1,
+        checkpoint_store: CheckpointStoreProtocol | None = None,
     ) -> None:
         self._name = name
         self._config = config or GraphConfig()
         self._version = version
+        self._checkpoint_store = checkpoint_store
         self._nodes: dict[str, AbstractWorkflowNode] = {}
+        self._node_policies: dict[str, NodeExecutionPolicy] = {}
         self._edges: list[WorkflowEdge] = []
         self._entry_node: str | None = None
         self._terminal_conditions: dict[
@@ -58,6 +66,9 @@ class WorkflowBuilder:
         subworkflow: Any | None = None,
         executor: Any | None = None,
         output_key: str = "output",
+        on_error: OnErrorMode = "fail",
+        max_retries: int = 0,
+        retry_delay_seconds: float = 0.0,
     ) -> WorkflowBuilder:
         """Register a node in the workflow graph.
 
@@ -72,6 +83,13 @@ class WorkflowBuilder:
             subworkflow: Nested workflow for SubworkflowNode.
             executor: Agent executor required for agent nodes.
             output_key: State key to store the node primary output under.
+            on_error: Failure policy — ``"fail"`` (default) halts the
+                workflow with NodeExecutionError; ``"skip"`` records the
+                error in state and continues with empty output;
+                ``"retry"`` retries up to *max_retries* additional
+                attempts before failing.
+            max_retries: Additional attempts when ``on_error="retry"``.
+            retry_delay_seconds: Wait between retry attempts.
 
         Returns:
             self for chaining.
@@ -104,6 +122,11 @@ class WorkflowBuilder:
             )
         else:
             raise ValueError("A supported workflow node implementation is required.")
+        self._node_policies[name] = NodeExecutionPolicy(
+            on_error=on_error,
+            max_retries=max_retries,
+            retry_delay_seconds=retry_delay_seconds,
+        )
         return self
 
     def add_gate(
@@ -122,6 +145,7 @@ class WorkflowBuilder:
         """
         gate = GateNode(name, routes=routes)
         self._nodes[name] = gate
+        self._node_policies[name] = NodeExecutionPolicy(on_error="fail")
         for target, condition in routes.items():
             self._edges.append(
                 WorkflowEdge(source=name, target=target, condition=condition)
@@ -182,6 +206,18 @@ class WorkflowBuilder:
         self._terminal_conditions[node] = condition
         return self
 
+    def set_checkpoint_store(self, store: CheckpointStoreProtocol) -> WorkflowBuilder:
+        """Persist pauses to *store* so a resumed run can outlive the process.
+
+        Args:
+            store: Pause-state checkpoint store.
+
+        Returns:
+            self for chaining.
+        """
+        self._checkpoint_store = store
+        return self
+
     def configure(self, config: GraphConfig) -> WorkflowBuilder:
         """Replace the default GraphConfig.
 
@@ -217,6 +253,8 @@ class WorkflowBuilder:
             terminal_conditions=dict(self._terminal_conditions),
             config=self._config,
             version=self._version,
+            checkpoint_store=self._checkpoint_store,
+            node_policies=dict(self._node_policies),
         )
         engine.validate()
         return engine

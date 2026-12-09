@@ -56,10 +56,6 @@ if TYPE_CHECKING:
     from quadkit.ai.agents.decorators import strategy
     from quadkit.ai.agents.delegation import AgentAsToolAdapter
     from quadkit.ai.agents.di.provider import AgentsProvider
-    from quadkit.ai.agents.events import (
-        AgentRunCompletedEvent,
-        ToolExecutionCompletedEvent,
-    )
     from quadkit.ai.agents.exceptions import (
         AgentConfigurationError,
         AgentError,
@@ -97,8 +93,6 @@ if TYPE_CHECKING:
     )
 
 _LAZY_IMPORTS: dict[str, str] = {
-    # Events
-    "AgentRunCompletedEvent": "quadkit.ai.agents.events",
     # Hooks
     "AgentCompletedHook": "quadkit.ai.agents.hooks",
     "AgentStartedHook": "quadkit.ai.agents.hooks",
@@ -135,7 +129,6 @@ _LAZY_IMPORTS: dict[str, str] = {
     "strategy": "quadkit.ai.agents.decorators",
     "StrategyError": "quadkit.ai.agents.exceptions",
     "ToolAccessDeniedError": "quadkit.ai.agents.exceptions",
-    "ToolExecutionCompletedEvent": "quadkit.ai.agents.events",
     "ToolExecutionRecord": "quadkit.ai.agents.types",
     "ToolError": "quadkit.ai.agents.exceptions",
     "ToolExecutionError": "quadkit.ai.agents.exceptions",
@@ -176,7 +169,6 @@ __all__ = [
     "AgentExecutionError",
     "AgentExecutorImpl",
     "AgentResponse",
-    "AgentRunCompletedEvent",
     "AgentStartedHook",
     "AgentStrategyRegistry",
     "AgentToolCalledHook",
@@ -202,7 +194,6 @@ __all__ = [
     "TaskResult",
     "ToolAccessDeniedError",
     "ToolError",
-    "ToolExecutionCompletedEvent",
     "ToolExecutionError",
     "ToolExecutionRecord",
     "ToolNotFoundError",

@@ -124,15 +124,27 @@ class TestReflexionTokens:
     async def test_reflexion_reports_token_usage(self) -> None:
         from quadkit.ai.agents.strategies.reflexion import ReflexionStrategy
 
-        # max_iterations=0 → only the initial generation call runs.
-        llm = FakeLLM([FakeCompletion("initial answer", FakeUsage())])
-        strategy = ReflexionStrategy(max_iterations=0)
+        # Converge on the first critique: initial generation + 1 critique,
+        # no refinement pass. (max_iterations=0 used to mean "draft only"
+        # here, but the package stance — AgentConfig ge=1, pinned by
+        # test_max_iterations_minimum — is that 0 is invalid; the strategy
+        # constructor now enforces it like the config does.)
+        llm = FakeLLM(
+            [
+                FakeCompletion("initial answer", FakeUsage()),
+                FakeCompletion("NO_CHANGES_NEEDED: optimal as written", FakeUsage()),
+            ]
+        )
+        strategy = ReflexionStrategy(max_iterations=1)
         result = await strategy.execute(message="hello", tools=[], history=[], llm=llm)  # type: ignore[arg-type]
         assert result.is_ok()
+        assert llm.call_count == 2
         response = result.unwrap()
-        assert response.total_tokens == 140
-        assert response.prompt_tokens == 100
-        assert response.completion_tokens == 40
+        assert response.total_tokens == 280
+        assert response.prompt_tokens == 200
+        assert response.completion_tokens == 80
+        assert response.metadata["iterations"] == 1
+        assert "max_iterations_reached" not in response.metadata
 
 
 class TestPlanExecuteTokens:

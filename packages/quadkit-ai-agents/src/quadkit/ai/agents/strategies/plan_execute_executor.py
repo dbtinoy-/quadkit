@@ -14,6 +14,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING, Any, cast
 
+from quadkit.ai.agents.exceptions import BudgetExceededError
 from quadkit.ai.agents.strategies.parsing import (
     build_chat_messages_from_dict,
     extract_tool_call,
@@ -66,7 +67,8 @@ async def call_llm(
         usage: Optional accumulator to count tokens from the completion.
 
     Returns:
-        Text content of the completion, or ``None`` if the call failed.
+        Text content of the completion, or ``None`` if the call failed or
+        returned only whitespace.
     """
     try:
         result = await asyncio.wait_for(
@@ -76,6 +78,9 @@ async def call_llm(
     except TimeoutError:
         logger.warning("plan_execute_llm_timeout", timeout=timeout)
         return None
+    except BudgetExceededError:
+        # A mid-loop governance breach is typed — surface it, never degrade it
+        raise
     except Exception as exc:  # noqa: BLE001 — LLM failures degrade the strategy, never crash it
         logger.warning(
             "plan_execute_llm_error",
@@ -94,7 +99,8 @@ async def call_llm(
     completion = result.unwrap()
     if usage is not None:
         usage.add(completion)
-    return completion.content if hasattr(completion, "content") else str(completion)
+    content = completion.content if hasattr(completion, "content") else str(completion)
+    return content if content and content.strip() else None
 
 
 # ---------------------------------------------------------------------------
@@ -211,13 +217,15 @@ async def execute_tool_step(
 
     # Parse tool call from LLM response
     tool_name, tool_args = extract_tool_call(llm_text)
-    if tool_name is None:
+    if not tool_name:
         tool_name = plan_step.tool_name
     if not tool_args:
         tool_args = plan_step.tool_args or {}
 
-    # Execute the tool
-    if tool_name and tool_name in tool_map:
+    # Execute the requested tool. ``run_tool`` records unknown tools as a
+    # sanitized failure, allowing the strategy to replan instead of treating
+    # the step as completed reasoning.
+    if tool_name:
         record = await run_tool(tool_name, tool_args, tool_map, timeout=tool_timeout)
         if record.succeeded:
             result_text = str(record.result)
@@ -251,14 +259,14 @@ async def execute_reasoning_step(
     observation_max_chars: int,
     usage: TokenAccumulator | None = None,
     guard_pipeline: Any = None,
-) -> str:
+) -> str | None:
     """Execute a reasoning-only plan step via the LLM.
 
     Returns:
         The guarded observation text — the extracted ``STEP_RESULT:``
         value, or the raw LLM response when no marker is found — truncated
-        to ``observation_max_chars``.  Args are the same as
-        :func:`execute_tool_step` plus ``usage``.
+        to ``observation_max_chars``. ``None`` indicates an empty/failed
+        response or a ``STEP_RESULT:`` marker without a value.
     """
     completed = format_completed_steps(plan)
     exec_prompt = EXECUTION_PROMPT.format(
@@ -274,11 +282,16 @@ async def execute_reasoning_step(
     )
 
     llm_text = await call_llm(llm, messages, timeout=llm_timeout, usage=usage)
-    if llm_text is None:
-        return "(LLM returned empty response)"
+    if llm_text is None or not llm_text.strip():
+        return None
 
     result = extract_step_result(llm_text)
-    result_text = result if result else llm_text
+    if result is not None:
+        if not result.strip():
+            return None
+        result_text = result
+    else:
+        result_text = llm_text
 
     # Guard before truncation so detectors see the full content
     from quadkit.ai.agents.strategies.guard_hook import guard_observation

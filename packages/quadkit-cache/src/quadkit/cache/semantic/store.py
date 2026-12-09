@@ -124,7 +124,6 @@ class SemanticCacheStore:
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "semantic_cache_tier2_error",
-                error=str(exc),
                 error_type=type(exc).__name__,
             )
 
@@ -153,7 +152,6 @@ class SemanticCacheStore:
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "semantic_cache_store_tier1_error",
-                error=str(exc),
                 error_type=type(exc).__name__,
             )
 
@@ -171,7 +169,6 @@ class SemanticCacheStore:
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "semantic_cache_store_tier2_error",
-                error=str(exc),
                 error_type=type(exc).__name__,
             )
 

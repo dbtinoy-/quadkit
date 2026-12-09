@@ -43,12 +43,32 @@ DEFAULT_PASSWORD_HASH_ROUNDS: int = 12
 AUTH_LOGIN_PATH: str = "/auth/login"
 AUTH_REGISTER_PATH: str = "/auth/register"
 
-# Everything the auth middleware skips by default. The login/register pair is
-# unauthenticated by definition; the docs paths are static assets; health is
-# a liveness probe that must not require a session.
+# Recovery routes. A caller who needs a password reset has by definition lost
+# the credential. Leaving these under the middleware turns recovery into a
+# catch-22: the one endpoint that can restore access requires the access that
+# was lost.
+AUTH_PASSWORD_RESET_REQUEST_PATH: str = "/auth/password/reset/request"
+AUTH_PASSWORD_RESET_CONFIRM_PATH: str = "/auth/password/reset/confirm"
+AUTH_VERIFICATION_CONFIRM_PATH: str = "/auth/verification/confirm"
+# Step-up verification is deliberately *not* exempt: it proves a second factor
+# for a session that already exists, so the middleware must authenticate the
+# caller first. Exempting it would let anyone probe codes against any account.
+AUTH_MFA_VERIFY_PATH: str = "/auth/mfa/verify"
+# Refresh is authenticated by the refresh token it carries, not by the access
+# token the middleware would demand: the whole point is that the access token
+# has expired. Exempting it is what makes rotation reachable at all.
+AUTH_REFRESH_PATH: str = "/auth/refresh"
+
+# Everything the auth middleware skips by default. The login/register pair and
+# the recovery routes are unauthenticated by definition; the docs paths are
+# static assets; health is a liveness probe that must not require a session.
 DEFAULT_EXCLUDED_PATHS: tuple[str, ...] = (
     AUTH_LOGIN_PATH,
     AUTH_REGISTER_PATH,
+    AUTH_PASSWORD_RESET_REQUEST_PATH,
+    AUTH_PASSWORD_RESET_CONFIRM_PATH,
+    AUTH_VERIFICATION_CONFIRM_PATH,
+    AUTH_REFRESH_PATH,
     "/docs",
     "/redoc",
     "/openapi.json",
@@ -74,7 +94,12 @@ DEFAULT_MAX_CHALLENGE_ATTEMPTS: int = 3
 
 __all__ = [
     "AUTH_LOGIN_PATH",
+    "AUTH_MFA_VERIFY_PATH",
+    "AUTH_PASSWORD_RESET_CONFIRM_PATH",
+    "AUTH_PASSWORD_RESET_REQUEST_PATH",
+    "AUTH_REFRESH_PATH",
     "AUTH_REGISTER_PATH",
+    "AUTH_VERIFICATION_CONFIRM_PATH",
     "DEFAULT_ACCESS_TOKEN_EXPIRE_MINUTES",
     "DEFAULT_BACKUP_CODE_COUNT",
     "DEFAULT_BACKUP_CODE_LENGTH",

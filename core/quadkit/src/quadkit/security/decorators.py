@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 import functools
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 if TYPE_CHECKING:
     from quadkit.security.sanitization import InputSanitizer
@@ -62,7 +62,7 @@ def sanitize_input(
                         kwargs[field] = _sanitizer.sanitize(kwargs[field])
                 return await fn(*args, **kwargs)
 
-            return async_wrapper  # type: ignore[return-value]
+            return cast("F", async_wrapper)
 
         @functools.wraps(fn)
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -71,6 +71,6 @@ def sanitize_input(
                     kwargs[field] = _sanitizer.sanitize(kwargs[field])
             return fn(*args, **kwargs)
 
-        return sync_wrapper  # type: ignore[return-value]
+        return cast("F", sync_wrapper)
 
     return decorator

@@ -33,7 +33,12 @@ import time
 from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.ai.agents.delegation.agent_tool import AgentAsToolAdapter
+from quadkit.ai.agents.exceptions import BudgetExceededError
 from quadkit.ai.agents.strategies.base import AbstractStrategy
+from quadkit.ai.agents.strategies.limits import (
+    positive_int,
+    positive_timeout,
+)
 from quadkit.ai.agents.strategies.token_utils import TokenAccumulator
 from quadkit.ai.agents.types import ReasoningStep, ToolExecutionRecord
 from quadkit.contracts.ai.agents import AgentError, AgentResponse
@@ -138,11 +143,14 @@ class SupervisorStrategy(AbstractStrategy):
             executor: Agent executor used to run sub-agents.
             max_delegations: Maximum number of delegation rounds.
             llm_timeout: Timeout per LLM call in seconds.
+        Raises:
+            ValueError: If ``max_delegations`` is not >= 1 or ``llm_timeout`` is not finite and > 0.
         """
+
         self._sub_agents = sub_agents
         self._executor = executor
-        self.max_delegations = max_delegations
-        self.llm_timeout = llm_timeout
+        self.max_delegations = positive_int("max_delegations", max_delegations)
+        self.llm_timeout = positive_timeout("llm_timeout", llm_timeout)
 
         # Build agent tools
         self._agent_tools: dict[str, AgentAsToolAdapter] = {
@@ -396,6 +404,9 @@ class SupervisorStrategy(AbstractStrategy):
         except TimeoutError:
             logger.warning("supervisor_llm_timeout", timeout=self.llm_timeout)
             return None
+        except BudgetExceededError:
+            # A mid-loop governance breach is typed — surface it, never degrade it
+            raise
         except Exception as exc:  # noqa: BLE001 — LLM failures degrade the strategy, never crash it
             logger.warning(
                 "supervisor_llm_error",

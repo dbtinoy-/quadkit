@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 from unittest.mock import AsyncMock, MagicMock
-
-from quadkit import serialization as json
 
 import pytest
 
+from quadkit import serialization as json
+from quadkit.result import Ok
 from quadkit.tasks.results import CacheBackendResultStore, InMemoryResultStore
 from quadkit.tasks.results.core import ResultStore
 
@@ -16,11 +15,13 @@ from quadkit.tasks.results.core import ResultStore
 class TestCacheBackendResultStore:
     """CacheBackendResultStore delegates to a CacheBackendProtocol."""
 
-    def _make_store(self, *, ttl: int = 3600) -> tuple[CacheBackendResultStore, MagicMock]:
+    def _make_store(
+        self, *, ttl: int = 3600
+    ) -> tuple[CacheBackendResultStore, MagicMock]:
         cache = MagicMock()
-        cache.get = AsyncMock(return_value=None)
-        cache.set = AsyncMock(return_value=True)
-        cache.delete = AsyncMock(return_value=True)
+        cache.get = AsyncMock(return_value=Ok(None))
+        cache.set = AsyncMock(return_value=Ok(None))
+        cache.delete = AsyncMock(return_value=Ok(True))
         store = CacheBackendResultStore(cache, ttl=ttl)
         return store, cache
 
@@ -28,13 +29,14 @@ class TestCacheBackendResultStore:
         result = MagicMock()
         result.job_id = job_id
         result.status = status
-        result.to_dict.return_value = {"job_id": job_id, "status": status}
+        result.to_dict.return_value = {"success": status == "success", "id": job_id}
         return result
 
     # -- store / get --
 
     @pytest.mark.asyncio
     async def test_store_calls_cache_set_with_json(self) -> None:
+        """Store calls cache set with json."""
         store, cache = self._make_store()
         result = self._make_result()
 
@@ -49,7 +51,7 @@ class TestCacheBackendResultStore:
     async def test_store_maintains_completion_index(self) -> None:
         """Storing a result records its id in the completion index."""
         store, cache = self._make_store()
-        cache.get = AsyncMock(return_value=None)
+        cache.get = AsyncMock(return_value=Ok(None))
         result = self._make_result()
 
         await store.store("job-1", result)
@@ -74,7 +76,7 @@ class TestCacheBackendResultStore:
         }
         cache.get = AsyncMock(
             side_effect=[
-                index,
+                Ok(index),
                 Ok(json.dumps(payloads["job-3"].to_dict())),
                 Ok(json.dumps(payloads["job-2"].to_dict())),
                 Ok(json.dumps(payloads["job-1"].to_dict())),
@@ -89,7 +91,7 @@ class TestCacheBackendResultStore:
     async def test_get_completed_returns_none_when_no_index(self) -> None:
         """An empty history returns an empty list."""
         store, cache = self._make_store()
-        cache.get = AsyncMock(return_value=None)
+        cache.get = AsyncMock(return_value=Ok(None))
 
         completed = await store.get_completed(limit=10)
 
@@ -110,7 +112,7 @@ class TestCacheBackendResultStore:
         }
         cache.get = AsyncMock(
             side_effect=[
-                index,
+                Ok(index),
                 Ok(json.dumps(payloads["job-3"].to_dict())),
                 Ok(json.dumps(payloads["job-2"].to_dict())),
                 Ok(json.dumps(payloads["job-1"].to_dict())),
@@ -125,7 +127,7 @@ class TestCacheBackendResultStore:
     async def test_get_failed_returns_none_when_no_index(self) -> None:
         """An empty history returns an empty list."""
         store, cache = self._make_store()
-        cache.get = AsyncMock(return_value=None)
+        cache.get = AsyncMock(return_value=Ok(None))
 
         failed = await store.get_failed()
 
@@ -146,8 +148,9 @@ class TestCacheBackendResultStore:
 
     @pytest.mark.asyncio
     async def test_get_returns_none_when_cache_miss(self) -> None:
+        """Get returns none when cache miss."""
         store, cache = self._make_store()
-        cache.get = AsyncMock(return_value=None)
+        cache.get = AsyncMock(return_value=Ok(None))
 
         result = await store.get("missing")
 
@@ -155,11 +158,12 @@ class TestCacheBackendResultStore:
 
     @pytest.mark.asyncio
     async def test_get_deserialises_cached_value(self) -> None:
+        """Get deserialises cached value."""
         from quadkit.tasks.models import JobResult
 
         store, cache = self._make_store()
         job_result = JobResult.ok(data="done")
-        cache.get = AsyncMock(return_value=json.dumps(job_result.to_dict()))
+        cache.get = AsyncMock(return_value=Ok(json.dumps(job_result.to_dict())))
 
         outcome = await store.get("job-1")
 
@@ -171,8 +175,9 @@ class TestCacheBackendResultStore:
 
     @pytest.mark.asyncio
     async def test_delete_calls_cache_delete(self) -> None:
+        """Delete calls cache delete."""
         store, cache = self._make_store()
-        cache.delete = AsyncMock(return_value=True)
+        cache.delete = AsyncMock(return_value=Ok(True))
 
         deleted = await store.delete("job-1")
 
@@ -181,8 +186,9 @@ class TestCacheBackendResultStore:
 
     @pytest.mark.asyncio
     async def test_delete_returns_false_when_not_found(self) -> None:
+        """Delete returns false when not found."""
         store, cache = self._make_store()
-        cache.delete = AsyncMock(return_value=False)
+        cache.delete = AsyncMock(return_value=Ok(False))
 
         deleted = await store.delete("no-such-job")
 
@@ -192,6 +198,7 @@ class TestCacheBackendResultStore:
 
     @pytest.mark.asyncio
     async def test_cleanup_expired_returns_zero(self) -> None:
+        """Cleanup expired returns zero."""
         store, _ = self._make_store()
         count = await store.cleanup_expired()
         assert count == 0
@@ -200,8 +207,9 @@ class TestCacheBackendResultStore:
 
     @pytest.mark.asyncio
     async def test_wait_returns_none_when_timeout_exceeded(self) -> None:
+        """Wait returns none when timeout exceeded."""
         store, cache = self._make_store()
-        cache.get = AsyncMock(return_value=None)
+        cache.get = AsyncMock(return_value=Ok(None))
 
         result = await store.wait("job-1", timeout=0.05, poll_interval=0.01)
 
@@ -210,6 +218,7 @@ class TestCacheBackendResultStore:
     # -- interface conformance --
 
     def test_is_subclass_of_result_store(self) -> None:
+        """Is subclass of result store."""
         store, _ = self._make_store()
         assert isinstance(store, ResultStore)
 
@@ -219,6 +228,7 @@ class TestInMemoryResultStore:
 
     @pytest.mark.asyncio
     async def test_store_and_get_round_trip(self) -> None:
+        """Store and get round trip."""
         from quadkit.tasks.models import JobResult
 
         store = InMemoryResultStore()

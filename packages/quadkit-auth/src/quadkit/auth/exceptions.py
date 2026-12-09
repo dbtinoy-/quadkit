@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from quadkit.contracts.auth.exceptions import AuthError as ContractsAuthError
+from quadkit.contracts.auth.exceptions import TokenError as ContractsTokenError
 from quadkit.contracts.auth.exceptions import VerificationError
 from quadkit.contracts.exceptions import (
     AuthenticationError as QuadkitAuthenticationError,
@@ -87,7 +88,7 @@ class UserNotFoundError(QuadkitNotFoundError, AuthError):
         )
 
 
-class TokenError(InvalidCredentialsError):
+class TokenError(ContractsTokenError, InvalidCredentialsError):
     """Base exception for token-related errors."""
 
     _code = "QK_ERR_AUTH_010"

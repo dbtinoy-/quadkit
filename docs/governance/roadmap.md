@@ -6,26 +6,24 @@ issues once work starts.
 
 ## Shipped
 
-- **18-distribution public-use set** — the core five
-  (`quadkit-contracts`, `quadkit`, `quadkit-web`, `quadkit-cli`,
-  `quadkit-testing`) plus `quadkit-sql`, `quadkit-auth`, `quadkit-cache`,
-  `quadkit-storage`, `quadkit-events`, `quadkit-tasks`, `quadkit-http`, and
-  `quadkit-monitor`, plus `quadkit-ai-llm`, `quadkit-ai-agents`,
-  `quadkit-ai-mcp`, `quadkit-workflow`, and `quadkit-notification`,
-  versioned independently (membership is not publication),
-  generated from a private monorepo with a verified export pipeline.
-- **Docs as code** — every page validated in CI; getting-started and guide
-  examples execute as real tests against the published wheels.
+- **25-distribution public-use candidate set** — see the independently
+  versioned distributions in [installation](../getting-started/installation.md).
+  Membership does not establish publication or a passed release gate.
+- **Docs as code** — the public docs workflow and private release verification
+  configure strict site builds; private release verification also tests selected
+  getting-started and guide examples against built wheels. A build does not
+  validate every link or snippet, and results require actual CI evidence.
 - **Official starter templates** — seven minimal services under
   `examples/` (minimal API, authenticated API, database-backed API,
   background worker, WebSocket service, multi-tenant service, AI
   integration seam), each tested from the exported tree in CI.
 - **Contract boundary enforcement** — the `quadkit.contracts` namespace is
   import-pure, dependency-floored, and gate-checked on every PR.
-- **Performance budgets in CI** — `benchmarks/measure.py` runs on every PR
-  and release against the recorded baselines, as a regression signal
-  rather than a gate (see
-  [performance budgets](../reference/performance-budgets.md)).
+- **Performance smoke measurement** — public validation and private release
+  verification are configured to run `benchmarks/measure.py` against installed
+  wheels. Warnings compare a historical baseline, not a current performance
+  budget; see [measurement limitations](../reference/performance-budgets.md)
+  and check actual CI results.
 
 ## Next
 

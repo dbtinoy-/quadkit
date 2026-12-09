@@ -8,8 +8,10 @@ from quadkit.contracts.workflow import (
     StateMachineProtocol,
     StatePersistenceProtocol,
 )
+from quadkit.workflow.execution.pause import CheckpointStoreProtocol
 
 __all__ = [
+    "CheckpointStoreProtocol",
     "PipelineProtocol",
     "SagaStoreProtocol",
     "StateMachineProtocol",

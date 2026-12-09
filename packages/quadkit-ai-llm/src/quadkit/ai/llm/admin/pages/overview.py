@@ -31,20 +31,20 @@ class LlmOverviewPage:
             try:
                 providers = self._registry.list_providers()
                 provider_count = len(providers)
-            except Exception:
+            except Exception:  # noqa: BLE001 — a best-effort count shows N/A rather than failing the overview
                 provider_count = "N/A"
 
             try:
                 models = self._registry.list_models()
                 active_model = models[0].display_name if models else "None"
-            except Exception:
+            except Exception:  # noqa: BLE001 — a best-effort count shows N/A rather than failing the overview
                 active_model = "N/A"
 
         if self._client is not None:
             try:
                 result = await self._client.health_check()
                 client_status = f"{result.duration_ms:.0f}ms"
-            except Exception:
+            except Exception:  # noqa: BLE001 — a best-effort count shows N/A rather than failing the overview
                 client_status = "error"
 
         return PageContent(

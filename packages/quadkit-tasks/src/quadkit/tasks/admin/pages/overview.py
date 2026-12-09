@@ -46,7 +46,7 @@ class TasksOverviewPage:
                 queue_size = str(getattr(self._scheduler, "queue_size", "N/A"))
                 worker_count = str(getattr(self._scheduler, "worker_count", "N/A"))
                 scheduler_status = str(getattr(self._scheduler, "status", "N/A"))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.warning(
                 "tasks_overview.scheduler_unavailable",
                 error_type=safe_error_type(exc),
@@ -57,7 +57,7 @@ class TasksOverviewPage:
                 avg_duration_ns = getattr(
                     self._metrics_collector, "average_duration_ns", 0
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.warning(
                 "tasks_overview.metrics_unavailable",
                 error_type=safe_error_type(exc),

@@ -8,7 +8,7 @@ from quadkit.contracts import (
     LLMClientProtocol,
 )
 from quadkit.contracts.ai.exceptions import LLMError
-from quadkit.contracts.ai.llm import ChatMessage, Completion
+from quadkit.contracts.ai.llm import ChatMessage, CompletionProtocol
 from quadkit.logging import get_logger, safe_error_type
 from quadkit.result import Err, Ok, Result
 
@@ -51,7 +51,7 @@ class DraftVerifyExecutor:
         model: str | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
-    ) -> Result[Completion, LLMError]:
+    ) -> Result[CompletionProtocol, LLMError]:
         """Execute draft-then-verify pattern.
 
         1. Fire draft_client and pro_client in parallel.
@@ -135,7 +135,7 @@ class DraftVerifyExecutor:
         if draft_accepted:
             pro_task.cancel()
             logger.info("draft_verify_accepted")
-            return Ok(draft_completion)  # type: ignore[arg-type]
+            return Ok(draft_completion)
 
         logger.info("draft_verify_rejected")
         pro_result = await pro_task

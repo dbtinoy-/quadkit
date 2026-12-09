@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+import fnmatch
 import time
 from typing import Any
 
 __all__ = ["FakeRedisClient"]
+
+
+def _glob_match(pattern: str, key: str) -> bool:
+    """Match a key against a Redis glob pattern.
+
+    Redis patterns are glob-like: ``*``, ``?`` and ``[...]`` behave as they do
+    in ``fnmatch``. ``fnmatch`` additionally treats ``[`` specially only when it
+    closes, which matches Redis closely enough for the key patterns this
+    codebase builds (a literal prefix plus ``*``).
+    """
+    return fnmatch.fnmatchcase(key, pattern)
 
 
 class FakeRedisClient:
@@ -125,6 +138,34 @@ class FakeRedisClient:
         """Remove all entries from the fake store."""
         self._store.clear()
         return True
+
+    def _live_keys(self) -> list[str]:
+        """Return the keys currently holding live values, dropping expired ones."""
+        return [key for key in list(self._store) if self._get_entry(key) is not None]
+
+    async def keys(self, pattern: str = "*") -> list[str]:
+        """Return the live keys matching the Redis glob *pattern*, sorted."""
+        return sorted(key for key in self._live_keys() if _glob_match(pattern, key))
+
+    async def scan_iter(
+        self, match: str | None = None, count: int | None = None, **_: Any
+    ) -> AsyncIterator[str]:
+        """Yield the live keys matching *match*, like ``redis.asyncio`` does.
+
+        ``count`` is accepted and ignored: it is a hint about how much work the
+        real server does per round trip, not part of the result contract.
+
+        Without this method the fake is not usable for anything that enumerates
+        keys -- `RedisStateStore.keys`, and therefore ``RedisCacheBackend.clear``
+        and ``delete_pattern``, raise ``AttributeError`` against it. Those are
+        exactly the operations where a shared Redis database leaks across
+        namespaces, so a fake that cannot answer them cannot be used to test
+        the namespace boundary.
+        """
+        del count
+        for key in self._live_keys():
+            if match is None or _glob_match(match, key):
+                yield key
 
     async def close(self) -> None:
         """No-op — the in-process client holds no connections."""

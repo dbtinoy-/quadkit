@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from quadkit.contracts.data.identifiers import Column
 from quadkit.sql.query.operators import Operator
@@ -17,8 +17,22 @@ from quadkit.sql.query.sql_types import (
     WindowExpression,
 )
 
+if TYPE_CHECKING:
 
-class _JoinAggregateMixin:
+    class _JoinAggregateMixinBase:
+        _ctes: Any
+        _group_by: Any
+        _havings: Any
+        _joins: Any
+        _raw_orders: Any
+        _raw_selects: Any
+        _set_operations: Any
+        _windows: Any
+else:
+    _JoinAggregateMixinBase = object
+
+
+class _JoinAggregateMixin(_JoinAggregateMixinBase):
     """JOIN, GROUP BY, aggregate, CTE, window, and set-operation methods for AsyncQueryBuilder."""
 
     def join(self, table: str, on: str, join_type: JoinType = JoinType.INNER) -> Self:
@@ -35,7 +49,7 @@ class _JoinAggregateMixin:
         Example:
             >>> builder.join("posts", "users.id = posts.user_id", JoinType.LEFT)
         """
-        self._joins.append(Join(table, on, join_type))  # type: ignore[attr-defined]
+        self._joins.append(Join(table, on, join_type))
         return self
 
     def group_by(self, *columns: str) -> Self:
@@ -44,7 +58,7 @@ class _JoinAggregateMixin:
         Example:
             >>> builder.select("department_id").select_count().group_by("department_id")
         """
-        self._group_by.extend(Column(c) for c in columns)  # type: ignore[attr-defined]
+        self._group_by.extend(Column(c) for c in columns)
         return self
 
     def having(self, column: str, op: Operator | str, value: Any) -> Self:
@@ -55,7 +69,7 @@ class _JoinAggregateMixin:
         """
         if isinstance(op, str):
             op = Operator(op)
-        self._havings.append(HavingClause(Column(column), op, value))  # type: ignore[attr-defined]
+        self._havings.append(HavingClause(Column(column), op, value))
         return self
 
     def select_count(self, column: str = "*", alias: str = "count") -> Self:
@@ -66,35 +80,35 @@ class _JoinAggregateMixin:
             >>> builder.select_count("id", alias="user_count")
         """
         target = "*" if column == "*" else Column(column)
-        self._raw_selects.append(RawExpression(f"COUNT({target}) AS {alias}"))  # type: ignore[attr-defined]
+        self._raw_selects.append(RawExpression(f"COUNT({target}) AS {alias}"))
         return self
 
     def select_sum(self, column: str, alias: str | None = None) -> Self:
         """Add SUM() to SELECT."""
         col = Column(column)
         alias = alias or f"{col.name}_sum"
-        self._raw_selects.append(RawExpression(f"SUM({col}) AS {alias}"))  # type: ignore[attr-defined]
+        self._raw_selects.append(RawExpression(f"SUM({col}) AS {alias}"))
         return self
 
     def select_avg(self, column: str, alias: str | None = None) -> Self:
         """Add AVG() to SELECT."""
         col = Column(column)
         alias = alias or f"{col.name}_avg"
-        self._raw_selects.append(RawExpression(f"AVG({col}) AS {alias}"))  # type: ignore[attr-defined]
+        self._raw_selects.append(RawExpression(f"AVG({col}) AS {alias}"))
         return self
 
     def select_min(self, column: str, alias: str | None = None) -> Self:
         """Add MIN() to SELECT."""
         col = Column(column)
         alias = alias or f"{col.name}_min"
-        self._raw_selects.append(RawExpression(f"MIN({col}) AS {alias}"))  # type: ignore[attr-defined]
+        self._raw_selects.append(RawExpression(f"MIN({col}) AS {alias}"))
         return self
 
     def select_max(self, column: str, alias: str | None = None) -> Self:
         """Add MAX() to SELECT."""
         col = Column(column)
         alias = alias or f"{col.name}_max"
-        self._raw_selects.append(RawExpression(f"MAX({col}) AS {alias}"))  # type: ignore[attr-defined]
+        self._raw_selects.append(RawExpression(f"MAX({col}) AS {alias}"))
         return self
 
     def select_raw(self, expression: str, params: list[Any] | None = None) -> Self:
@@ -103,7 +117,7 @@ class _JoinAggregateMixin:
         Example:
             >>> builder.select_raw("COALESCE(nickname, name) AS display_name")
         """
-        self._raw_selects.append(RawExpression(expression, params))  # type: ignore[attr-defined]
+        self._raw_selects.append(RawExpression(expression, params))
         return self
 
     def order_by_raw(self, expression: str) -> Self:
@@ -112,7 +126,7 @@ class _JoinAggregateMixin:
         Example:
             >>> builder.order_by_raw("CASE WHEN priority = 'high' THEN 0 ELSE 1 END")
         """
-        self._raw_orders.append(expression)  # type: ignore[attr-defined]
+        self._raw_orders.append(expression)
         return self
 
     def with_cte(
@@ -130,7 +144,7 @@ class _JoinAggregateMixin:
             ...     [True],
             ... ).select("*")
         """
-        self._ctes.append(CTEClause(name, query, params))  # type: ignore[attr-defined]
+        self._ctes.append(CTEClause(name, query, params))
         return self
 
     def with_recursive_cte(
@@ -149,7 +163,7 @@ class _JoinAggregateMixin:
             ...     "SELECT o.* FROM orgs o JOIN org_tree t ON o.parent_id = t.id",
             ... )
         """
-        self._ctes.append(CTEClause(name, query, params, recursive=True))  # type: ignore[attr-defined]
+        self._ctes.append(CTEClause(name, query, params, recursive=True))
         return self
 
     def select_window(
@@ -182,7 +196,7 @@ class _JoinAggregateMixin:
         if partition_by:
             partition_cols = [Column(p) for p in partition_by]
         alias = alias or func.split("(", maxsplit=1)[0].lower()
-        self._windows.append(  # type: ignore[attr-defined]
+        self._windows.append(
             WindowExpression(func, partition_cols, order_by, alias),
         )
         return self
@@ -197,7 +211,7 @@ class _JoinAggregateMixin:
         Example:
             >>> builder.select("name").union("SELECT name FROM admins")
         """
-        self._set_operations.append(  # type: ignore[attr-defined]
+        self._set_operations.append(
             SetOperation(SetOperationType.UNION, query, params),
         )
         return self
@@ -208,7 +222,7 @@ class _JoinAggregateMixin:
         params: list[Any] | None = None,
     ) -> Self:
         """Add UNION ALL (with duplicates)."""
-        self._set_operations.append(  # type: ignore[attr-defined]
+        self._set_operations.append(
             SetOperation(SetOperationType.UNION_ALL, query, params),
         )
         return self
@@ -219,7 +233,7 @@ class _JoinAggregateMixin:
         params: list[Any] | None = None,
     ) -> Self:
         """Add INTERSECT."""
-        self._set_operations.append(  # type: ignore[attr-defined]
+        self._set_operations.append(
             SetOperation(SetOperationType.INTERSECT, query, params),
         )
         return self
@@ -230,7 +244,7 @@ class _JoinAggregateMixin:
         params: list[Any] | None = None,
     ) -> Self:
         """Add EXCEPT."""
-        self._set_operations.append(  # type: ignore[attr-defined]
+        self._set_operations.append(
             SetOperation(SetOperationType.EXCEPT, query, params),
         )
         return self

@@ -40,7 +40,7 @@ class StoreSubProvider:
         """Return True if *backend_key* depends on a sibling provider not yet registered."""
         if container is None or not hasattr(container, "has"):
             return False
-        if backend_key == "postgres":
+        if backend_key in ("postgres", "sqlite"):
             from quadkit.contracts.data.sql.database import DatabaseProviderProtocol
 
             return not bool(container.has(DatabaseProviderProtocol))
@@ -87,8 +87,7 @@ class StoreSubProvider:
             self._logger.error(
                 "events.store_creation_failed",
                 store_type=backend_key,
-                error=str(exc),
-                exc_info=True,
+                error_type=type(exc).__name__,
             )
             raise
 

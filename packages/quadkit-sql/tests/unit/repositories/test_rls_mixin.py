@@ -86,17 +86,20 @@ class TestValidateInsert:
 
     def test_requires_scope_columns(self) -> None:
         host = _Host(_policy())
-        with pytest.raises(ValueError, match="user_id"):
-            host._rls_validate_insert({"name": "rex"})
+        with host._rls_policy.activate(user_id=7):
+            with pytest.raises(ValueError, match="user_id"):
+                host._rls_validate_insert({"name": "rex"})
 
     def test_none_value_rejected(self) -> None:
         host = _Host(_policy())
-        with pytest.raises(ValueError, match="missing or None"):
-            host._rls_validate_insert({"user_id": None})
+        with host._rls_policy.activate(user_id=7):
+            with pytest.raises(ValueError, match="missing or None"):
+                host._rls_validate_insert({"user_id": None})
 
     def test_valid_insert_passes(self) -> None:
         host = _Host(_policy())
-        host._rls_validate_insert({"user_id": 7, "name": "rex"})
+        with host._rls_policy.activate(user_id=7):
+            host._rls_validate_insert({"user_id": 7, "name": "rex"})
 
     def test_admin_bypass_allows_missing(self) -> None:
         policy = _policy()

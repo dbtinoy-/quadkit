@@ -37,8 +37,16 @@ if TYPE_CHECKING:
     from quadkit.contracts.infra.tasks import TaskExecutorProtocol, TaskQueueProtocol
     from quadkit.tasks.backends import (
         MemoryTaskQueue,
+        PostgresLeaseDelivery,
+        PostgresLeaseInspection,
+        PostgresLeaseQueue,
+        PostgresLeaseReference,
         RabbitMQTaskQueue,
+        RedisLeaseDelivery,
+        RedisLeaseInspection,
+        RedisLeaseQueue,
         RedisTaskQueue,
+        install_postgres_lease_queue,
     )
     from quadkit.tasks.background_task_manager import BackgroundTaskManager
     from quadkit.tasks.concurrency import (
@@ -77,6 +85,14 @@ if TYPE_CHECKING:
     )
     from quadkit.tasks.execution import (
         HandlerRegistry,
+        PostgresLeaseHandlerError,
+        PostgresLeaseLostError,
+        PostgresLeaseWorker,
+        PostgresLeaseWorkerError,
+        RedisLeaseHandlerError,
+        RedisLeaseLostError,
+        RedisLeaseWorker,
+        RedisLeaseWorkerError,
         TaskHealth,
         TaskWorker,
         TaskWorkerServices,
@@ -177,7 +193,29 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "TaskExecutorProtocol": ("quadkit.contracts.infra.tasks", "TaskExecutorProtocol"),
     "MemoryTaskQueue": ("quadkit.tasks.backends", "MemoryTaskQueue"),
     "RedisTaskQueue": ("quadkit.tasks.backends", "RedisTaskQueue"),
+    "RedisLeaseDelivery": ("quadkit.tasks.backends", "RedisLeaseDelivery"),
+    "RedisLeaseInspection": ("quadkit.tasks.backends", "RedisLeaseInspection"),
+    "PostgresLeaseDelivery": ("quadkit.tasks.backends", "PostgresLeaseDelivery"),
+    "PostgresLeaseInspection": ("quadkit.tasks.backends", "PostgresLeaseInspection"),
+    "PostgresLeaseQueue": ("quadkit.tasks.backends", "PostgresLeaseQueue"),
+    "PostgresLeaseReference": ("quadkit.tasks.backends", "PostgresLeaseReference"),
+    "install_postgres_lease_queue": (
+        "quadkit.tasks.backends",
+        "install_postgres_lease_queue",
+    ),
+    "RedisLeaseQueue": ("quadkit.tasks.backends", "RedisLeaseQueue"),
     "RabbitMQTaskQueue": ("quadkit.tasks.backends", "RabbitMQTaskQueue"),
+    "RedisLeaseHandlerError": ("quadkit.tasks.execution", "RedisLeaseHandlerError"),
+    "RedisLeaseLostError": ("quadkit.tasks.execution", "RedisLeaseLostError"),
+    "PostgresLeaseHandlerError": (
+        "quadkit.tasks.execution",
+        "PostgresLeaseHandlerError",
+    ),
+    "PostgresLeaseLostError": ("quadkit.tasks.execution", "PostgresLeaseLostError"),
+    "PostgresLeaseWorker": ("quadkit.tasks.execution", "PostgresLeaseWorker"),
+    "PostgresLeaseWorkerError": ("quadkit.tasks.execution", "PostgresLeaseWorkerError"),
+    "RedisLeaseWorker": ("quadkit.tasks.execution", "RedisLeaseWorker"),
+    "RedisLeaseWorkerError": ("quadkit.tasks.execution", "RedisLeaseWorkerError"),
     "TaskWorker": ("quadkit.tasks.execution", "TaskWorker"),
     "TaskWorkerServices": ("quadkit.tasks.execution", "TaskWorkerServices"),
     "WorkerJobStats": ("quadkit.tasks.execution", "WorkerJobStats"),

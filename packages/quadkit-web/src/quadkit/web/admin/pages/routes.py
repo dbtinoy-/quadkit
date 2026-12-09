@@ -33,8 +33,8 @@ class WebRoutesPage:
 
         try:
             routes = self._route_registry.get_all_routes()
-        except Exception as exc:
-            logger.warning("web_routes.fetch_failed", error=str(exc))
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
+            logger.warning("web_routes.fetch_failed", error_type=type(exc).__name__)
             return PageContent(
                 title="Routes",
                 body=EmptyContent(

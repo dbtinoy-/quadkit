@@ -8,14 +8,14 @@ from quadkit.logging import get_logger
 from quadkit.web.transport.responses import JSONResponse
 
 if TYPE_CHECKING:
-    from quadkit.web.di.provider import WebProvider
+    from quadkit.web.protocols import WebProviderProtocol
 
 logger = get_logger(__name__)
 
 
 async def _check_debug_auth(
     request: Any,
-    provider: WebProvider,
+    provider: WebProviderProtocol,
 ) -> JSONResponse | None:
     """Check debug route authorization.
 
@@ -47,7 +47,10 @@ async def _check_debug_auth(
         try:
             authorized = await provider.debug_routes_auth(request)
         except Exception as exc:  # noqa: BLE001 — a failing auth callback must not crash the route
-            logger.warning("Debug route auth callback failed: %s", exc)
+            logger.warning(
+                "debug_route_auth_failed",
+                error_type=type(exc).__name__,
+            )
             return JSONResponse({"error": "internal_error"}, status_code=500)
 
     # Middleware gate
@@ -55,7 +58,8 @@ async def _check_debug_auth(
         provider.provider_config, "debug_routes_require_middleware", None
     )
     if req_mw:
-        middleware_names = [type(mw).__name__ for mw in provider.middleware]
+        installed = getattr(provider, "middleware", []) or []
+        middleware_names = [type(mw).__name__ for mw in installed]
         if req_mw in middleware_names:
             authorized = True
         else:
@@ -75,7 +79,7 @@ async def _check_debug_auth(
 
 async def _apply_rate_limit(
     request: Any,
-    provider: WebProvider,
+    provider: WebProviderProtocol,
 ) -> JSONResponse | None:
     """Apply rate limiting to a debug route request.
 
@@ -97,13 +101,14 @@ async def _apply_rate_limit(
     except (ValueError, TypeError):
         rate_limit = 0
 
+    redis_client = getattr(provider, "_debug_redis_client", None)
     logger.debug(
         "Debug route rate limit: %s (client: %s)",
         rate_limit,
-        provider._debug_redis_client,
+        redis_client,
     )
 
-    if rate_limit > 0 and provider._debug_redis_client:
+    if rate_limit > 0 and redis_client:
         try:
             window_raw = getattr(
                 cfg, "debug_routes_rate_window_seconds", 60
@@ -118,18 +123,21 @@ async def _apply_rate_limit(
         key = f"debug_rate_limit:{client_ip}"
 
         try:
-            count = await provider._debug_redis_client.incr(key)
+            count = await redis_client.incr(key)
             if count == 1:
-                await provider._debug_redis_client.expire(key, window)
+                await redis_client.expire(key, window)
             if count > rate_limit:
                 return JSONResponse({"error": "Rate limit exceeded"}, status_code=429)
         except Exception as e:  # noqa: BLE001
-            logger.warning("Debug rate limiting error: %s", e)
+            logger.warning(
+                "debug_rate_limiting_error",
+                error_type=type(e).__name__,
+            )
 
     return None
 
 
-def register_debug_routes(provider: WebProvider) -> None:
+def register_debug_routes(provider: WebProviderProtocol) -> None:
     """Register the /debug/routes diagnostic endpoint."""
     starlette = provider.starlette
     if starlette is None:

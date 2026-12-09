@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import functools
 import inspect
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from quadkit.security.guards.chain import GuardChainImpl
 
@@ -83,7 +83,7 @@ def use_guards(*guards: GuardProtocol) -> Callable[[F], F]:
             await chain.check_or_raise(context)
             return await func(*args, **kwargs)
 
-        return async_wrapper  # type: ignore[return-value]
+        return cast("F", async_wrapper)
 
     return decorator
 

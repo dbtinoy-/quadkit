@@ -85,7 +85,7 @@ class PushBackendRegistry:
                 vapid_private_key=getattr(
                     cfg.vapid_private_key,
                     "get_secret_value",
-                    lambda: cfg.vapid_private_key,  # type: ignore[arg-type]
+                    lambda: cfg.vapid_private_key,  # type: ignore[arg-type]  # the runtime accepts this value; the annotation is narrower than reality
                 )(),
                 vapid_public_key=cfg.vapid_public_key or "",
                 vapid_claims_subject=cfg.vapid_claims_subject or "",

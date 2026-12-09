@@ -96,6 +96,8 @@ class RequestBodySizeLimitMiddleware:
             max_body_size: Byte limit.  Requests with a ``Content-Length``
                 header exceeding this value receive a 413 response.
         """
+        if type(max_body_size) is not int or not 0 < max_body_size <= 2**63 - 1:
+            raise ValueError("max_body_size must be a positive integer up to 2**63 - 1")
         self.app = app
         self.max_body_size = max_body_size
 
@@ -116,26 +118,30 @@ class RequestBodySizeLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        headers: dict[bytes, bytes] = {
-            k.lower(): v for k, v in scope.get("headers", [])
-        }
-        content_length_bytes = headers.get(b"content-length")
-
-        if content_length_bytes is not None:
-            try:
-                content_length = int(content_length_bytes)
-            except ValueError:
-                content_length = 0
-
-            if content_length > self.max_body_size:
+        # ASGI preserves repeated headers. A dict would silently discard an
+        # earlier oversized value when a later duplicate is smaller.
+        maximum = str(self.max_body_size).encode("ascii")
+        for name, value in scope.get("headers", []):
+            if name.lower() != b"content-length":
+                continue
+            candidate = value.strip()
+            if candidate.startswith(b"+"):
+                candidate = candidate[1:]
+            if not candidate.isdigit():
+                # Keep streaming enforcement for malformed declarations;
+                # framing validation belongs to the HTTP server/proxy.
+                continue
+            normalized = candidate.lstrip(b"0") or b"0"
+            oversized = len(normalized) > len(maximum) or (
+                len(normalized) == len(maximum) and normalized > maximum
+            )
+            if oversized:
                 logger.warning(
                     "request_body_too_large",
-                    content_length=content_length,
                     max_body_size=self.max_body_size,
                     path=scope.get("path", ""),
                 )
-                response = _413_response()
-                await response(scope, receive, send)
+                await _413_response()(scope, receive, send)
                 return
 
         # Always count actual bytes, including when Content-Length is absent,
@@ -177,7 +183,7 @@ class RequestBodySizeLimitMiddleware:
             # Do not also let it turn the aborted read into a success response.
             if exceeded:
                 raise _BodyLimitExceeded
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 — closes the request stream before propagating; a started response cannot become a 413
             if not _body_limit_group(exc) or response_started:
                 # A response already on the wire cannot be replaced by a 413.
                 # Preserve unrelated errors and cancellation, too.

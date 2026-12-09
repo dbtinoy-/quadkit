@@ -116,8 +116,10 @@ class AutoRenewingLock:
                     elapsed,
                 )
 
-            except Exception as e:
-                logger.error("Error in lock renewal loop: %s", e, exc_info=True)
+            except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
+                logger.error(
+                    "Error in lock renewal loop: ", error_type=type(e).__name__
+                )
                 break
 
     async def _extend_lock(self) -> bool:

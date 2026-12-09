@@ -29,7 +29,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit"
-version = "0.0.50"
+version = "0.0.60"
 description = "Async-first DI/IoC framework for Python — core package"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -55,10 +55,10 @@ classifiers = [
     "Typing :: Typed",
 ]
 authors = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 maintainers = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 
 # =============================================================================
@@ -69,7 +69,7 @@ maintainers = [
 # lifecycle, or exception hierarchy literally cannot function without it.
 
 dependencies = [
-    "quadkit-contracts>=0.0.50",
+    "quadkit-contracts>=0.0.60",
     "orjson>=3.0.0,<4",
     "structlog>=25.1.0,<27",         # Structured logging foundation
     "pydantic>=2.10.0,<3",              # Required: used unconditionally by config, validation
@@ -129,7 +129,7 @@ email = [
 # ── Web & API ─────────────────────────────────────────────────────────
 
 web = [
-    "quadkit-web[granian]>=0.0.50",
+    "quadkit-web[granian]>=0.0.60",
 ]
 # NOTE: Convenience extras for the extension packages (db, cache, auth,
 # events, tasks, monitor, graphql) were removed. Those packages are not
@@ -291,3 +291,23 @@ show_missing = true
 
 [tool.uv.sources]
 quadkit-contracts = { workspace = true }
+
+[[tool.mypy.overrides]]
+module = "orjson"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "orjson.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "structlog"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "structlog.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "nh3"
+ignore_missing_imports = true

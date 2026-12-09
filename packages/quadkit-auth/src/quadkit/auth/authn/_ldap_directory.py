@@ -8,24 +8,31 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-try:
+if TYPE_CHECKING:
     import ldap3
     from ldap3 import ALL, BASE, SUBTREE, Connection, Server
     from ldap3.core.exceptions import LDAPException
 
     LDAP_AVAILABLE = True
-except ImportError:
-    LDAP_AVAILABLE = False
-    ldap3 = None
-    # ldap3 scope constants referenced in ``get_info=`` / ``search_scope=``
-    ALL = BASE = SUBTREE = None
+else:
+    try:
+        import ldap3
+        from ldap3 import ALL, BASE, SUBTREE, Connection, Server
+        from ldap3.core.exceptions import LDAPException
 
-    class LDAPException(Exception):  # type: ignore[no-redef]  # noqa: N818
-        """Placeholder exception used when ``ldap3`` is not installed."""
+        LDAP_AVAILABLE = True
+    except ImportError:
+        LDAP_AVAILABLE = False
+        ldap3 = None
+        # ldap3 scope constants referenced in ``get_info=`` / ``search_scope=``
+        ALL = BASE = SUBTREE = None
 
-    # Define placeholder types for when LDAP is not available
-    Connection = Any
-    Server = Any
+        class LDAPException(Exception):  # noqa: N818
+            """Placeholder exception used when ``ldap3`` is not installed."""
+
+        # Define placeholder types for when LDAP is not available
+        Connection = Any
+        Server = Any
 
 if TYPE_CHECKING:
     from quadkit.auth.authn.ldap import LDAPProvider

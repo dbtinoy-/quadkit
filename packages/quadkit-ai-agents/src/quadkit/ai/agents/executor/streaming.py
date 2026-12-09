@@ -5,6 +5,7 @@ Provides the astream() method for streaming agent execution events.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 import uuid
 
@@ -26,7 +27,7 @@ async def astream(
     session_id: str | None = None,
     user_id: str | None = None,
     **kwargs: Any,
-):
+) -> AsyncIterator[AgentEvent]:
     """Stream agent execution events.
 
     Yields AgentEvent objects as the agent executes, enabling
@@ -119,13 +120,44 @@ async def astream(
 
         strategy_history = [{"role": m.role, "content": m.content} for m in history]
 
+        llm = self._llm
+        if self._governance is not None:
+            from quadkit.ai.agents.executor.governed_llm import GovernedLLMClient
+
+            llm = GovernedLLMClient(
+                self._llm,
+                self._governance,
+                user_id=user_id,
+                cost_estimator=getattr(self, "_cost_estimator", None),
+            )
+
+        if llm is None:
+            yield AgentEvent(
+                type=AgentEventType.ERROR,
+                data={
+                    "error": "No LLM client configured",
+                    "agent_name": agent.name,
+                },
+                run_id=run_id,
+            )
+            yield AgentEvent(
+                type=AgentEventType.FINISHED,
+                data={
+                    "agent_name": agent.name,
+                    "success": False,
+                    "error": "No LLM client configured",
+                },
+                run_id=run_id,
+            )
+            return
+
         strategy_kwargs = dict(kwargs)
         strategy_kwargs.pop("tool_registry", None)  # passed explicitly below
         result = await strategy.execute(
             message=message,
             tools=tools,
             history=strategy_history,
-            llm=self._llm,  # type: ignore[arg-type]
+            llm=llm,
             system_prompt=agent.system_prompt,
             temperature=getattr(agent, "temperature", 0.7),
             tool_registry=kwargs.get("tool_registry"),
@@ -210,7 +242,7 @@ async def astream(
             run_id=run_id,
         )
 
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
         error_type = safe_error_type(exc)
         logger.error(
             "astream_execution_failed",
@@ -254,10 +286,11 @@ async def _check_governance(
             provider=provider,
             user_id=user_id,
         )
-        if not allowed:
+        # Unwrap GovernanceDecision (dataclass) — its truthiness is always True.
+        if not getattr(allowed, "allowed", allowed):
             logger.warning("agent_governance_denied")
             return False
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
         logger.warning(
             "governance_check_failed",
             error_type=safe_error_type(exc),
@@ -386,7 +419,7 @@ async def _load_history(
             history = [
                 ChatMessage(role=Role(e.role), content=e.content) for e in entries
             ]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.warning(
                 "working_memory_assemble_failed",
                 error_type=safe_error_type(exc),
@@ -398,7 +431,7 @@ async def _load_history(
                 history = [
                     ChatMessage(role=Role(m.role), content=m.content) for m in msgs
                 ]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.warning(
                 "memory_load_failed",
                 error_type=safe_error_type(exc),
@@ -418,7 +451,7 @@ async def _merge_skills(
     try:
         skill_schemas = self._skill_registry.get_schemas()
         tools.extend(skill_schemas)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
         logger.warning(
             "skill_registry_merge_failed",
             error_type=safe_error_type(exc),

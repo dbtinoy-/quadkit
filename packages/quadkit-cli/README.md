@@ -33,7 +33,7 @@ uv tool install quadkit-cli
 
 Requires **Python >= 3.11**.
 
-## Explicit runtime health (local 0.0.50 source)
+## Runtime health
 
 ```bash
 # File checks only; explicitly reports that runtime health was NOT run
@@ -64,10 +64,10 @@ is not echoed by the runner (application/provider logs retain their own policies
 Without explicit runtime options the file-only command prints a runtime-not-run
 warning; strict file-only mode therefore cannot claim runtime acceptance.
 
-The SQL callback is demonstrated with generated anonymous-action apps in flat and
-modular layouts using local SQLite. Other contributed probes still need individual
-contract/runtime evidence; this is not universal dependency or installed-wheel
-acceptance. No `quadkit health` top-level alias is introduced: use **system health**.
+Probe coverage status for maintainers lives in
+`docs/OPERATIONS.md` (monorepo only — package docs are not published).
+There is no `quadkit health`
+top-level alias: use **system health**.
 
 ## Minimal working example
 
@@ -121,6 +121,11 @@ Per-distribution guide:
 
 `[dev]` and `[test]` bundle tooling; `[all]` pulls everything.
 
+| Extra | Contents |
+| --- | --- |
+| `[shell]` | `ipython` — rich REPL for `quadkit shell` (falls back to stdlib `code`) |
+| `[serializers]` | `cbor2` + `msgpack` — binary registry serializer formats |
+
 ## Configuration
 
 The CLI reads `application.yaml` like any Quadkit application; its own
@@ -147,10 +152,13 @@ review release notes on upgrade. Report vulnerabilities privately per
 
 ## Stability
 
-Version `0.0.50` in the `0.x` series, versioned independently of the
+This source-tree version may not yet be published; verify availability on
+PyPI before using the example pins below.
+
+Version `0.0.60` in the `0.x` series, versioned independently of the
 other distributions; APIs may change between minor versions until
-1.0 — pin an exact version (`quadkit-cli==0.0.50`) or a tight range
-(`>=0.0.50,<0.1.0`). Full policy:
+1.0 — pin an exact version (`quadkit-cli==0.0.60`) or a tight range
+(`>=0.0.60,<0.1.0`). Full policy:
 [stability and compatibility](https://oridecon.dev/quadkit/ecosystem/compatibility/).
 
 ## Links

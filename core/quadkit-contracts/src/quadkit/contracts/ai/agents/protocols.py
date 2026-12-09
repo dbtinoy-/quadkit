@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
+    from quadkit.contracts.ai.agents.types import AgentEvent
     from quadkit.contracts.core.module import CompiledModuleGraphProtocol
     from quadkit.contracts.core.result import Result
 
@@ -143,14 +145,14 @@ class AgentExecutorProtocol(Protocol):
         """
         ...
 
-    async def astream(
+    def astream(
         self,
         agent: AgentProtocol,
         message: str,
         session_id: str | None = None,
         user_id: str | None = None,
         **kwargs: Any,
-    ) -> Any:
+    ) -> AsyncIterator[AgentEvent]:
         """Stream agent execution events.
 
         Yields AgentEvent objects as the agent executes, enabling

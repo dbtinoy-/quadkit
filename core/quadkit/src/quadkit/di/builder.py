@@ -38,7 +38,6 @@ from quadkit.primitives.builder import AbstractBuilder
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from quadkit.contracts.core.di import ContainerResolverProtocol
 
 logger = get_logger(__name__)
 
@@ -243,7 +242,7 @@ class ContainerBuilder(AbstractBuilder[Container]):
         self._validation_enabled = False
         return self
 
-    async def build(self) -> ContainerResolverProtocol:  # type: ignore[override]
+    async def build(self) -> Container:
         """Build and validate the container.
 
         Processing order:
@@ -301,15 +300,13 @@ class ContainerBuilder(AbstractBuilder[Container]):
             logger.exception(
                 "container.build_failed",
                 error_type=type(e).__name__,
-                error=str(e),
             )
             raise ContainerBuildError(f"Container build failed: {e}") from e
-        except Exception as e:  # defensive boundary for unexpected third-party failures
+        except Exception as e:  # defensive boundary for unexpected third-party failures  # noqa: BLE001 — defensive boundary for an unexpected third-party failure; logs and reports it
             # Defensive boundary for unexpected third-party failures.
             logger.exception(
                 "container.build_failed.unexpected",
                 error_type=type(e).__name__,
-                error=str(e),
             )
             raise ContainerBuildError(
                 f"Container build failed with unexpected error type {type(e).__name__}: {e}",
@@ -332,7 +329,7 @@ class ContainerBuilder(AbstractBuilder[Container]):
     ) -> None:
         """Recursively extract and register providers from a module."""
         if is_dynamic_module(entry):
-            dynamic: DynamicModule = entry  # type: ignore[assignment]
+            dynamic: DynamicModule = cast("DynamicModule", entry)
             module_class = dynamic.module
             if module_class in visited:
                 return

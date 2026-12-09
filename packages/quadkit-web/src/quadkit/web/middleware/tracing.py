@@ -31,7 +31,12 @@ def extract_traceparent(header: str) -> dict[str, str] | None:
     Returns a dict with trace_id, parent_id, and trace_flags if valid.
     """
     match = TRACEPARENT_REGEX.match(header.strip())
-    if match:
+    if (
+        match
+        and header.strip()[:2] == "00"
+        and match.group(1) != "0" * 32
+        and match.group(2) != "0" * 16
+    ):
         return {
             "trace_id": match.group(1),
             "parent_id": match.group(2),
@@ -46,8 +51,14 @@ def inject_traceparent() -> str | None:
     span_id = span_id_var.get(None)
     flags = trace_flags_var.get(None) or "01"
 
-    if trace_id and span_id:
-        return f"00-{trace_id}-{span_id}-{flags}"
+    if (
+        isinstance(trace_id, str)
+        and isinstance(span_id, str)
+        and isinstance(flags, str)
+    ):
+        candidate = f"00-{trace_id}-{span_id}-{flags}"
+        if extract_traceparent(candidate) is not None:
+            return candidate
     return None
 
 

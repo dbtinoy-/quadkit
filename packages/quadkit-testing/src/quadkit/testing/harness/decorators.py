@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import functools
 import inspect
-from typing import Any
+from typing import Any, cast
 
 __all__ = ["override", "testbed"]
 
@@ -138,8 +138,8 @@ def testbed(
 
     def decorator(cls: type) -> type:
         # Store metadata on the class for introspection.
-        cls.__testbed_factory__ = factory  # type: ignore[attr-defined]
-        cls.__testbed_overrides__ = class_overrides  # type: ignore[attr-defined]
+        cast("Any", cls).__testbed_factory__ = factory
+        cast("Any", cls).__testbed_overrides__ = class_overrides
 
         # Wrap every async method whose name starts with "test_".
         for attr_name in list(vars(cls)):

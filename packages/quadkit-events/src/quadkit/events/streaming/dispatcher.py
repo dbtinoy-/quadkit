@@ -8,10 +8,12 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime
+import inspect
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 # Event is used at runtime in cast() calls - import unconditionally
+from quadkit.events.exceptions import EventStoreError
 from quadkit.events.messages.event import Event
 from quadkit.events.protocols import EventFilterProtocol
 from quadkit.logging import get_logger
@@ -40,7 +42,7 @@ class StreamDispatcher:
     - Global subscribers (all events)
     - Per-subscription event filtering
     - Async event delivery
-    - Delivery guarantees
+    - In-process best-effort delivery (not durable or exactly-once)
 
     Example:
         ```python
@@ -269,40 +271,65 @@ class StreamDispatcher:
         event_store: Any,
         from_position: int = 0,
         event_types: list[str] | None = None,
+        *,
+        allow_unsafe_sequence_cursors: bool = False,
     ) -> str:
-        """M-06: Combined catch-up + live tailing subscription.
+        """Subscribe to live events while replaying visible historical events.
 
-        First replays historical events from the store (catch-up phase),
-        then registers the handler for future live events — there is no
-        gap between the two phases because the live subscription is
-        registered *before* replay begins.
-
-        Args:
-            handler: Async callable receiving each Event.
-            event_store: EventStoreProtocol to replay from.
-            from_position: Global position to replay from (0 = all).
-            event_types: Optional list of event type names to filter.
-
-        Returns:
-            Live subscription ID (use to unsubscribe later).
+        The live subscription is installed before replay. Live and replay calls
+        may overlap, interleave or duplicate one another; this is not an atomic
+        handoff or durable subscription. Replay failure or cancellation removes
+        this subscription and propagates, although earlier handler effects remain.
         """
-        # Register live subscription first so we don't miss events
-        live_sub_id = self.subscribe_all(handler)
+        if type(allow_unsafe_sequence_cursors) is not bool:
+            raise ValueError("allow_unsafe_sequence_cursors must be a boolean")
+        if type(from_position) is not int or from_position < 0:
+            raise ValueError("from_position must be a non-negative integer")
+        if event_types is not None and (
+            type(event_types) is not list
+            or any(type(item) is not str or not item for item in event_types)
+        ):
+            raise ValueError("event_types must be a list of nonempty strings or None")
+        if (
+            getattr(event_store, "sequence_cursor_commit_ordered", None) is False
+            and not allow_unsafe_sequence_cursors
+        ):
+            raise EventStoreError(
+                "Event store sequence cursor can skip events; "
+                "set allow_unsafe_sequence_cursors=True only if event loss is acceptable"
+            )
+        types = tuple(event_types or ())
 
-        # Replay historical events (catch-up)
+        async def live_handler(event: Event) -> None:
+            if not types or str(event.event_type) in types:
+                await self._call_handler(handler, event)
+
+        live_sub_id = self.subscribe_all(live_handler)
         try:
-            if event_types:
+            if types:
                 replay_iter = event_store.stream_by_type(
-                    event_types, from_position=from_position
+                    list(types), from_position=from_position
                 )
             else:
                 replay_iter = event_store.stream_all(from_position=from_position)
-
-            async for event in replay_iter:
-                await self._call_handler(handler, event)
-        except Exception as e:  # noqa: BLE001 — catch-up replay error; log and return live subscription without crashing
-            logger.exception("Catch-up replay error", error=str(e))
-
+            try:
+                async for event in replay_iter:
+                    await self._call_handler(handler, event)
+            except BaseException:  # noqa: BLE001 — closes the replay iterator before propagating
+                close = getattr(replay_iter, "aclose", None)
+                if close is not None:
+                    try:
+                        await close()
+                    except Exception:  # noqa: BLE001 — do not mask replay failure
+                        pass
+                raise
+            else:
+                close = getattr(replay_iter, "aclose", None)
+                if close is not None:
+                    await close()
+        except BaseException:  # noqa: BLE001 — unsubscribes the live listener before propagating
+            self.unsubscribe(live_sub_id)
+            raise
         return live_sub_id
 
     def _get_subscriptions(
@@ -349,7 +376,7 @@ class StreamDispatcher:
                 import contextlib
 
                 with contextlib.suppress(OSError, ValueError, TypeError):
-                    logger.exception(
+                    logger.error(
                         "Publisher handler %s failed for event %s",
                         getattr(handler, "__name__", str(handler)),
                         event_type.__name__,
@@ -363,7 +390,7 @@ class StreamDispatcher:
     async def _call_handler(self, handler: Callable, event: Event) -> None:
         """Call a handler with an event."""
         result = handler(event)
-        if asyncio.iscoroutine(result):
+        if inspect.isawaitable(result):
             await result
 
 

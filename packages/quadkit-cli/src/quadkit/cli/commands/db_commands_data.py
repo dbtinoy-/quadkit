@@ -13,6 +13,7 @@ import typer
 
 from quadkit.cli.commands import db_bootstrap
 from quadkit.cli.layout import read_project_layout, resolve_output_dir
+from quadkit.cli.lib.redact import scrub_text
 from quadkit.cli.output import OutputManager
 from quadkit.cli.runtime import handle_errors
 from quadkit.contracts.cli.contributions import (
@@ -188,7 +189,7 @@ def seed(
                 await _run_seeder(out, manager.provider, seed_file, prefix)
 
         except Exception as e:  # noqa: BLE001 — any seeder failure is a CLI error
-            out.error(f"Seeder failed: {e}")
+            out.error(f"Seeder failed: {scrub_text(str(e))}")
             raise typer.Exit(1) from None
         finally:
             await manager.provider.shutdown()
@@ -256,7 +257,7 @@ def reset(
                     out.warning("No seeds directory found, skipping seed step.")
 
         except Exception as e:  # noqa: BLE001 — any reset failure is a CLI error
-            out.error(f"Reset failed: {e}")
+            out.error(f"Reset failed: {scrub_text(str(e))}")
             raise typer.Exit(1) from None
         finally:
             await manager.provider.shutdown()
@@ -320,8 +321,10 @@ async def _run_one_schema_setup(
         ensure_fn = getattr(mod, fn_name)
         outcome: SchemaSetupOutcome = await ensure_fn(db)
         return outcome
-    except Exception as exc:
-        return SchemaSetupOutcome(status=SchemaSetupResult.FAILED, message=str(exc))
+    except Exception as exc:  # noqa: BLE001 — any setup failure becomes a FAILED outcome the CLI reports
+        return SchemaSetupOutcome(
+            status=SchemaSetupResult.FAILED, message=scrub_text(str(exc))
+        )
 
 
 __all__ = ["reset", "seed", "setup"]

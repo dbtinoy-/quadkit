@@ -1,7 +1,7 @@
 """Cache-backend-backed result store for distributed task deployments.
 
-Uses the platform ``CacheBackendProtocol`` protocol for storage so results are
-shared across all processes and survive individual worker restarts.
+Uses the platform ``CacheBackendProtocol`` for storage so results can be
+shared between workers using the same backend, subject to TTL and durability.
 
 Example:
     from quadkit.contracts.infra.cache import CacheBackendProtocol
@@ -18,15 +18,14 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 from quadkit import serialization as json
-from quadkit.logging import get_logger, safe_error_type
-from quadkit.result import Result
+from quadkit.contracts.infra.tasks import TaskQueueError
+from quadkit.tasks._cache_store import cache_call, require_bool, require_none
+from quadkit.tasks._result_validation import validate_limit, validate_ttl, validate_wait
 from quadkit.tasks.models.job import JobResult
 from quadkit.tasks.results.core import ResultStore
 
 if TYPE_CHECKING:
     from quadkit.contracts.infra.cache import CacheBackendProtocol
-
-logger = get_logger(__name__)
 
 _KEY_PREFIX = "quadkit:task:result:"
 _INDEX_KEY = f"{_KEY_PREFIX}__index__"
@@ -53,6 +52,8 @@ class CacheBackendResultStore(ResultStore):
         ttl: int = 3600,
         poll_interval: float = 0.5,
     ) -> None:
+        validate_ttl(ttl)
+        validate_wait(0, poll_interval)
         self._cache = cache
         self._ttl = ttl
         self._poll_interval = poll_interval
@@ -62,53 +63,52 @@ class CacheBackendResultStore(ResultStore):
     # ------------------------------------------------------------------
 
     def _key(self, job_id: str) -> str:
+        if job_id == "__index__":
+            raise ValueError("Reserved task result ID")
         return f"{_KEY_PREFIX}{job_id}"
 
-    def _unwrap(self, value: Any) -> Any:
-        """Unwrap a Result returned by :class:`CacheBackendProtocol`."""
-        if isinstance(value, Result):
-            return value.unwrap() if value.is_ok() else None
-        return value
-
     def _serialize(self, result: JobResult) -> str:
-        return json.dumps(result.to_dict()).decode()
+        data = result.to_dict()
+        if not isinstance(data, dict) or type(data.get("success")) is not bool:
+            raise TaskQueueError("Invalid task result data")
+        return json.dumps(data).decode()
 
-    def _deserialize(self, raw: Any) -> JobResult | None:
+    def _deserialize(self, raw: Any) -> JobResult:
         try:
-            raw = self._unwrap(raw)
-            if raw is None:
-                return None
             if isinstance(raw, bytes):
                 raw = raw.decode()
             data = json.loads(raw)
+            if not isinstance(data, dict) or type(data.get("success")) is not bool:
+                raise ValueError("Invalid result status")
             return JobResult.from_dict(data)
-        except (ValueError, KeyError, TypeError, OSError) as exc:
-            logger.warning(
-                "task_result_deserialization_failed",
-                error_type=safe_error_type(exc),
-            )
-            return None
+        except (ValueError, KeyError, TypeError, OSError, AttributeError):
+            raise TaskQueueError("Invalid task result data") from None
 
     async def _index(self) -> list[str]:
-        """Read the completion index, tolerating missing or corrupt entries."""
-        raw = self._unwrap(await self._cache.get(_INDEX_KEY))
-        if not raw:
+        """Read the index without turning cache failures or corruption into misses."""
+        raw = await cache_call(self._cache.get(_INDEX_KEY))
+        if raw is None:
             return []
         try:
-            if isinstance(raw, bytes):
-                raw = raw.decode()
             index = json.loads(raw)
-            return index if isinstance(index, list) else []
+            if not isinstance(index, list) or any(
+                not isinstance(item, str) or item == "__index__" for item in index
+            ):
+                raise ValueError("Invalid index")
+            return index
         except (ValueError, TypeError, OSError):
-            return []
+            raise TaskQueueError("Invalid task result index") from None
 
     async def _record_index(self, job_id: str) -> None:
         """Append *job_id* to the completion index."""
         index = await self._index()
-        if job_id not in index:
-            index.append(job_id)
+        if job_id in index:
+            index.remove(job_id)
+        index.append(job_id)
         payload = json.dumps(index[-_MAX_INDEX:]).decode()
-        await self._cache.set(_INDEX_KEY, payload, ttl=self._ttl)
+        require_none(
+            await cache_call(self._cache.set(_INDEX_KEY, payload, ttl=self._ttl))
+        )
 
     # ------------------------------------------------------------------
     # ResultStore interface
@@ -117,24 +117,22 @@ class CacheBackendResultStore(ResultStore):
     async def store(self, job_id: str, result: JobResult) -> None:
         """Persist a job result in the cache backend with TTL."""
         payload = self._serialize(result)
-        await self._cache.set(self._key(job_id), payload, ttl=self._ttl)
+        require_none(
+            await cache_call(self._cache.set(self._key(job_id), payload, ttl=self._ttl))
+        )
         await self._record_index(job_id)
 
     async def get(self, job_id: str) -> JobResult | None:
         """Return the stored result, or ``None`` if absent or expired."""
-        raw: Any = await self._cache.get(self._key(job_id))
+        raw: Any = await cache_call(self._cache.get(self._key(job_id)))
         if raw is None:
             return None
         return self._deserialize(raw)
 
     async def delete(self, job_id: str) -> bool:
         """Remove the result from the cache and return ``True`` if it existed."""
-        result: Any = await self._cache.delete(self._key(job_id))
-        if isinstance(result, Result):
-            return result.unwrap() if result.is_ok() else False
-        if isinstance(result, bool):
-            return result
-        return result.unwrap() if result.is_ok() else False
+        result = await cache_call(self._cache.delete(self._key(job_id)))
+        return require_bool(result)
 
     async def get_completed(self, limit: int | None = None) -> list[JobResult]:
         """Return recently completed results, newest first.
@@ -145,6 +143,9 @@ class CacheBackendResultStore(ResultStore):
         Returns:
             Successful results stored through this backend, newest first.
         """
+        validate_limit(limit)
+        if limit is not None and limit <= 0:
+            return []
         completed: list[JobResult] = []
         for job_id in reversed(await self._index()):
             result = await self.get(job_id)
@@ -163,6 +164,9 @@ class CacheBackendResultStore(ResultStore):
         Returns:
             Failed results stored through this backend, newest first.
         """
+        validate_limit(limit)
+        if limit is not None and limit <= 0:
+            return []
         failed: list[JobResult] = []
         for job_id in reversed(await self._index()):
             result = await self.get(job_id)
@@ -181,13 +185,14 @@ class CacheBackendResultStore(ResultStore):
     ) -> JobResult | None:
         """Poll the cache until the result appears or the timeout elapses."""
         interval = poll_interval if poll_interval is not None else self._poll_interval
-        deadline = asyncio.get_event_loop().time() + timeout
+        validate_wait(timeout, interval)
+        deadline = asyncio.get_running_loop().time() + timeout
 
         while True:
             result = await self.get(job_id)
             if result is not None:
                 return result
-            remaining = deadline - asyncio.get_event_loop().time()
+            remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
                 return None
             await asyncio.sleep(min(interval, remaining))

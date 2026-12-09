@@ -128,13 +128,25 @@ class EventBusProtocol(Protocol):
     def unsubscribe(
         self,
         event_type: type,
-        handler: EventHandlerProtocol | Callable[..., Awaitable[Any]],
-    ) -> None:
+        handler: Any,
+    ) -> bool:
         """Remove a handler subscription for an event type.
+
+        Returns whether a subscription was actually removed. The distinction is
+        the whole reason this is not ``-> None``: a caller that reacts to the
+        result (cache invalidation, "was it still connected", test assertions)
+        cannot tell a real removal from a no-op subscription that never
+        existed. Implementations that treat unsubscribe as unconditional may
+        return ``True``; what they must not do is claim a removal that did not
+        happen.
 
         Args:
             event_type: Type of event to unsubscribe from.
             handler: Handler to remove.
+
+        Returns:
+            ``True`` when a matching subscription was removed, ``False`` when
+            there was none to remove.
         """
         ...
 

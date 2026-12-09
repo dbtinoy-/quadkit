@@ -7,7 +7,7 @@ instead of real providers.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from quadkit.di.module.graph import CompiledModuleGraph
@@ -62,7 +62,7 @@ def assert_stub_modules(
 
             # Extract the underlying function and compare with Module.stub's function
             stub_func = stub_method.__func__
-            module_stub_func = Module.stub.__func__  # type: ignore[attr-defined]
+            module_stub_func = cast("Any", Module.stub).__func__
 
             if stub_func is module_stub_func:
                 raise ConfigurationError(

@@ -175,7 +175,7 @@ class KafkaAdapter(MessageAdapter["Event"]):
             logger.info("Connected to Kafka: %s", self.config.bootstrap_servers)
 
         except Exception as e:  # noqa: BLE001 — wraps unknown aiokafka connection failure as AdapterConnectionError
-            logger.exception("Failed to connect to Kafka")
+            logger.error("Failed to connect to Kafka", error_type=type(e).__name__)
             from quadkit.events.exceptions import AdapterConnectionError
 
             raise AdapterConnectionError(f"Kafka: {e}", cause=e) from e
@@ -193,7 +193,7 @@ class KafkaAdapter(MessageAdapter["Event"]):
                     await self._producer.commit_transaction()
                 except (ConnectionError, RuntimeError, ValueError, TypeError):
                     with contextlib.suppress(OSError, ValueError, TypeError):
-                        logger.exception("Failed to commit Kafka transaction, aborting")
+                        logger.error("Failed to commit Kafka transaction, aborting")
                     try:
                         await self._producer.abort_transaction()
                     except (
@@ -203,7 +203,7 @@ class KafkaAdapter(MessageAdapter["Event"]):
                         TypeError,
                     ):
                         with contextlib.suppress(OSError, ValueError, TypeError):
-                            logger.exception(
+                            logger.error(
                                 "Failed to abort Kafka transaction",
                             )
             await self._producer.stop()
@@ -249,7 +249,7 @@ class KafkaAdapter(MessageAdapter["Event"]):
             logger.debug("Published event to %s: %s", topic, type(event).__name__)
 
         except (ConnectionError, RuntimeError, ValueError, TypeError) as e:
-            logger.exception("Failed to publish event")
+            logger.error("Failed to publish event", error_type=type(e).__name__)
             raise RuntimeError(f"Failed to publish event: {e}") from e
 
     async def subscribe(
@@ -322,10 +322,10 @@ class KafkaAdapter(MessageAdapter["Event"]):
                                     await consumer.commit()
 
                             except Exception:  # noqa: BLE001 — per-message isolation: one bad message must not kill the consumer
-                                logger.exception("Error processing message")
+                                logger.error("Error processing message")
 
                 except Exception:  # noqa: BLE001 — the consumer loop must log and survive any failure
-                    logger.exception("Consumer loop error")
+                    logger.error("Consumer loop error")
 
             from quadkit.concurrency.executors.task_manager import TaskManager
 
@@ -347,7 +347,7 @@ class KafkaAdapter(MessageAdapter["Event"]):
                         )
                 except (AttributeError, RuntimeError, ValueError):
                     with contextlib.suppress(OSError, ValueError, TypeError):
-                        logger.exception("Error in consumer done-callback")
+                        logger.error("Error in consumer done-callback")
 
             try:
                 # add_done_callback does not return a value per stdlib.
@@ -364,7 +364,7 @@ class KafkaAdapter(MessageAdapter["Event"]):
                     )
             except (AttributeError, TypeError, ValueError):
                 with contextlib.suppress(OSError, ValueError, TypeError):
-                    logger.exception("Failed to register consumer callback")
+                    logger.error("Failed to register consumer callback")
             self._consumer_tasks[subscription_id] = task
 
             logger.info(
@@ -375,7 +375,7 @@ class KafkaAdapter(MessageAdapter["Event"]):
             return subscription_id
 
         except (ConnectionError, RuntimeError, ValueError, TypeError, ImportError) as e:
-            logger.exception("Failed to subscribe")
+            logger.error("Failed to subscribe", error_type=type(e).__name__)
             raise RuntimeError(f"Failed to subscribe: {e}") from e
 
     async def unsubscribe(self, subscription_id: str) -> None:

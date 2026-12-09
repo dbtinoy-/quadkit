@@ -219,17 +219,29 @@ class TestMCPClient:
 
     @pytest.mark.asyncio
     async def test_call_tool(self, mock_transport: MagicMock) -> None:
-        """Test call_tool invokes tool on server."""
+        """Test call_tool converts the JSON result to MCPToolResult.
+
+        The tool adapter contract reads ``result.is_error`` / ``result.content``
+        — a raw dict made every real (unmocked) call AttributeError, so the
+        client converts here (the adapter's mocked unit tests hid it).
+        """
+        from quadkit.ai.mcp.types import MCPToolResult
+
         client = MCPClient(mock_transport)
         client._initialized = True
         mock_transport.receive.return_value = {
             "jsonrpc": "2.0",
             "id": 1,
-            "result": {"output": "tool result"},
+            "result": {
+                "content": [{"type": "text", "text": "tool result"}],
+                "isError": False,
+            },
         }
 
         result = await client.call_tool("test_tool", {"arg": "value"})
-        assert result == {"output": "tool result"}
+        assert isinstance(result, MCPToolResult)
+        assert result.content == [{"type": "text", "text": "tool result"}]
+        assert result.is_error is False
 
     @pytest.mark.asyncio
     async def test_call_tool_error_raises(self, mock_transport: MagicMock) -> None:

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-ai-llm"
-version = "0.0.50"
+version = "0.0.60"
 description = "LLM client layer for the Quadkit Framework — OpenAI, Anthropic, Ollama, Cohere, Groq, Mistral"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,14 +23,17 @@ classifiers = [
     "Framework :: AsyncIO",
     "Typing :: Typed",
 ]
-authors = [{ name = "Quadkit Framework Team", email = "team@quadkit.dev" }]
-maintainers = [{ name = "Quadkit Framework Team", email = "team@quadkit.dev" }]
+authors = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
+maintainers = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
 dependencies = [
-    "quadkit-contracts>=0.0.2",
-    "quadkit>=0.0.2",
+    "quadkit-contracts>=0.0.60",
+    "quadkit>=0.0.60",
     "typing-extensions>=4.0.0",
     "aiohttp>=3.9",
-    "starlette>=0.28.0",
     "pydantic>=2.0.0",
     "httpx>=0.27.0",
 ]
@@ -53,7 +56,7 @@ cache = ["redis>=5.0.0"]
 huggingface = ["transformers>=4.30.0"]
 structured = ["instructor>=1.0.0"]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
@@ -65,19 +68,18 @@ all = [
     "tiktoken>=0.5.0",
     "anthropic>=0.20.0",
     "ollama>=0.1.0",
-    "cohere>=4.0.0",
-    "groq>=0.4.0",
-    "mistralai>=0.1.0",
-    "jinja2>=3.1.0",
-    "redis>=5.0.0",
+    "mistral-common>=1.0.0",
+    "boto3>=1.34.0",
+    "google-auth>=2.0.0",
+    "requests>=2.0.0",
+    "sentence-transformers>=3.0.0",
     "transformers>=4.30.0",
-    "instructor>=1.0.0",
 ]
 
 [dependency-groups]
 dev = ["ruff>=0.8.0", "mypy>=1.0.0"]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
@@ -94,6 +96,8 @@ llm = "quadkit.ai.llm.di.provider:LLMProvider"
 llm = "quadkit.ai.llm.module:LLMModule"
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed", "/src/quadkit/ai/__init__.py"]
 packages = ["src/quadkit"]
 
 [tool.mypy]
@@ -101,7 +105,6 @@ python_version = "3.13"
 namespace_packages = true
 explicit_package_bases = true
 mypy_path = ["src"]
-ignore_missing_imports = true
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
@@ -118,54 +121,34 @@ show_error_codes = true
 strict_optional = true
 overrides = [
     { module = "tests.*", ignore_errors = true },
+    # Exactly the third-party modules imported by src (verified by AST
+    # census): base deps (aiohttp/httpx/pydantic) plus lazily-imported
+    # optional SDKs. No blanket ignore_missing_imports.
     { module = [
-        "structlog.*",
-        "asyncpg.*",
-        "aioredis.*",
-        "aiomysql.*",
-        "qdrant_client.*",
-        "chromadb.*",
-        "anthropic.*",
-        "openai.*",
-        "cohere.*",
-        "groq.*",
-        "mistralai.*",
-        "ollama.*",
-        "pinecone.*",
-        "meilisearch.*",
-        "boto3.*",
-        "botocore.*",
-        "google.cloud.*",
-        "authlib.*",
-        "strawberry.*",
-        "mkdocs.*",
+        "aiohttp",
         "aiohttp.*",
-        "aiofiles.*",
-        "alembic.*",
-        "sqlalchemy.*",
-        "pydantic.*",
-        "pydantic_settings.*",
-        "redis.*",
-        "celery.*",
-        "kafka.*",
-        "aiokafka.*",
-        "aio_pika.*",
-        "uvicorn.*",
-        "starlette.*",
+        "anthropic",
+        "anthropic.*",
+        "boto3",
+        "boto3.*",
+        "google",
+        "google.*",
+        "httpx",
         "httpx.*",
-        "tenacity.*",
-        "cachetools.*",
-        "importlib_metadata.*",
-        "pkg_resources.*",
-        "cryptography.*",
-        "jwt.*",
-        "passlib.*",
-        "bcrypt.*",
-        "yaml.*",
-        "toml.*",
-        "dotenv.*",
-        "orjson.*",
-        "msgpack.*",
+        "mistral_common",
+        "mistral_common.*",
+        "ollama",
+        "ollama.*",
+        "openai",
+        "openai.*",
+        "pydantic",
+        "pydantic.*",
+        "sentence_transformers",
+        "sentence_transformers.*",
+        "tiktoken",
+        "tiktoken.*",
+        "transformers",
+        "transformers.*",
     ], ignore_missing_imports = true },
 ]
 

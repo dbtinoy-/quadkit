@@ -1,7 +1,9 @@
-"""Implementation of AbstractIdempotencyStore (M-17)."""
+"""Processed-message markers; these are not atomic processing claims."""
 
 from __future__ import annotations
 
+import math
+import re
 from typing import TYPE_CHECKING, Any
 
 from quadkit.events.stores.base import AbstractIdempotencyStore
@@ -12,127 +14,193 @@ if TYPE_CHECKING:
     from uuid import UUID
 
 
+def _clock() -> float:
+    value = ambient_clock.timestamp()
+    if type(value) not in (int, float):
+        raise RuntimeError("Invalid idempotency clock")
+    try:
+        if not math.isfinite(value):
+            raise RuntimeError("Invalid idempotency clock")
+        return float(value)
+    except OverflowError:
+        raise RuntimeError("Invalid idempotency clock") from None
+
+
+def _deadline(expires_in: float | None) -> float | None:
+    if expires_in is None:
+        return None
+    if type(expires_in) not in (int, float):
+        raise ValueError("expires_in must be a positive finite number or None")
+    try:
+        if not math.isfinite(expires_in) or expires_in <= 0:
+            raise ValueError("expires_in must be a positive finite number or None")
+        now = _clock()
+        deadline = now + expires_in
+        if not math.isfinite(deadline) or deadline <= now:
+            raise ValueError("expires_in produces an invalid deadline")
+    except OverflowError:
+        raise ValueError(
+            "expires_in must be a positive finite number or None"
+        ) from None
+    return deadline
+
+
+def _count(value: Any) -> int:
+    if type(value) is not int or value < 0:
+        raise RuntimeError(
+            "Invalid idempotency delete acknowledgement; outcome unknown"
+        )
+    return value
+
+
 class SqlIdempotencyStore(AbstractIdempotencyStore):
-    """SQL implementation of AbstractIdempotencyStore for Postgres and SQLite."""
+    """Processed markers over a caller-owned asyncpg or aiosqlite connection.
+
+    The table must have ``consumer_id`` and ``message_id`` text columns with a
+    composite unique constraint and a nullable numeric Unix ``expires_at``.
+    SQLite mutations commit the connection, including any other pending work.
+    """
 
     def __init__(self, connection: Any, table_name: str = "event_idempotency") -> None:
         validate_table_name(table_name)
         self.connection = connection
         self.table_name = table_name
 
+    def _is_asyncpg(self) -> bool:
+        # Both aiosqlite and asyncpg expose execute; fetchval distinguishes
+        # the supported direct connection shapes consistently across methods.
+        return callable(getattr(self.connection, "fetchval", None))
+
     async def is_processed(self, consumer_id: str, message_id: str | UUID) -> bool:
-        """Check if a message has already been processed by a consumer."""
-        is_asyncpg = hasattr(self.connection, "fetchval")
-        msg_id_str = str(message_id)
-
-        if is_asyncpg:
-            query = f"""
-                SELECT 1 FROM {self.table_name}
-                WHERE consumer_id = $1 AND message_id = $2
-            """  # noqa: S608 — table name validated by validate_table_name at init
-            val = await self.connection.fetchval(query, consumer_id, msg_id_str)
+        """Return whether a marker exists and is not expired."""
+        now = _clock()
+        if self._is_asyncpg():
+            query = (
+                f"SELECT 1 FROM {self.table_name} "  # noqa: S608 — validated identifier
+                "WHERE consumer_id = $1 AND message_id = $2 "
+                "AND (expires_at IS NULL OR expires_at > $3)"
+            )
+            val = await self.connection.fetchval(
+                query, consumer_id, str(message_id), now
+            )
         else:
-            query = f"""
-                SELECT 1 FROM {self.table_name}
-                WHERE consumer_id = ? AND message_id = ?
-            """  # noqa: S608 — table name validated by validate_table_name at init
-            cursor = await self.connection.execute(query, (consumer_id, msg_id_str))
-            row = await cursor.fetchone()
-            val = row[0] if row else None
-
-        return val is not None
+            query = (
+                f"SELECT 1 FROM {self.table_name} "  # noqa: S608 — validated identifier
+                "WHERE consumer_id = ? AND message_id = ? "
+                "AND (expires_at IS NULL OR expires_at > ?)"
+            )
+            cursor = await self.connection.execute(
+                query, (consumer_id, str(message_id), now)
+            )
+            try:
+                row = await cursor.fetchone()
+            finally:
+                await cursor.close()
+            val = row[0] if row is not None else None
+        if val is None:
+            return False
+        if type(val) is not int or val != 1:
+            raise RuntimeError("Invalid idempotency read response")
+        return True
 
     async def mark_processed(
-        self,
-        consumer_id: str,
-        message_id: str | UUID,
-        expires_in: float | None = None,
+        self, consumer_id: str, message_id: str | UUID, expires_in: float | None = None
     ) -> None:
-        """Mark a message as processed by a consumer."""
-        is_asyncpg = hasattr(self.connection, "execute")
-        msg_id_str = str(message_id)
-        expires_at = None
-        if expires_in is not None:
-            expires_at = ambient_clock.timestamp() + expires_in
-
-        if is_asyncpg:
-            query = f"""
-                INSERT INTO {self.table_name} (consumer_id, message_id, expires_at)
-                VALUES ($1, $2, $3)
-                ON CONFLICT (consumer_id, message_id) DO UPDATE SET expires_at = $3
-            """  # noqa: S608 — table name validated by validate_table_name at init
-            await self.connection.execute(query, consumer_id, msg_id_str, expires_at)
+        """Record a marker; a failed reply can follow a committed write."""
+        expires_at = _deadline(expires_in)
+        if self._is_asyncpg():
+            query = (
+                f"INSERT INTO {self.table_name} (consumer_id, message_id, expires_at) "  # noqa: S608 — validated identifier
+                "VALUES ($1, $2, $3) ON CONFLICT (consumer_id, message_id) "
+                "DO UPDATE SET expires_at = EXCLUDED.expires_at"
+            )
+            result = await self.connection.execute(
+                query, consumer_id, str(message_id), expires_at
+            )
+            if type(result) is not str or result != "INSERT 0 1":
+                raise RuntimeError(
+                    "Invalid idempotency write acknowledgement; outcome unknown"
+                )
         else:
-            query = f"""
-                INSERT OR REPLACE INTO {self.table_name} (consumer_id, message_id, expires_at)
-                VALUES (?, ?, ?)
-            """  # noqa: S608 — table name validated by validate_table_name at init
-            await self.connection.execute(query, (consumer_id, msg_id_str, expires_at))
+            query = (
+                f"INSERT INTO {self.table_name} (consumer_id, message_id, expires_at) "  # noqa: S608 — validated identifier
+                "VALUES (?, ?, ?) ON CONFLICT (consumer_id, message_id) "
+                "DO UPDATE SET expires_at = excluded.expires_at"
+            )
+            cursor = await self.connection.execute(
+                query, (consumer_id, str(message_id), expires_at)
+            )
+            try:
+                if type(cursor.rowcount) is not int or cursor.rowcount != 1:
+                    raise RuntimeError(
+                        "Invalid idempotency write acknowledgement; outcome unknown"
+                    )
+            finally:
+                await cursor.close()
             await self.connection.commit()
 
     async def clear_expired(self) -> int:
-        """Clear expired idempotency entries."""
-        is_asyncpg = hasattr(self.connection, "execute")
-        now = ambient_clock.timestamp()
-
-        if is_asyncpg:
-            res = await self.connection.execute(
-                f"DELETE FROM {self.table_name} WHERE expires_at IS NOT NULL AND expires_at < $1",  # noqa: S608 — table name validated by validate_table_name at init
+        """Delete markers at or beyond their expiry; return affected rows."""
+        now = _clock()
+        if self._is_asyncpg():
+            result = await self.connection.execute(
+                f"DELETE FROM {self.table_name} WHERE expires_at IS NOT NULL AND expires_at <= $1",  # noqa: S608 — validated identifier
                 now,
             )
-            # asyncpg execute returns a status string like "DELETE 5"
-            try:
-                return int(res.split()[-1])
-            except (ValueError, IndexError):
-                return 0
-        else:
-            cursor = await self.connection.execute(
-                f"DELETE FROM {self.table_name} WHERE expires_at IS NOT NULL AND expires_at < ?",  # noqa: S608 — table name validated by validate_table_name at init
-                (now,),
-            )
-            await self.connection.commit()
-            count: int = cursor.rowcount
-            return count
+            if type(result) is not str or not re.fullmatch(r"DELETE [0-9]+", result):
+                raise RuntimeError(
+                    "Invalid idempotency delete acknowledgement; outcome unknown"
+                )
+            digits = result[7:]
+            if len(digits) > 19:
+                raise RuntimeError(
+                    "Invalid idempotency delete acknowledgement; outcome unknown"
+                )
+            return int(digits)
+        cursor = await self.connection.execute(
+            f"DELETE FROM {self.table_name} WHERE expires_at IS NOT NULL AND expires_at <= ?",  # noqa: S608 — validated identifier
+            (now,),
+        )
+        try:
+            count = _count(cursor.rowcount)
+        finally:
+            await cursor.close()
+        await self.connection.commit()
+        return count
 
     async def close(self) -> None:
-        """Close the store. No-op: the injected connection is owned by the caller."""
+        """Do not close the caller-owned connection."""
 
 
 class InMemoryIdempotencyStore(AbstractIdempotencyStore):
-    """In-memory implementation of AbstractIdempotencyStore."""
+    """Single-process processed markers; not a concurrent claim mechanism."""
 
     def __init__(self) -> None:
         self._entries: dict[tuple[str, str], float | None] = {}
 
     async def is_processed(self, consumer_id: str, message_id: str | UUID) -> bool:
-        entry = self._entries.get((consumer_id, str(message_id)))
-        if entry is None:
+        key = (consumer_id, str(message_id))
+        if key not in self._entries:
             return False
-
-        if entry is not None and entry < ambient_clock.timestamp():
-            del self._entries[(consumer_id, str(message_id))]
+        entry = self._entries[key]
+        if entry is not None and entry <= _clock():
+            del self._entries[key]
             return False
-
         return True
 
     async def mark_processed(
-        self,
-        consumer_id: str,
-        message_id: str | UUID,
-        expires_in: float | None = None,
+        self, consumer_id: str, message_id: str | UUID, expires_in: float | None = None
     ) -> None:
-        expires_at = None
-        if expires_in is not None:
-            expires_at = ambient_clock.timestamp() + expires_in
+        expires_at = _deadline(expires_in)
         self._entries[(consumer_id, str(message_id))] = expires_at
 
     async def clear_expired(self) -> int:
-        now = ambient_clock.timestamp()
-        to_delete = [k for k, v in self._entries.items() if v is not None and v < now]
-        for k in to_delete:
-            del self._entries[k]
+        now = _clock()
+        to_delete = [k for k, v in self._entries.items() if v is not None and v <= now]
+        for key in to_delete:
+            del self._entries[key]
         return len(to_delete)
 
     async def close(self) -> None:
-        """Close the store and release resources."""
+        """Clear process-local markers."""
         self._entries.clear()

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from quadkit.cache.service.core import CacheService
+from quadkit.result import Ok
 
 
 @dataclass
@@ -17,8 +18,10 @@ class _Point:
 
 
 def _make_service(get_return_value: object) -> CacheService:
+    # Backends answer get() with Result, so wrap the plain value the tests
+    # express; the helper takes the value, not the wire shape.
     mock_backend = AsyncMock()
-    mock_backend.get = AsyncMock(return_value=get_return_value)
+    mock_backend.get = AsyncMock(return_value=Ok(get_return_value))
     provider = Mock()
     provider.get_backend.return_value = mock_backend
     return CacheService(provider)

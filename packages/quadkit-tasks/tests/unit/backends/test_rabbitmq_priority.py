@@ -39,7 +39,7 @@ def _build_mock_aio_pika() -> tuple[MagicMock, AsyncMock, AsyncMock, AsyncMock]:
 
     mock_module = MagicMock()
     mock_module.connect_robust = AsyncMock(return_value=mock_connection)
-    mock_module.Message = MagicMock(side_effect=lambda **kw: MagicMock(**kw))
+    mock_module.Message = MagicMock(side_effect=MagicMock)
     mock_module.DeliveryMode.PERSISTENT = "persistent"
 
     return mock_module, mock_connection, mock_channel, mock_queue
@@ -68,7 +68,8 @@ class TestRabbitMQTaskQueuePriority:
             queue.channel = mock_channel
             queue.queue = mock_q
 
-            yield queue, mock_module, mock_channel, mock_q
+            with patch.object(rmq_mod, "_is_publish_ack", return_value=True):
+                yield queue, mock_module, mock_channel, mock_q
 
     # ------------------------------------------------------------------
     # Queue declaration
@@ -118,7 +119,7 @@ class TestRabbitMQTaskQueuePriority:
         self, queue_and_mocks
     ) -> None:
         """enqueue() must set the task's priority on the AMQP message."""
-        queue, mock_module, mock_channel, _ = queue_and_mocks
+        queue, mock_module, _mock_channel, _ = queue_and_mocks
         job = _make_job("high_prio", priority=10)
 
         await queue.enqueue(job)

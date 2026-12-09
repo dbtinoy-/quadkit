@@ -72,7 +72,7 @@ def _accepts_html(request: Any) -> bool:
     accept = ""
     try:
         accept = request.headers.get("accept", "") or request.headers.get("Accept", "")
-    except Exception:  # noqa: BLE001
+    except (AttributeError, TypeError, LookupError):
         return False
 
     if not accept or (

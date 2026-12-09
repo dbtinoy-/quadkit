@@ -1,22 +1,19 @@
 """Event store backend migration utilities (MF-06).
 
-Provides tools to migrate all events from one EventStoreProtocol backend to another
-while preserving stream ordering, stream IDs, and global event order.
-
-Typical use case: promote from InMemoryEventStore (dev) to PostgresEventStore
-(production) without losing any events.
+Copies visible events in observed order to a fresh destination and compares
+visible event representations. This is not a transactional snapshot or a
+proof of complete durable history; backends and writers must be coordinated.
 
 Example::
 
-    from quadkit.events.migration import migrate_store, MigrationResult
+    from quadkit.events.stores.migration import migrate_store, MigrationResult
     from quadkit.events.stores.memory import InMemoryEventStore
-    from quadkit.events.stores.postgres import PostgresEventStore
     from quadkit.logging import get_logger
 
     logger = get_logger(__name__)
 
     source = InMemoryEventStore()
-    target = PostgresEventStore(...)
+    target = InMemoryEventStore()
 
     result = await migrate_store(source, target, batch_size=100)
     logger.info("events_migrated", events_count=result.events_migrated,
@@ -25,9 +22,11 @@ Example::
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING
+import math
+from typing import TYPE_CHECKING, Any, cast
+from uuid import UUID
 
 from quadkit.logging import get_logger
 from quadkit.primitives import clock as ambient_clock
@@ -70,69 +69,72 @@ async def migrate_store(
     """Migrate all events from one EventStoreProtocol to another.
 
     Reads events from ``source`` in global order using ``stream_all()``,
-    then groups them by stream and appends to ``target``.  Uses
-    ``expected_version=None`` to avoid concurrency conflicts when writing
-    to a fresh target.
+    then appends them one at a time in that order to a fresh target,
+    checking each stream version. This is not a transaction or a snapshot.
 
     Args:
         source: Source event store to read from.
         target: Target event store to write to.
-        batch_size: Events to buffer before writing to target.
+        batch_size: Requested page size for the source iterator.
         dry_run: If True, read from source but do NOT write to target.
 
     Returns:
         MigrationResult with counts and any errors encountered.
     """
+    if type(batch_size) is not int or batch_size < 1:
+        raise ValueError("batch_size must be a positive integer")
+    if type(dry_run) is not bool:
+        raise ValueError("dry_run must be a boolean")
+    if source is target:
+        raise ValueError("source and target must be different stores")
+    if any(
+        getattr(store, "sequence_cursor_commit_ordered", None) is False
+        for store in (source, target)
+    ):
+        raise ValueError("Known unsafe global event cursor cannot be migrated")
+
     result = MigrationResult()
-
-    # Group events per stream so we can append in order
-    stream_events: dict[str, list] = {}
-
+    versions: dict[str, int] = {}
+    position = 0
     logger.info("Starting event store migration (dry_run=%s)", dry_run)
-
     try:
-        async for event in source.stream_all(from_position=0, batch_size=batch_size):  # type: ignore[attr-defined]
-            stream_id = getattr(event, "stream_id", None) or getattr(
+        # A fresh destination is required; an existing unrelated stream also
+        # invalidates claims about copied global order.
+        if not dry_run:
+            async for _ in cast("Any", target).stream_all(
+                from_position=0, batch_size=1
+            ):
+                raise ValueError("Target is not empty")
+
+        async for event in cast("Any", source).stream_all(
+            from_position=0, batch_size=batch_size
+        ):
+            raw_stream = getattr(event, "stream_id", None) or getattr(
                 event, "aggregate_id", None
             )
-            if not stream_id:
-                logger.warning(
-                    "Event %s has no stream_id, skipping", getattr(event, "id", "?")
+            if not isinstance(raw_stream, (str, UUID)) or not str(raw_stream):
+                raise ValueError("Source event lacks a stream identifier")
+            stream_id = str(raw_stream)
+            sequence = getattr(event, "sequence_number", None)
+            if type(sequence) is not int or sequence <= position:
+                raise ValueError("Source event cursor is missing or non-advancing")
+            version = getattr(event, "version", None)
+            previous = versions.get(stream_id, 0)
+            if type(version) is not int or version != previous + 1:
+                raise ValueError("Source stream version is missing or noncontiguous")
+            if not dry_run:
+                acknowledged = await target.append(
+                    stream_id, [event], expected_version=previous
                 )
-                continue
-            stream_events.setdefault(str(stream_id), []).append(event)
+                if type(acknowledged) is not int or acknowledged != version:
+                    raise ValueError("Target append acknowledgement is invalid")
+            versions[stream_id] = version
+            position = sequence
             result.events_migrated += 1
-
-        logger.info(
-            "Read %d events from source across %d streams",
-            result.events_migrated,
-            len(stream_events),
-        )
-
-        if not dry_run:
-            for stream_id, events in stream_events.items():
-                try:
-                    # Sort by version to ensure order
-                    sorted_events = sorted(
-                        events, key=lambda e: getattr(e, "version", 0)
-                    )
-                    await target.append(stream_id, sorted_events, expected_version=None)
-                    result.streams_migrated += 1
-                    logger.debug(
-                        "Migrated stream %s (%d events)", stream_id, len(events)
-                    )
-                except Exception as exc:  # noqa: BLE001 — per-stream migration error; log and continue with remaining streams
-                    msg = f"Failed to migrate stream {stream_id}: {exc}"
-                    logger.exception(msg)
-                    result.errors.append(msg)
-        else:
-            result.streams_migrated = len(stream_events)
-            logger.info("Dry run — no data written to target")
-
-    except Exception as exc:  # noqa: BLE001 — migration abort; logs error and returns result with recorded errors
-        msg = f"Migration aborted: {exc}"
-        logger.exception(msg)
-        result.errors.append(msg)
+            result.streams_migrated = len(versions)
+    except Exception as exc:  # noqa: BLE001 — migration is fail-closed and may be partially written
+        logger.error("Event migration aborted", error_type=type(exc).__name__)
+        result.errors.append("Migration aborted; target may be partially written")
 
     result.completed_at = ambient_clock.now()
     logger.info(
@@ -145,36 +147,77 @@ async def migrate_store(
     return result
 
 
+def _comparable(value: Any, depth: int = 0) -> Any:
+    """Build a strict, type-sensitive representation or fail closed."""
+    if depth > 64:
+        raise ValueError("Event value nesting exceeds verification limit")
+    kind = type(value)
+    if value is None or kind in (str, bool, int, bytes):
+        return (kind.__name__, value)
+    if kind is float:
+        if not math.isfinite(value):
+            raise ValueError("Non-finite event value")
+        return ("float", value.hex())
+    if kind in (UUID, datetime):
+        return (kind.__name__, str(value))
+    if kind in (list, tuple):
+        return (kind.__name__, tuple(_comparable(v, depth + 1) for v in value))
+    if kind is dict:
+        if any(type(k) is not str for k in value):
+            raise ValueError("Unsupported event mapping key")
+        return (
+            "dict",
+            tuple((k, _comparable(value[k], depth + 1)) for k in sorted(value)),
+        )
+    if is_dataclass(value) and not isinstance(value, type):
+        attrs = {f.name: getattr(value, f.name) for f in fields(value)}
+        attrs.update(getattr(value, "__dict__", {}))
+        return (
+            "dataclass",
+            kind.__module__,
+            kind.__qualname__,
+            _comparable(attrs, depth + 1),
+        )
+    raise ValueError("Unsupported event value")
+
+
 async def verify_migration(
     source: EventStoreProtocol,
     target: EventStoreProtocol,
 ) -> tuple[bool, list[str]]:
-    """Verify that source and target stores contain the same events.
+    """Compare visible event values and order, failing closed for unsupported values.
 
-    Args:
-        source: Original store.
-        target: Migrated store.
-
-    Returns:
-        Tuple of (is_identical, list_of_discrepancies).
+    This compares what each iterator yields, not a consistent snapshot or the
+    underlying durable history. Backends may omit, upcast or alter events.
     """
-    discrepancies: list[str] = []
-
-    source_count = 0
-    target_count = 0
-
-    async for _ in source.stream_all():  # type: ignore[attr-defined]
-        source_count += 1
-
-    async for _ in target.stream_all():  # type: ignore[attr-defined]
-        target_count += 1
-
-    if source_count != target_count:
-        discrepancies.append(
-            f"Event count mismatch: source={source_count}, target={target_count}",
-        )
-
-    return len(discrepancies) == 0, discrepancies
+    if any(
+        getattr(store, "sequence_cursor_commit_ordered", None) is False
+        for store in (source, target)
+    ):
+        return False, ["Known unsafe global event cursor cannot be verified"]
+    sentinel = object()
+    source_iter = cast("Any", source).stream_all().__aiter__()
+    target_iter = cast("Any", target).stream_all().__aiter__()
+    try:
+        index = 0
+        while True:
+            left = await anext(source_iter, sentinel)
+            right = await anext(target_iter, sentinel)
+            if left is sentinel and right is sentinel:
+                return True, []
+            index += 1
+            if left is sentinel or right is sentinel:
+                return False, ["Event count mismatch"]
+            try:
+                if _comparable(left) != _comparable(right):
+                    return False, [f"Event mismatch at ordinal {index}"]
+            except Exception:  # noqa: BLE001 — unsupported custom values must not verify
+                return False, [f"Event at ordinal {index} cannot be verified"]
+    finally:
+        for iterator in (source_iter, target_iter):
+            close = getattr(iterator, "aclose", None)
+            if close is not None:
+                await close()
 
 
 __all__ = ["MigrationResult", "migrate_store", "verify_migration"]

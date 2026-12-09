@@ -165,6 +165,51 @@ class CacheBackendProtocol(Protocol):
 
 
 @runtime_checkable
+class AtomicCacheBackendProtocol(Protocol):
+    """Optional atomic insert capability, independent of ordinary cache writes.
+
+    Insertion and TTL application must be a single atomic operation. Existing,
+    unexpired keys must not be overwritten. Backends that cannot provide this
+    guarantee must not silently emulate it using a separate get and set.
+    """
+
+    async def set_if_absent(
+        self, key: str, value: Any, ttl: int | None = None
+    ) -> Result[bool, CacheError]:
+        """Return Ok(True) if inserted, Ok(False) if present, or Err on failure."""
+        ...
+
+
+@runtime_checkable
+class CompareAndSwapCacheBackendProtocol(Protocol):
+    """Optional atomic conditional mutation for string-valued entries.
+
+    The comparison uses the serialized representation of ``expected``;
+    all writers must use compatible serializers. Missing or expired keys
+    never match. A successful replacement applies the supplied TTL atomically;
+    ``None`` explicitly means no expiry (not a backend default). An error can
+    indicate an unknown operation outcome.
+    """
+
+    @property
+    def supports_conditional_mutations(self) -> bool:
+        """Report configured local capability, not remote health or permissions."""
+        ...
+
+    async def compare_and_set(
+        self, key: str, expected: str, value: Any, ttl: int | None = None
+    ) -> Result[bool, CacheError]:
+        """Return Ok(True) on replacement, Ok(False) on mismatch, or Err."""
+        ...
+
+    async def compare_and_delete(
+        self, key: str, expected: str
+    ) -> Result[bool, CacheError]:
+        """Return Ok(True) on deletion, Ok(False) on mismatch, or Err."""
+        ...
+
+
+@runtime_checkable
 class CacheAdminProtocol(Protocol):
     """Optional operational contract exposed by inspectable cache backends.
 
@@ -279,10 +324,12 @@ class CacheProviderProtocol(ProviderProtocol, Protocol):
 
 
 __all__ = [
+    "AtomicCacheBackendProtocol",
     "CacheAdminProtocol",
     "CacheBackendProtocol",
     "CacheHealthCheckerProtocol",
     "CacheKeyBuilderProtocol",
     "CacheProtectionStrategyProtocol",
     "CacheProviderProtocol",
+    "CompareAndSwapCacheBackendProtocol",
 ]

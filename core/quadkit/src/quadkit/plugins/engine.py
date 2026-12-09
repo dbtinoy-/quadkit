@@ -91,7 +91,7 @@ class PluginEngineProvider(Provider):
                 logger.warning(
                     "plugins.engine.register_failed",
                     name=provider.name,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
                 continue
             self.discovered_providers.append(provider)

@@ -233,7 +233,7 @@ class AbstractSaga(ABC, Generic[T]):
                     "saga_step_failed",
                     saga_id=self.get_id(),
                     step=step.name,
-                    error=str(cause),
+                    error_type=type(cause).__name__,
                 )
                 await self._run_compensation()
                 return Err(SagaError(step.name, cause))
@@ -295,7 +295,7 @@ class AbstractSaga(ABC, Generic[T]):
                     "saga_compensation_failed",
                     saga_id=self.get_id(),
                     step=step.name,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
 
         self.state = SagaState.FAILED
@@ -348,7 +348,7 @@ class AbstractSaga(ABC, Generic[T]):
                 "saga_store_persist_failed",
                 saga_id=self.get_id(),
                 state=self.state,
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
 
 

@@ -3,7 +3,7 @@
 # YAML key: ai_llm:
 # Environment variable prefix: QK_AI_LLM__
 #
-# NOTE: When using AIConfig (the optional provider), this config is nested under the `ai:` key:
+# NOTE: When using AIConfig (quadkit-ai), this config is nested under the `ai:` key:
 #   ai:
 #     llm:
 #       ...fields...

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -38,7 +38,7 @@ def build_starlette_app(
 
     # Attach container to state and instance for access in middleware/handlers/tests
     app.state.container = container
-    app.container = container  # type: ignore[attr-defined]
+    cast("Any", app).container = container
 
     logger.info("starlette_app_created", middleware_count=len(middleware))
     return app

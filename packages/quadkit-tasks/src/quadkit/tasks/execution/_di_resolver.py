@@ -180,7 +180,7 @@ async def resolve_handler_dependencies(
                 else:
                     _log.debug("Could not find type hint for %s", param_name)
                     continue
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
                 # Not a debug line: the handler will be called without this
                 # argument and dead-letter with "missing N required positional
                 # arguments" on every tick. The usual cause is the type being
@@ -218,7 +218,13 @@ async def resolve_handler_dependencies(
         )
 
         try:
-            resolved = await container.resolve(annotation)
+            # Handler injection is a framework-internal resolution path: the
+            # worker pool's coroutines are spawned while the owning task
+            # module is booting, so they inherit that module's DI context and
+            # the visibility gate would reject every app service the handler
+            # asks for. Resolve past visibility — an unregistered service still
+            # raises and is reported below.
+            resolved = await container.resolve(annotation, bypass_visibility=True)
             if resolved is not None:
                 resolved_kwargs[param_name] = resolved
                 _log.debug(
@@ -227,7 +233,7 @@ async def resolve_handler_dependencies(
                     param_name,
                     type(resolved).__name__,
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             # A required service the container cannot provide will dead-letter
             # the job; an optional one is a quiet default. Log only static
             # events and the exception category to avoid exposing job context.

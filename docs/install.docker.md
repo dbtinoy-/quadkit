@@ -17,7 +17,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Dependencies first: this layer caches until the pin changes.
-RUN pip install "quadkit[web]==0.0.50" granian
+# This pin targets the source version; verify it is published before building.
+RUN pip install "quadkit[web]==0.0.60" granian
 
 # Application code and config.
 COPY src/ src/

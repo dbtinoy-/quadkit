@@ -1,9 +1,6 @@
 """Unit tests for ContentCheckpointKey, ContentCheckpointEntry, ContentCheckpointStoreProtocol."""
+
 from __future__ import annotations
-
-import hashlib
-
-import pytest
 
 from quadkit.contracts.workflow.content_checkpoint import (
     ContentCheckpointEntry,
@@ -30,7 +27,9 @@ class TestContentCheckpointKey:
             config_hash=b"\x01" * 32,
         )
         s = key.as_str()
-        assert s.startswith("gen-embedding|tenant-abc|")
+        assert s.startswith(
+            "v2|" + b"gen-embedding".hex() + "|s" + b"tenant-abc".hex() + "|"
+        )
         assert len(s) > 50
 
     def test_deterministic(self):
@@ -109,7 +108,8 @@ class TestContentCheckpointKey:
             stage_handler_version="v1",
             config_affecting_output={},
         )
-        assert "_global" in key.as_str()
+        assert "|n|" in key.as_str()
+        assert ContentCheckpointKey.from_str(key.as_str()) == key
 
 
 class TestContentCheckpointEntry:

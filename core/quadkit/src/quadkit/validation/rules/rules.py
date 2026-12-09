@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import re
-from typing import TYPE_CHECKING, Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
 from quadkit.contracts.exceptions.domain import FieldError
 from quadkit.result import Err, Ok, Result
@@ -349,8 +349,8 @@ def validate_range(
     Returns:
         ``Ok(value)`` when in range, ``Err(ValueError)`` otherwise.
     """
-    if min_value is not None and value < min_value:  # type: ignore[operator]
+    if min_value is not None and cast("Any", value) < min_value:
         return Err(ValueError(f"{name} must be at least {min_value}"))
-    if max_value is not None and value > max_value:  # type: ignore[operator]
+    if max_value is not None and cast("Any", value) > max_value:
         return Err(ValueError(f"{name} must be at most {max_value}"))
     return Ok(value)

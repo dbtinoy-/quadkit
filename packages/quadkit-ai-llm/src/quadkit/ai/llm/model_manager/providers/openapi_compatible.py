@@ -6,12 +6,7 @@ Generic provider for OpenAI-compatible APIs like LM Studio, VLLM, Ollama, etc.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
-
-try:
-    import aiohttp
-except ImportError:
-    aiohttp = None  # type: ignore[assignment]
+from typing import Any, cast
 
 from quadkit.ai.llm.model_manager.base import AbstractModelManager
 from quadkit.ai.llm.model_manager.types import ModelLoadResult
@@ -177,7 +172,7 @@ class LMStudioModelManager(OpenAPICompatibleModelManager):
     async def get_loaded_models(self) -> list[str]:
         """Get currently loaded models in LM Studio."""
         client = await self._get_client()
-        response = await client.list_loaded_models()  # type: ignore[attr-defined]
+        response = await cast("Any", client).list_loaded_models()
         return [m.identifier for m in response]
 
 

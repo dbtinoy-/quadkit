@@ -326,7 +326,7 @@ class BackupManager:
                 )
 
             except Exception:  # noqa: BLE001 — one corrupted backup (e.g. zlib.error on a truncated .gz) must not abort the listing
-                logger.exception("Error reading backup %s", backup_file)
+                logger.error("Error reading backup %s", backup_file)
 
         # Sort by creation date
         backups.sort(key=lambda x: x["created_at"], reverse=True)
@@ -422,6 +422,11 @@ class BackupManager:
         """
         _validate_table_name(table_name)
         table = Table(table_name)
+        # batch_size is interpolated into LIMIT (drivers cannot bind it on
+        # every backend); reject non-ints at runtime so a hostile caller
+        # cannot smuggle SQL through a typed-int parameter.
+        if type(batch_size) is not int or batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
         offset = 0
         async with self.connection_pool.get_connection() as conn:
             while True:

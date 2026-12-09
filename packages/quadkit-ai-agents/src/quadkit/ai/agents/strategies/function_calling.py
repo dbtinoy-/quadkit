@@ -22,6 +22,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING, Any, cast
 
+from quadkit.ai.agents.exceptions import BudgetExceededError
 from quadkit.ai.agents.strategies.base import AbstractStrategy
 from quadkit.ai.agents.strategies.function_calling_support import (
     _SYSTEM_SUFFIX,
@@ -30,6 +31,10 @@ from quadkit.ai.agents.strategies.function_calling_support import (
     get_memory_context,
     handle_text_tool,
     parse_tool_args,
+)
+from quadkit.ai.agents.strategies.limits import (
+    positive_int,
+    positive_timeout,
 )
 from quadkit.ai.agents.strategies.parsing import (
     build_chat_messages_from_dict,
@@ -92,12 +97,18 @@ class FunctionCallingStrategy(AbstractStrategy):
             timeout: Per-LLM-call timeout in seconds.
             tool_max_retries: Retry attempts for transient tool errors
                 (``ConnectionError``, ``OSError``).
+        Raises:
+            ValueError: If any limit is out of range (loop bounds and
+                retries must be >= 1; timeouts must be finite and > 0).
         """
-        self.max_iterations = max_iterations
-        self.tool_timeout = tool_timeout
-        self.observation_max_chars = observation_max_chars
-        self.timeout = timeout
-        self.tool_max_retries = tool_max_retries
+
+        self.max_iterations = positive_int("max_iterations", max_iterations)
+        self.tool_timeout = positive_timeout("tool_timeout", tool_timeout)
+        self.observation_max_chars = positive_int(
+            "observation_max_chars", observation_max_chars
+        )
+        self.timeout = positive_timeout("timeout", timeout)
+        self.tool_max_retries = positive_int("tool_max_retries", tool_max_retries)
 
     async def execute(
         self,
@@ -343,6 +354,9 @@ class FunctionCallingStrategy(AbstractStrategy):
         except TimeoutError:
             logger.warning("function_calling_llm_timeout", timeout=self.timeout)
             return None
+        except BudgetExceededError:
+            # A mid-loop governance breach is typed — surface it, never degrade it
+            raise
         except Exception as exc:  # noqa: BLE001 — LLM failures degrade the strategy, never crash it
             logger.warning(
                 "function_calling_llm_error",

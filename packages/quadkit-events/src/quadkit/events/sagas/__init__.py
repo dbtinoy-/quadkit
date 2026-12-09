@@ -9,7 +9,13 @@ from quadkit.events.sagas.base import SagaBase, SagaStep, saga_step
 from quadkit.events.sagas.context import SagaContext, SagaStepResult
 from quadkit.events.sagas.manager import SagaManagerProtocol
 from quadkit.events.sagas.sql import SqlSagaStore
-from quadkit.events.sagas.store import InMemorySagaStore, SagaStore
+from quadkit.events.sagas.store import (
+    InMemorySagaStore,
+    SagaStore,
+    abandon_interrupted,
+    reconcile_sequential_compensation,
+    reconcile_sequential_step_completed,
+)
 from quadkit.events.sagas.types import (
     SagaRecord,
     SagaStatus,
@@ -30,5 +36,8 @@ __all__ = [
     "SagaStepStatus",
     "SagaStore",
     "SqlSagaStore",
+    "abandon_interrupted",
+    "reconcile_sequential_compensation",
+    "reconcile_sequential_step_completed",
     "saga_step",
 ]

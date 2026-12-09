@@ -246,7 +246,7 @@ class RunnableWithRetry:
         for _attempt in range(self.max_retries):
             try:
                 return self.func(input)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — the retry loop keeps the last failure and raises it, so nothing is swallowed
                 last_error = e
         if last_error is not None:
             raise last_error
@@ -259,7 +259,7 @@ class RunnableWithRetry:
                 if asyncio.iscoroutinefunction(self.func):
                     return await self.func(input)
                 return self.func(input)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — the retry loop keeps the last failure and raises it, so nothing is swallowed
                 last_error = e
         if last_error is not None:
             raise last_error

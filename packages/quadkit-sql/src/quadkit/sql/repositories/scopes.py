@@ -75,9 +75,9 @@ class TenantScope(QueryScope):
         ``__scopes__``. A repository over a tenant-owned table that neither
         declares :class:`TenantScope` nor is built with
         ``multi_tenant=True`` has **no** tenant filter and will read/write
-        across tenants. Prefer ``multi_tenant=True`` for tenant-owned
-        repositories — it auto-scopes every query and raises
-        ``TenantScopingError`` (fail-closed) when no ambient tenant is set.
+        across tenants. ``multi_tenant=True`` scopes selected methods, not
+        every operation: for example, key-based writes and upsert do not apply
+        its tenant filter. Do not rely on it alone as an isolation boundary.
     """
 
     def __init__(self, tenant_id: str, column: str = "tenant_id") -> None:

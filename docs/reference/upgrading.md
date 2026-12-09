@@ -14,9 +14,9 @@ tiers, deprecation windows); the compatibility rules live in
    lockfile. Different version numbers are expected; equal numbers alone do
    not prove compatibility. Do not replace unavailable API floors with older
    packages or placeholders.
-3. **Run your test suite before anything else.** Quadkit's own tests pass
-   against the wheels in CI; if yours pass too, the documented surface is
-   behaving identically for your use.
+3. **Run your test suite before anything else.** Consult the exact candidate's
+   wheel and hosted-CI receipts; a checkout or a passing local suite alone does
+   not establish release readiness.
 4. **Sweep deprecation warnings** emitted by your suite; each one names
    the replacement. A deprecated API stays functional for at least one
    full minor series, so you can migrate incrementally.
@@ -24,6 +24,26 @@ tiers, deprecation windows); the compatibility rules live in
    any, fail fast at boot with the offending section named — run one boot
    locally (`quadkit run` or your `main()`) rather than discovering it in
    production.
+
+## Shared wheel namespace ownership
+
+Older distributions may both own `quadkit/py.typed` or
+`quadkit/ai/__init__.py`. Installing or uninstalling one can overwrite or
+remove a file used by another. New candidate wheels assign the root marker to
+`quadkit` and the AI initializer to `quadkit-ai`; AI leaf wheels provide their
+own subpackages and type markers without owning the shared files. The AI root
+API, such as `quadkit.ai.AIModule`, requires `quadkit-ai`; leaf-only installs
+expose their leaf namespace but not that root API.
+
+For cutover, **create a fresh environment**, install a mutually compatible,
+published set of new wheels, verify the installed module paths and required
+imports, then deploy the tested environment. Do not mix old overlapping wheels
+with new wheels or assume an in-place upgrade/uninstall preserves shared files;
+rebuild rather than reusing an environment that has held old distributions.
+Check release notes and index availability first: source candidate versions do
+not prove publication. The wheel ownership check compares archive paths and
+normalized library destinations; it does not prove all installer, platform,
+generated-entrypoint, or dependency interactions safe.
 
 ## Major version upgrade
 
@@ -39,10 +59,11 @@ same as above, plus:
 
 ## Staying current by construction
 
-Every public release is reproducibly verified (wheel build, clean-env
-install, module import walk, full public test suite, docs accuracy gates,
-starter templates from the exported tree). CLI environment checks and
-assisted upgrades are [roadmap candidates](../governance/roadmap.md) —
+Release requirements include wheel build, clean-env install, module import
+walk, public tests, docs accuracy gates, and starter templates from the exported
+tree. Consult dated receipts rather than assuming a candidate has passed them.
+CLI environment checks and assisted upgrades are
+[roadmap candidates](../governance/roadmap.md) —
 until they land, the five steps above are the supported path. Whether a
 configuration is supported can also be verified against the
 [secure configuration](../security/secure-configuration.md) checklist

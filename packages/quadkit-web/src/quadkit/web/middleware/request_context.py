@@ -53,7 +53,12 @@ class RequestContextMiddleware:
             return str(tenant_id)
 
         tenant_header = get_header(scope, self.tenant_header_name)
-        return tenant_header.decode() if tenant_header else None
+        if tenant_header:
+            try:
+                return tenant_header.decode("utf-8")
+            except UnicodeDecodeError:
+                return None
+        return None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -62,7 +67,10 @@ class RequestContextMiddleware:
 
         state = scope.setdefault("state", {})
 
-        request_id = state.get("request_id")
+        state_id = state.get("request_id")
+        request_id = sanitize_request_id(
+            state_id if isinstance(state_id, str) else None
+        )
         if not request_id:
             inbound = get_header(scope, self.header_name)
             # H-01: inbound ids are client-controlled — accept only short
@@ -76,6 +84,8 @@ class RequestContextMiddleware:
             request_id = (
                 f"req_{self._ids.generate() if self._ids else uuid.uuid4().hex[:12]}"
             )
+            if sanitize_request_id(request_id) is None:
+                raise ValueError("Request ID generator returned an invalid identifier")
 
         method = scope.get("method")
         path = scope.get("path")
@@ -93,11 +103,15 @@ class RequestContextMiddleware:
 
         traceparent = get_header(scope, b"traceparent")
         if traceparent:
-            load_trace_to_context(ctx, traceparent.decode())
+            load_trace_to_context(ctx, traceparent.decode("ascii", "replace"))
 
         async def send_wrapper(message: Any) -> None:
             if message["type"] == "http.response.start":
-                msg_headers = list(message.get("headers", []))
+                msg_headers = [
+                    (name, value)
+                    for name, value in message.get("headers", [])
+                    if name.lower() != self.header_name
+                ]
                 msg_headers.append((self.header_name, request_id.encode()))
                 # Tracing propagation is two-way: the inbound ``traceparent``
                 # was loaded into the request context (and the context minted a
@@ -106,6 +120,11 @@ class RequestContextMiddleware:
                 # utility that renders the header had no caller at all.
                 traceparent = inject_traceparent()
                 if traceparent:
+                    msg_headers = [
+                        (name, value)
+                        for name, value in msg_headers
+                        if name.lower() != b"traceparent"
+                    ]
                     msg_headers.append((b"traceparent", traceparent.encode()))
                 message["headers"] = msg_headers
             await send(message)

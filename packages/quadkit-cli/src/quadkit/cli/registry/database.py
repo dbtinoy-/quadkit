@@ -118,7 +118,7 @@ class DatabaseConnection:
         if config_path and config_path.exists():
             import yaml
 
-            with open(config_path) as f:
+            with open(config_path, encoding="utf-8") as f:
                 config: dict[str, Any] = yaml.safe_load(f) or {}
 
             database_cfg = config.get("database")

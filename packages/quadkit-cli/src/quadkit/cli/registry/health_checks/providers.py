@@ -38,7 +38,7 @@ class ProviderPackagesCheck(HealthCheck):
         try:
             import yaml
 
-            with open(config_path) as f:
+            with open(config_path, encoding="utf-8") as f:
                 config: dict[str, Any] = yaml.safe_load(f) or {}
         except Exception as exc:  # noqa: BLE001 — provider check failures are failed results
             return CheckResult(

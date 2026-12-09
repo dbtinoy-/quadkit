@@ -33,6 +33,7 @@ class FakePool:
 @pytest.mark.asyncio
 async def test_scoped_context_cleanup_logs_and_swallows_exception():
     from unittest.mock import patch
+
     provider = DatabaseService(url="sqlite:///:memory:")
     await provider.boot()
     provider.connection_pool = FakePool()
@@ -43,6 +44,6 @@ async def test_scoped_context_cleanup_logs_and_swallows_exception():
             assert conn is not None
 
         # After exiting scope, ensure it was logged
-        mock_logger.exception.assert_called()
-        args, _ = mock_logger.exception.call_args
+        mock_logger.error.assert_called()
+        args, _ = mock_logger.error.call_args
         assert "Error exiting connection context manager" in args[0]

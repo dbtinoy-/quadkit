@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 # Re-export extracted modules so existing importers keep working.
 from quadkit.events.stores._snapshots import (
@@ -157,7 +157,7 @@ class AbstractEventStore(ABC, EventStoreProtocol, EventStreamMixin):
         Returns:
             Current version (0 if stream doesn't exist)
         """
-        events = await self.load(stream_id)  # type: ignore[attr-defined]
+        events = await cast("Any", self).load(stream_id)
         return len(events)
 
     async def stream_exists(self, stream_id: str) -> bool:
@@ -355,7 +355,7 @@ class AbstractCheckpointStore(ABC):
 
     @abstractmethod
     async def release_lock(self, name: str, owner: str) -> None:
-        """Release a distributed lock."""
+        """Release an owner-matched lock, raising when release cannot be confirmed."""
 
 
 class AbstractEventStoreFactory(ABC):

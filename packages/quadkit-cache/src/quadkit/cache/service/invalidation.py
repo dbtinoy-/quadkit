@@ -7,7 +7,7 @@ invalidation to :class:`CacheService`.
 from __future__ import annotations
 
 from collections import OrderedDict
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.logging import get_logger
 
@@ -34,6 +34,19 @@ class InvalidationMixin:
     _tag_index: OrderedDict[str, set[str]]
     _max_tags: int
 
+    if TYPE_CHECKING:
+
+        async def set(
+            self,
+            key: str,
+            value: Any,
+            ttl: int | None = None,
+            backend: str | None = None,
+        ) -> bool: ...
+        async def delete_many(
+            self, keys: list[str], backend: str | None = None
+        ) -> bool: ...
+
     async def set_with_tags(
         self,
         key: str,
@@ -57,7 +70,7 @@ class InvalidationMixin:
         Returns:
             ``True`` if the value was stored successfully, ``False`` otherwise.
         """
-        success = await self.set(key, value, ttl=ttl, backend=backend)  # type: ignore[attr-defined]
+        success = await self.set(key, value, ttl=ttl, backend=backend)
         if success:
             for tag in tags:
                 if tag not in self._tag_index:
@@ -89,7 +102,7 @@ class InvalidationMixin:
         if not keys:
             return 0
         try:
-            await self.delete_many(keys, backend=backend)  # type: ignore[attr-defined]
+            await self.delete_many(keys, backend=backend)
         except _BACKEND_ERRORS as e:
             logger.warning("invalidate_by_tag failed for tag '%s': %s", tag, e)
             return 0

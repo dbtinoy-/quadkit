@@ -1,10 +1,12 @@
+from __future__ import annotations
+
 """CLI integration utilities for quadkit-sql.
 
 Provides a single, stable factory entry-point for the Quadkit CLI so that
 CLI tools do not need to couple to internal class names inside ``quadkit-sql``.
 """
 
-from __future__ import annotations
+from typing import Any, cast
 
 from quadkit.sql.migrations.manager import SimpleMigrationManager
 from quadkit.sql.providers import DatabaseService
@@ -33,7 +35,7 @@ def create_cli_migration_manager(
     """
     provider = DatabaseService(config=db_url)
     manager = SimpleMigrationManager(
-        provider=provider,  # type: ignore[arg-type]
+        provider=cast("Any", provider),
         migrations_dir=migrations_dir,
     )
     provider.migration_manager = manager

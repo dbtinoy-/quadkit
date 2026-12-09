@@ -74,7 +74,7 @@ class GitVersionSource(VersionSource):
             if result.returncode == 0:
                 return result.stdout.strip()
         except Exception as exc:  # noqa: BLE001 — version check failures are logged, never raised
-            logger.debug("version_check_failed", error=str(exc))
+            logger.debug("version_check_failed", error_type=type(exc).__name__)
         return None
 
 

@@ -1,9 +1,9 @@
 # Observability
 
 What a stock Quadkit service emits, where it goes, and what to do when a
-deploy misbehaves. Everything below works with only the 18 public
-distributions installed — no vendor lock-in, every surface is structured
-data you can route anywhere.
+deploy misbehaves. These capabilities are part of the intended public-use
+packages; check the relevant optional dependencies and deployment configuration
+for each integration.
 
 ## Structured logging
 

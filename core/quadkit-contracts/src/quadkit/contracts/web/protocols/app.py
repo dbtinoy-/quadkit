@@ -122,7 +122,7 @@ class CRUDServiceProtocol(Protocol[T]):
 
 
 @runtime_checkable
-class ConnectionManagerProtocol(Protocol[C]):  # type: ignore[misc]
+class ConnectionManagerProtocol(Protocol[C]):  # type: ignore[misc]  # shape mypy cannot express for this construct
     """Protocol for connection managers that track and broadcast to clients.
 
     Both WebSocket and SSE handlers manage connections; this protocol

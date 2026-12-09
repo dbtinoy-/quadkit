@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from quadkit.result import Ok
+import pytest
+
+from quadkit.result import Err, Ok
 
 
 class TestOutboxPublisher:
-
     @pytest.fixture
     def mock_store(self) -> MagicMock:
         store = MagicMock()
@@ -28,9 +28,15 @@ class TestOutboxPublisher:
     ) -> None:
         from quadkit.sql.outbox.publisher import OutboxPublisher
 
-        mock_store.fetch_pending = AsyncMock(return_value=[
-            {"id": "1", "payload": '{"order_id": "o1"}', "event_type": "OrderPlaced"}
-        ])
+        mock_store.fetch_pending = AsyncMock(
+            return_value=[
+                {
+                    "id": "1",
+                    "payload": '{"order_id": "o1"}',
+                    "event_type": "OrderPlaced",
+                }
+            ]
+        )
         publisher = OutboxPublisher(store=mock_store, event_bus=mock_event_bus)
         count = await publisher._process_batch()
         assert count == 1
@@ -43,10 +49,18 @@ class TestOutboxPublisher:
     ) -> None:
         from quadkit.sql.outbox.publisher import OutboxPublisher
 
-        mock_store.fetch_pending = AsyncMock(return_value=[
-            {"id": "2", "payload": '{"order_id": "o2"}', "event_type": "OrderPlaced"}
-        ])
-        mock_event_bus.publish_raw = AsyncMock(side_effect=RuntimeError("bus down"))
+        mock_store.fetch_pending = AsyncMock(
+            return_value=[
+                {
+                    "id": "2",
+                    "payload": '{"order_id": "o2"}',
+                    "event_type": "OrderPlaced",
+                }
+            ]
+        )
+        mock_event_bus.publish_raw = AsyncMock(
+            return_value=Err(RuntimeError("bus down"))
+        )
         publisher = OutboxPublisher(store=mock_store, event_bus=mock_event_bus)
         await publisher._process_batch()
         mock_store.mark_failed.assert_awaited_once()

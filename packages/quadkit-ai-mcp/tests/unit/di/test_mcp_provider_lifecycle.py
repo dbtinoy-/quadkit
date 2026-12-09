@@ -27,6 +27,9 @@ class _ContainerStub:
     def singleton(self, service_type: type, instance: object) -> None:
         self.bindings[service_type] = instance
 
+    def bind(self, service_type: type, instance: object) -> None:
+        self.bindings[service_type] = instance
+
     async def resolve(self, service_type: type) -> object:
         return self.bindings[service_type]
 

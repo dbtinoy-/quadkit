@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import model_serializer
+from pydantic import ConfigDict, Field, model_serializer
 
 from quadkit.domain import DomainModel
 from quadkit.validation import ConfigDict, Field
@@ -61,7 +61,6 @@ class ModelPricing(DomainModel):
     ) -> dict[str, Any]:
         """Custom serializer to handle datetime objects."""
         data = handler(self)
-        # Convert datetime objects to ISO format strings
         if isinstance(data.get("last_updated"), datetime):
             data["last_updated"] = data["last_updated"].isoformat()
         return data

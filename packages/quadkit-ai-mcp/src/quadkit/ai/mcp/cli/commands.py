@@ -7,7 +7,7 @@ import asyncio
 import importlib
 from pathlib import Path
 import sys
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -36,7 +36,12 @@ def _detect_factory_attr(file_path: str) -> str | None:
     try:
         source = Path(file_path).read_text()
         tree = ast.parse(source)
-    except Exception:  # noqa: BLE001 — a bad config file is treated as absent
+    except (
+        OSError,
+        SyntaxError,
+        ValueError,
+        TypeError,
+    ):  # bad config file treated as absent
         return None
 
     top_level: set[str] = set()
@@ -133,7 +138,7 @@ def _load_app(entry_point: str) -> object:
     return factory_or_app() if callable(factory_or_app) else factory_or_app
 
 
-async def _serve_stdio(mcp_server: object) -> None:
+async def _serve_stdio(mcp_server: Any) -> None:
     """Run the MCP JSON-RPC server loop on stdin / stdout.
 
     Reads newline-delimited JSON-RPC messages from stdin, processes each
@@ -161,7 +166,7 @@ async def _serve_stdio(mcp_server: object) -> None:
                 message = json.loads(stripped)
             except json.JSONDecodeError:
                 continue
-            response = await mcp_server.handle_message(message)  # type: ignore[attr-defined]
+            response = await mcp_server.handle_message(message)
             if response is not None:
                 # dumps() returns bytes — print would emit the b'...' repr
                 # and corrupt the JSON-RPC stream on stdout.
@@ -170,7 +175,7 @@ async def _serve_stdio(mcp_server: object) -> None:
         transport.close()
 
 
-async def _serve_sse(mcp_server: object, host: str, port: int) -> None:
+async def _serve_sse(mcp_server: Any, host: str, port: int) -> None:
     """Run a minimal HTTP server exposing MCP JSON-RPC over POST /mcp.
 
     Implements a bare-asyncio HTTP server — no third-party web framework
@@ -216,7 +221,7 @@ def _is_loopback_origin(origin: str) -> bool:
 async def _handle_http_connection(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
-    mcp_server: object,
+    mcp_server: Any,
 ) -> None:
     """Serve one HTTP request/response exchange for the SSE transport."""
     try:
@@ -264,7 +269,7 @@ async def _handle_http_connection(
         if method == "POST" and body:
             try:
                 message = json.loads(body)
-                response = await mcp_server.handle_message(message)  # type: ignore[attr-defined]
+                response = await mcp_server.handle_message(message)
                 if response is not None:
                     response_body = json.dumps(response)
                     writer.write(
@@ -511,12 +516,12 @@ def serve(
         async def _run() -> None:
             from quadkit.app.runner import start_application, stop_application
 
-            quadkit_app = _load_app(entry_point)
-            await start_application(quadkit_app)  # type: ignore[arg-type]
+            quadkit_app: Any = _load_app(entry_point)
+            await start_application(quadkit_app)
             if transport == "stdio":
                 _route_logs_to_stderr()
             try:
-                mcp_server = quadkit_app.container.resolve(  # type: ignore[attr-defined]
+                mcp_server = quadkit_app.container.resolve(
                     "quadkit.ai.mcp.server.core.MCPServer"
                 )
 
@@ -532,11 +537,11 @@ def serve(
                     typer.echo(f"POST JSON-RPC requests to http://{host}:{port}/mcp")
                     await _serve_sse(mcp_server, host, port)
             finally:
-                await stop_application(quadkit_app)  # type: ignore[arg-type]
+                await stop_application(quadkit_app)
 
         asyncio.run(_run())
     except typer.Exit:
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
         typer.echo(f"Error ({type(exc).__name__})", err=True)
         raise typer.Exit(1) from None

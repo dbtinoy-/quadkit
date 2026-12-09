@@ -20,6 +20,10 @@ from quadkit.contracts.web.security_metadata import (
     HttpBearerDocumentation,
 )
 from quadkit.logging import get_logger
+from quadkit.web.docs.openapi_nullable import (
+    convert_pydantic_null_branches,
+    convert_pydantic_scalar_literal_consts,
+)
 from quadkit.web.docs.security import (
     documented_guard_rejections,
     merge_documented_response,
@@ -58,6 +62,10 @@ class OpenAPIGenerator:
     supports_explicit_operation_v1 = True
     supports_result_error_docs_v1 = True
     supports_response_schema_model_v1 = True
+    # Bare Pydantic null-only branches are valid nullable OpenAPI 3.0 schemas.
+    supports_pydantic_null_branch_oas30_v1 = True
+    # Matching non-null scalar const nodes become singleton enums in model schemas.
+    supports_pydantic_scalar_literal_oas30_v1 = True
 
     def __init__(
         self,
@@ -170,7 +178,12 @@ class OpenAPIGenerator:
             ],
             ref_template="#/components/schemas/{model}",
         )
-        definitions = document.get("$defs", {})
+        definitions = {
+            name: convert_pydantic_scalar_literal_consts(
+                convert_pydantic_null_branches(schema)
+            )
+            for name, schema in document.get("$defs", {}).items()
+        }
         existing = self.components["schemas"]
         for name, schema in definitions.items():
             if name in existing and existing[name] != schema:

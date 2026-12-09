@@ -47,9 +47,7 @@ from quadkit.sql.constants import __version__ as __version__
 if TYPE_CHECKING:
     from quadkit.contracts.audit import AuditEntry
     from quadkit.contracts.core import HealthStatus
-    from quadkit.contracts.core.lifecycle import (  # type: ignore[attr-defined]
-        HealthCheckResult,
-    )
+    from quadkit.contracts.core.health import HealthCheckResult
     from quadkit.contracts.data import (
         ConnectionPoolProtocol,
         DatabaseProviderProtocol,
@@ -60,6 +58,7 @@ if TYPE_CHECKING:
         QueryResult,
         UpdateResult,
     )
+    from quadkit.contracts.data.repository import RepositoryProtocol
     from quadkit.contracts.data.sql.sql import (
         InvalidIdentifierError,
         RawSQL,
@@ -106,9 +105,6 @@ if TYPE_CHECKING:
     )
     from quadkit.sql.query import AsyncQueryBuilder, Operator
     from quadkit.sql.repositories import F, Filter, field
-    from quadkit.sql.repositories.base import (  # type: ignore[attr-defined]
-        RepositoryProtocol,
-    )
     from quadkit.sql.repositories.generic_repository import GenericRepository
     from quadkit.sql.resilience import DatabaseResilienceHandler
     from quadkit.sql.row_level_security import (

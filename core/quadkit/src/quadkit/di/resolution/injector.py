@@ -127,7 +127,6 @@ class DependencyInjector:
                         param_name=param_name,
                         param_type=str(param_type),
                         error_type=type(err).__name__,
-                        error=str(err),
                     )
                     raise UnresolvableDependencyError(
                         dependency=str(param_type)

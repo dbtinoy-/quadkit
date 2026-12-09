@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-notification"
-version = "0.0.50"
+version = "0.0.60"
 description = "SMS, push, and email notification delivery with Named DI multi-backend support for the Quadkit Framework"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,16 +23,17 @@ classifiers = [
     "Framework :: AsyncIO",
     "Typing :: Typed",
 ]
-authors = [{ name = "Quadkit Framework Team", email = "team@quadkit.dev" }]
-maintainers = [{ name = "Quadkit Framework Team", email = "team@quadkit.dev" }]
+authors = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
+maintainers = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
+# Base install: inbox, dispatcher, durable outbox, console/SMTP mailers. Every
+# network transport, HTTP surface and CLI lives behind an extra below.
 dependencies = [
-    "quadkit-contracts>=0.0.50",
-    "quadkit>=0.0.50",
-    "aiofiles>=23.0",
-    "aiohttp>=3.9",
-    "pywebpush>=2.3.0",
-    "starlette>=0.28.0",
-    "typer>=0.9.0",
+    "quadkit-contracts>=0.0.60",
+    "quadkit>=0.0.60",
 ]
 
 [project.urls]
@@ -43,35 +44,50 @@ Issues = "https://github.com/dbtinoy-/quadkit/issues"
 Changelog = "https://github.com/dbtinoy-/quadkit/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-sendgrid = ["sendgrid>=6.0"]
-twilio = ["twilio>=8.0"]
+# The raw-HTTP providers speak their APIs over aiohttp directly; the
+# historical sendgrid/twilio SDK pins were removed because no backend
+# ever imported those SDKs.
+sendgrid = ["aiohttp>=3.9"]
+twilio = ["aiohttp>=3.9"]
+fcm = ["aiohttp>=3.9"]
 apns = ["httpx[http2]>=0.27.0", "PyJWT>=2.8.0", "cryptography>=42.0.0"]
+# pywebpush>=2.3.0 preserves the floor the base install already enforced
+# (py-vapid/cryptography are direct imports of the web-push backend).
 web-push = [
-    "pywebpush>=1.14.0",
+    "pywebpush>=2.3.0",
+    "py-vapid>=1.9.0",
+    "cryptography>=42.0.0",
 ]
 slack = ["httpx>=0.27.0", "slack-sdk>=3.0"]
-whatsapp = ["httpx>=0.27.0"]
+whatsapp = ["httpx>=0.27.0", "aiohttp>=3.9"]
+http = ["starlette>=0.28.0"]
+cli = ["typer>=0.9.0"]
+all = [
+    "quadkit-notification[apns,cli,fcm,http,sendgrid,slack,twilio,web-push,whatsapp]",
+]
 test = [
-    "quadkit-auth>=0.0.50",
-    "quadkit-sql>=0.0.50",
-    "quadkit-testing>=0.0.2",
+    "quadkit-auth>=0.0.60",
+    "quadkit-sql>=0.0.60",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
     "pytest-mock>=3.10.0",
+    "quadkit-notification[all]",
 ]
 dev = ["ruff>=0.16.4", "mypy>=1.0.0"]
 
 [dependency-groups]
 dev = ["ruff>=0.16.4", "mypy>=1.0.0"]
 test = [
-    "quadkit-auth>=0.0.50",
-    "quadkit-sql>=0.0.50",
-    "quadkit-testing>=0.0.2",
+    "quadkit-auth>=0.0.60",
+    "quadkit-sql>=0.0.60",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
     "pytest-mock>=3.10.0",
+    "quadkit-notification[all]",
 ]
 
 [project.entry-points."quadkit.providers"]
@@ -82,6 +98,8 @@ inbox = "quadkit.notification.di.inbox_provider:InboxProvider"
 notification = "quadkit.notification.cli.contributor:NotificationCliContributor"
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed"]
 packages = ["src/quadkit"]
 
 [tool.uv.sources]
@@ -110,6 +128,7 @@ strict = true
 show_error_codes = true
 overrides = [
     { module = "tests.*", ignore_errors = true },
+    { module = ["httpx", "httpx.*", "jwt", "jwt.*"], ignore_missing_imports = true },
 ]
 
 [tool.ruff]

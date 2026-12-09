@@ -136,6 +136,9 @@ def _rate_limit_429_response(exc: Exception) -> JSONResponse:
 
     details = getattr(exc, "details", {}) or {}
     retry_after = details.get("retry_after")
+    # RateLimitError's message is addressed to the caller by design — it is
+    # how a client learns it exceeded its quota and what to retry with.
+    # response-disclosure: RateLimitError message is caller-facing
     return JSONResponse(
         {"error": "rate_limit_exceeded", "message": str(exc)},
         status_code=429,

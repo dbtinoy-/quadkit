@@ -108,6 +108,23 @@ class AuthorizerProtocol(Protocol):
         self, user: Any, resource: str, action: str, record: Any | None = None
     ) -> bool: ...
 
+    def get_role_permissions(self, role: str) -> set[str]:
+        """Return every permission granted to *role*, including inherited ones.
+
+        Admin builds a user's effective permission set from their role names,
+        so this belongs on the protocol rather than being reached through a
+        cast. Roles that do not exist yield an empty set rather than raising:
+        a stale role assignment must not make a user's whole permission set
+        unavailable.
+
+        Args:
+            role: Role name to expand.
+
+        Returns:
+            The flattened permission set for *role*.
+        """
+        ...
+
     def set_roles(self, roles: dict[str, Any]) -> None: ...
 
     def register_role(self, name: str, role: Any) -> None: ...

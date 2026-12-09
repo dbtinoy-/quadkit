@@ -361,7 +361,7 @@ class GroqClient(AbstractLLMClient):
                                 error_type=safe_error_type(e),
                             )
                             continue
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("Groq streaming failed") from None
 
     def _handle_error_as_result(self, error: Exception) -> Result[Any, LLMError]:

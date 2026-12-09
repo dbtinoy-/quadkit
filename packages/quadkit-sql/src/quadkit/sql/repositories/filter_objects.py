@@ -139,11 +139,11 @@ class F:
     def __init__(self, reference: Any) -> None:
         self.field_name = _resolve_field_name(reference)
 
-    def __eq__(self, value: object) -> Filter:  # type: ignore[override]
+    def __eq__(self, value: object) -> Filter:  # type: ignore[override]  # DSL: returns Filter for query composition, not bool
         """Create an equality filter."""
         return self._predicate("eq", value)
 
-    def __ne__(self, value: object) -> Filter:  # type: ignore[override]
+    def __ne__(self, value: object) -> Filter:  # type: ignore[override]  # DSL: returns Filter for query composition, not bool
         """Create an inequality filter."""
         return self._predicate("ne", value)
 

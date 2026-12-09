@@ -67,7 +67,11 @@ class _InnerRepo:
 @pytest.fixture
 def parts() -> tuple[_InnerRepo, _FakeCache, CachedRepository]:
     inner, cache = _InnerRepo(), _FakeCache()
-    return inner, cache, CachedRepository(inner, cache, prefix="users")
+    return (
+        inner,
+        cache,
+        CachedRepository(inner, cache, prefix="users", allow_unscoped=True),
+    )
 
 
 class TestReadThrough:
@@ -93,7 +97,7 @@ class TestReadThrough:
 
     @pytest.mark.asyncio
     async def test_find_many_caches_per_query(self, parts: Any) -> None:
-        inner, cache, repo = parts
+        inner, _cache, repo = parts
         await repo.find_many(status="active")
         await repo.find_many(status="active")
         await repo.find_many(status="other")
@@ -102,7 +106,7 @@ class TestReadThrough:
 
     @pytest.mark.asyncio
     async def test_count_cached(self, parts: Any) -> None:
-        inner, cache, repo = parts
+        inner, _cache, repo = parts
         assert await repo.count(status="active") == 1
         assert await repo.count(status="active") == 1
         assert inner.calls.count(("count", {"status": "active"})) == 1
@@ -111,7 +115,7 @@ class TestReadThrough:
 class TestWriteInvalidation:
     @pytest.mark.asyncio
     async def test_create_invalidates_reads(self, parts: Any) -> None:
-        inner, cache, repo = parts
+        inner, _cache, repo = parts
         await repo.find_by_id("1")  # cached under version N
         await repo.create({"id": "2"})
         # Version bumped: the old cache key no longer resolves.
@@ -130,7 +134,7 @@ class TestWriteInvalidation:
 
     @pytest.mark.asyncio
     async def test_update_entity_without_id_still_invalidates(self, parts: Any) -> None:
-        inner, cache, repo = parts
+        inner, _cache, repo = parts
         await repo.find_by_id("1")
         await repo.update({"name": "no-id"})
         await repo.find_by_id("1")
@@ -149,14 +153,14 @@ class TestWriteInvalidation:
 class TestProxying:
     @pytest.mark.asyncio
     async def test_unknown_methods_proxy_to_inner(self, parts: Any) -> None:
-        inner, cache, repo = parts
+        _inner, _cache, repo = parts
         assert repo.custom_thing() == "proxied"
 
 
 class TestHashing:
     @pytest.mark.asyncio
     async def test_version_key_defaults_to_one_and_persists(self, parts: Any) -> None:
-        inner, cache, repo = parts
+        _inner, cache, repo = parts
         assert repo._prefix == "users"
         assert await repo._get_version() == 1
         assert cache.store["users:__version__"] == 1
@@ -176,3 +180,32 @@ class TestHashing:
         hasher.digest.return_value = "0123456789abcdef"
         assert _hash_kwargs({"a": 1}, hasher=hasher) == "0123456789ab"
         hasher.digest.assert_called_once()
+
+
+class TestScopeSafety:
+    def test_rejects_unscoped_by_default(self) -> None:
+        inner, cache = _InnerRepo(), _FakeCache()
+        with pytest.raises(ValueError, match="allow_unscoped=True"):
+            CachedRepository(inner, cache, prefix="users")
+
+    @pytest.mark.asyncio
+    async def test_scope_key_isolates_cache_entries(self) -> None:
+        inner, cache = _InnerRepo(), _FakeCache()
+        scope = {"owner": "alice"}
+        repo = CachedRepository(
+            inner, cache, prefix="users", scope_key=lambda: scope["owner"]
+        )
+
+        await repo.find_by_id("1")
+        assert inner.calls.count(("find_by_id", "1")) == 1
+
+        scope["owner"] = "bob"
+        await repo.find_by_id("1")
+        assert inner.calls.count(("find_by_id", "1")) == 2
+
+    @pytest.mark.asyncio
+    async def test_scope_key_none_is_rejected(self) -> None:
+        inner, cache = _InnerRepo(), _FakeCache()
+        repo = CachedRepository(inner, cache, prefix="users", scope_key=lambda: None)
+        with pytest.raises(ValueError, match="explicit scope identity"):
+            await repo.find_by_id("1")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import time
 from typing import TYPE_CHECKING
@@ -43,7 +44,7 @@ class DatabaseStatePersistence(StatePersistenceProtocol):
         provider: DatabaseProviderProtocol,
         table_name: str = "workflow_state_transitions",
     ) -> None:
-        if not _TABLE_NAME_RE.match(table_name):
+        if not _TABLE_NAME_RE.fullmatch(table_name):
             raise ValueError("Invalid table name.")
         self._provider = provider
         self._table_name = table_name
@@ -86,7 +87,7 @@ class DatabaseStatePersistence(StatePersistenceProtocol):
             next_version = current_version + 1
             now_ts = time.time()
             try:
-                await self._provider.execute_insert(
+                inserted = await self._provider.execute_insert(
                     self._table_name,
                     {
                         "machine_id": machine_id,
@@ -97,7 +98,7 @@ class DatabaseStatePersistence(StatePersistenceProtocol):
                         "transitioned_at": now_ts,
                     },
                 )
-            except Exception as exc:  # driver-specific violation types vary
+            except Exception as exc:  # driver-specific violation types vary  # noqa: BLE001 — driver violation types vary; re-raised unless it is the duplicate-writer key
                 # A concurrent writer can pass the pre-check and win the
                 # insert first; the PK(machine_id, version) collision means
                 # the same conflict.  Translate driver-specific uniqueness
@@ -112,6 +113,12 @@ class DatabaseStatePersistence(StatePersistenceProtocol):
                     actual_version=actual_version,
                 ) from exc
 
+            if (
+                getattr(inserted, "success", None) is not True
+                or type(getattr(inserted, "affected_rows", None)) is not int
+                or inserted.affected_rows != 1
+            ):
+                raise RuntimeError("State transition insert failed; outcome unknown")
             logger.debug(
                 "state_persistence.transition_appended",
                 version=next_version,
@@ -131,16 +138,37 @@ class DatabaseStatePersistence(StatePersistenceProtocol):
             [machine_id],
         )
 
+        if getattr(result, "success", None) is not True or not isinstance(
+            getattr(result, "rows", None), list
+        ):
+            raise RuntimeError("State transition read failed")
         records: list[StateTransitionRecord] = []
         for row in result.rows:
+            if not isinstance(row, dict):
+                raise RuntimeError("Invalid state transition record")  # noqa: TRY004 — corrupt persisted record
+            version = row.get("version")
+            timestamp = row.get("transitioned_at")
+            if (
+                row.get("machine_id") != machine_id
+                or type(version) is not int
+                or version < 1
+                or any(
+                    not isinstance(row.get(field), str)
+                    for field in ("from_state", "event", "to_state")
+                )
+                or isinstance(timestamp, bool)
+                or not isinstance(timestamp, (int, float))
+                or not math.isfinite(timestamp)
+            ):
+                raise RuntimeError("Invalid state transition record")  # noqa: TRY004 — corrupt persisted record
             records.append(
                 StateTransitionRecord(
-                    machine_id=str(row["machine_id"]),
-                    version=int(row["version"]),
-                    from_state=str(row["from_state"]),
-                    event=str(row["event"]),
-                    to_state=str(row["to_state"]),
-                    transitioned_at=float(row.get("transitioned_at", 0.0)),
+                    machine_id=machine_id,
+                    version=version,
+                    from_state=row["from_state"],
+                    event=row["event"],
+                    to_state=row["to_state"],
+                    transitioned_at=float(timestamp),
                 )
             )
         return records
@@ -156,9 +184,16 @@ class DatabaseStatePersistence(StatePersistenceProtocol):
             ),
             [machine_id],
         )
-        if not result.rows:
-            return 0
-        return int(result.rows[0].get("version", 0) or 0)
+        if getattr(result, "success", None) is not True or not isinstance(
+            getattr(result, "rows", None), list
+        ):
+            raise RuntimeError("State version read failed")
+        if len(result.rows) != 1 or not isinstance(result.rows[0], dict):
+            raise RuntimeError("Invalid state version response")
+        version = result.rows[0].get("version")
+        if type(version) is not int or version < 0:
+            raise RuntimeError("Invalid state version response")
+        return version
 
     async def _ensure_schema(self) -> None:
         """Create persistence table when it does not exist."""
@@ -167,20 +202,21 @@ class DatabaseStatePersistence(StatePersistenceProtocol):
         async with self._schema_lock:
             # Re-check under the lock: another coroutine may have completed
             # the DDL between the first check and the lock acquisition.
-            if self._schema_ready:
-                return  # type: ignore[unreachable]
-            await self._provider.execute(
-                f"CREATE TABLE IF NOT EXISTS {self._table_name} ("
-                "machine_id TEXT NOT NULL,"
-                "version INTEGER NOT NULL,"
-                "from_state TEXT NOT NULL,"
-                "event TEXT NOT NULL,"
-                "to_state TEXT NOT NULL,"
-                "transitioned_at DOUBLE PRECISION NOT NULL,"
-                "PRIMARY KEY(machine_id, version)"
-                ")"
-            )
-            self._schema_ready = True
+            if not self._schema_ready:
+                result = await self._provider.execute(
+                    f"CREATE TABLE IF NOT EXISTS {self._table_name} ("
+                    "machine_id TEXT NOT NULL,"
+                    "version INTEGER NOT NULL,"
+                    "from_state TEXT NOT NULL,"
+                    "event TEXT NOT NULL,"
+                    "to_state TEXT NOT NULL,"
+                    "transitioned_at DOUBLE PRECISION NOT NULL,"
+                    "PRIMARY KEY(machine_id, version)"
+                    ")"
+                )
+                if getattr(result, "success", None) is not True:
+                    raise RuntimeError("State transition schema initialization failed")
+                self._schema_ready = True
 
 
 def _is_unique_violation(exc: BaseException) -> bool:

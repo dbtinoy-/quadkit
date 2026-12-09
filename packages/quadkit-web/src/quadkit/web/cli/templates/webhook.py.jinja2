@@ -211,12 +211,12 @@ class {{ webhook_name }}Webhook:
                 "status": "error",
                 "message": f"Invalid JSON: {exc}",
             }
-{% endif %}        except Exception{% if not use_case %} as exc{% endif %}:
+{% endif %}        except Exception:
             logger.exception("Error handling webhook")
             return {
                 "status": "error",
                 "message": {% if use_case %}"Webhook command failed",
-                "status_code": 500,{% else %}str(exc),{% endif %}
+                "status_code": 500,{% else %}"Webhook handling failed",{% endif %}
             }
 
     def _verify_signature(self, payload: bytes, signature: str) -> bool:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.ai.llm.exceptions import LLMQuotaExceededError, LLMRateLimitError
 from quadkit.ai.llm.routing.types import InferenceResult
@@ -103,14 +103,25 @@ async def _attempt_provider(
     if result.is_err():
         raise result.unwrap_err()
     completion = result.unwrap()
+
+    # An empty/whitespace completion is not a usable answer — free vision
+    # endpoints routinely return HTTP 200 with no content. Treat it as a
+    # provider failure so the cascade advances to the next (capable) entry
+    # instead of returning nothing and dead-lettering the caller's parse.
+    content = completion.content
+    if not content or (isinstance(content, str) and not content.strip()):
+        from quadkit.ai.llm.types import AIError
+
+        raise AIError(f"empty completion from {provider_name}:{model}")
+
     latency_ms = (ambient_clock.monotonic() - t0) * 1000.0
     usage = completion.usage
     if usage is None:
         prompt_tokens = 0
         completion_tokens = 0
     else:
-        prompt_tokens = usage.prompt_tokens  # type: ignore[attr-defined]
-        completion_tokens = usage.completion_tokens  # type: ignore[attr-defined]
+        prompt_tokens = cast("Any", usage).prompt_tokens
+        completion_tokens = cast("Any", usage).completion_tokens
     return InferenceResult(
         provider=provider_name,
         model=model,

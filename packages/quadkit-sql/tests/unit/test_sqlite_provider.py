@@ -1,6 +1,7 @@
 """Unit tests for SQLiteProvider"""
 
 import logging
+import sqlite3
 from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
@@ -125,16 +126,44 @@ class TestSQLiteProvider:
         mock_mkdir.assert_called_with(parents=True, exist_ok=True)
         mock_connect.assert_called_once_with("/path/to/db.sqlite")
         assert connection == mock_connection
-        # WAL journaling and a busy timeout prevent SQLITE_BUSY failures
-        # when concurrent writers contend on the same file; foreign-key
-        # enforcement is per-connection in SQLite and set on every one.
+        # busy_timeout first so the WAL switch (and every later pragma)
+        # waits on a momentarily held lock instead of failing immediately
+        # — a fresh connection's default timeout is 0. WAL journaling
+        # prevents SQLITE_BUSY failures when concurrent writers contend
+        # on the same file; foreign-key enforcement is per-connection in
+        # SQLite and set on every one.
         mock_connection.execute.assert_has_awaits(
             [
-                call("PRAGMA journal_mode=WAL"),
                 call("PRAGMA busy_timeout=5000"),
+                call("PRAGMA journal_mode=WAL"),
                 call("PRAGMA foreign_keys=ON"),
             ]
         )
+
+    @pytest.mark.asyncio
+    @patch("aiosqlite.connect", new_callable=AsyncMock)
+    @patch("pathlib.Path.mkdir")
+    async def test_create_connection_closes_on_pragma_failure(
+        self, mock_mkdir, mock_connect
+    ):
+        """A pragma failure must not strand the just-opened connection.
+
+        Its worker thread would outlive the failed create and block
+        interpreter shutdown forever, so the half-open handle is closed
+        best-effort before the original error propagates.
+        """
+        mock_connection = Mock()
+        mock_connect.return_value = mock_connection
+        mock_connection.execute = AsyncMock(
+            side_effect=sqlite3.OperationalError("database is locked")
+        )
+        mock_connection.close = AsyncMock()
+
+        provider = SQLiteProvider("/path/to/db.sqlite")
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            await provider._create_connection()
+
+        mock_connection.close.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_close_connection(self, mock_connection):

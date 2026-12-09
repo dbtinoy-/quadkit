@@ -28,7 +28,7 @@ class Environment(StrEnum):
     TEST = "test"
 
     @classmethod
-    def from_env(cls, default: Environment = "development") -> Environment:  # type: ignore[assignment]
+    def from_env(cls, default: Environment = "development") -> Environment:  # type: ignore[assignment]  # runtime-swappable slot whose static type is fixed
         """Read the active environment from ``QK_ENV`` or ``APP_ENV``.
 
         .. note::

@@ -56,11 +56,11 @@ def _create_param_decorator(
             return func
 
         # Attach metadata to param_decorator as well
-        param_decorator._quadkit_param_info = metadata  # type: ignore[attr-defined]
+        setattr(param_decorator, "_quadkit_param_info", metadata)  # noqa: B010 — decorator metadata marker
         return param_decorator
 
     # Attach metadata to the decorator function itself
-    decorator._quadkit_param_info = metadata  # type: ignore[attr-defined]
+    setattr(decorator, "_quadkit_param_info", metadata)  # noqa: B010 — decorator metadata marker
     return decorator
 
 

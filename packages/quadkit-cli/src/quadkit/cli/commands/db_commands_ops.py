@@ -9,6 +9,7 @@ import subprocess
 
 import typer
 
+from quadkit.cli.lib.redact import scrub_text
 from quadkit.cli.output import OutputManager
 from quadkit.cli.registry import DatabaseConnection
 from quadkit.cli.runtime import handle_errors
@@ -38,7 +39,7 @@ def shell(
         conn.open_shell()
 
     except Exception as e:  # noqa: BLE001 — any shell failure is a CLI error
-        out.error(f"Failed to open shell: {e}")
+        out.error(f"Failed to open shell: {scrub_text(str(e))}")
         raise typer.Exit(1) from None
 
 
@@ -89,11 +90,13 @@ def inspect_(
                         out.table(["Column", "Type", "Nullable"], rows)
 
         except ImportError as e:
-            out.error(f"The optional database provider is not installed: {e}")
+            out.error(
+                f"The optional database provider is not installed: {scrub_text(str(e))}"
+            )
             out.info("Install the provider before retrying")
             raise typer.Exit(1) from None
         except Exception as e:  # noqa: BLE001 — any inspect failure is a CLI error
-            out.error(f"Failed to inspect database: {e}")
+            out.error(f"Failed to inspect database: {scrub_text(str(e))}")
             raise typer.Exit(1) from None
 
     asyncio.run(_run())
@@ -133,14 +136,14 @@ def backup(
             )
             out.success(f"Database backed up to {output_path}")
         except subprocess.CalledProcessError as e:
-            out.error(f"Backup failed: {e}")
+            out.error(f"Backup failed: {scrub_text(str(e))}")
             raise typer.Exit(1) from None
         except RuntimeError as e:
             out.error(str(e))
             raise typer.Exit(1) from None
 
     except Exception as e:  # noqa: BLE001 — any backup failure is a CLI error
-        out.error(f"Failed to backup database: {e}")
+        out.error(f"Failed to backup database: {scrub_text(str(e))}")
         raise typer.Exit(1) from None
 
 
@@ -184,7 +187,7 @@ def restore(
 
         out.info(f"Restoring {backend.name} database from {input_path}...")
 
-        with open(input_path) as f:
+        with open(input_path, encoding="utf-8") as f:
             subprocess.run(  # noqa: S603 — registry-built argv list
                 cmd,
                 stdin=f,
@@ -195,10 +198,10 @@ def restore(
         out.success(f"Database restored from {input_path}")
 
     except subprocess.CalledProcessError as e:
-        out.error(f"Restore failed: {e}")
+        out.error(f"Restore failed: {scrub_text(str(e))}")
         raise typer.Exit(1) from None
     except Exception as e:  # noqa: BLE001 — any restore failure is a CLI error
-        out.error(f"Failed to restore database: {e}")
+        out.error(f"Failed to restore database: {scrub_text(str(e))}")
         raise typer.Exit(1) from None
 
 

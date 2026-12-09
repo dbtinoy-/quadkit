@@ -99,7 +99,13 @@ class SendGridMailer:
             Infrastructure errors propagate to enable retry and circuit-breaker logic
             at higher levels. Only HTTP-level errors are wrapped in the Result type.
         """
-        import aiohttp
+        try:
+            import aiohttp
+        except ImportError as exc:
+            raise ImportError(
+                "aiohttp is required for SendGridMailer. "
+                "Install with: pip install quadkit-notification[sendgrid]"
+            ) from exc
 
         payload = self._build_payload(message)
         headers = {
@@ -122,13 +128,13 @@ class SendGridMailer:
                         channel="email",
                         provider_reference=provider_ref,
                     )
-                    logger.info("sendgrid_sent", to=message.to, msg_id=provider_ref)
+                    logger.info("sendgrid_sent", msg_id=provider_ref)
                     return Ok(receipt)
 
                 body = await resp.json()
                 errors = body.get("errors", [])
                 error_msg = errors[0]["message"] if errors else f"HTTP {resp.status}"
-                logger.warning("sendgrid_send_failed", status=resp.status, body=body)
+                logger.warning("sendgrid_send_failed", status=resp.status)
                 return Err(SendGridMailerError(error_msg, status_code=resp.status))
 
     async def health_check(self, timeout: float = 5.0) -> HealthCheckResult:
@@ -140,9 +146,11 @@ class SendGridMailer:
         Returns:
             :class:`~quadkit.contracts.core.HealthCheckResult`.
         """
-        import aiohttp
-
+        # Inside the try: a missing optional transport must report
+        # UNHEALTHY, never raise out of a health check.
         try:
+            import aiohttp
+
             async with aiohttp.ClientSession() as session:
                 async with session.head(
                     SENDGRID_API_URL,

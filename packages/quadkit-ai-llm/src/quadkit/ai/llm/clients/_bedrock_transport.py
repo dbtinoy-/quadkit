@@ -12,7 +12,7 @@ import atexit
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures.thread import _threads_queues, _worker
 import threading
-from typing import Any
+from typing import Any, cast
 import weakref
 
 __all__ = ["get_thread_pool"]
@@ -50,8 +50,8 @@ class _DaemonThreadPoolExecutor(ThreadPoolExecutor):
                 daemon=True,
             )
             t.start()
-            self._threads.add(t)  # type: ignore[attr-defined]
-            _threads_queues[t] = self._work_queue  # type: ignore[index]
+            cast("Any", self)._threads.add(t)
+            cast("Any", _threads_queues)[t] = self._work_queue
 
 
 def get_thread_pool() -> ThreadPoolExecutor:

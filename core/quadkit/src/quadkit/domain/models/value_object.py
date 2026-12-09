@@ -25,6 +25,6 @@ class ValueObject(DomainModel):
             return NotImplemented
         return self.__dict__ == other.__dict__
 
-    def __hash__(self) -> int:  # type: ignore[override]
+    def __hash__(self) -> int:  # type: ignore[override]  # overrides a base signature deliberately; the narrowing is the point
         """Hash by field values — consistent with __eq__."""
         return hash(tuple(self.__dict__.items()))

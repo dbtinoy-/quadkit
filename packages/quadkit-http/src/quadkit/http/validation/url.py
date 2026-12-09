@@ -1,58 +1,46 @@
 """URL and hostname validation utilities for quadkit.http.
 
-Validates URLs and hostnames. Raises :class:`~quadkit.http.exceptions.HTTPError`
-on invalid input so callers get a well-typed infrastructure error.
+This module is the ``quadkit.http``-flavoured front door to the **one**
+URL-safety primitive in the framework:
+:func:`quadkit.contracts.security.collect_safe_addresses`. That primitive is
+stdlib-only so every extension package can share it, and it is the
+implementation that has to stay correct — a second, subtly different copy is
+how SSRF bypasses get shipped.
+
+What this module adds is ergonomics and typing: failures are raised as
+:class:`~quadkit.http.exceptions.HTTPClientError` (an infrastructure error
+callers already catch) rather than a bare ``ValueError``, and
+:func:`validate_public_url` keeps its historical keyword arguments.
+
+Historically this file carried its *own* full implementation — separate CIDR
+tables, separate DNS loop. That copy disagreed with the shared primitive in
+both directions: it allowed the alternate IPv4 literal forms that
+``inet_aton`` decodes to loopback (``127.1``, ``0177.0.0.1``, ``0x7f000001``,
+``2130706433``) whenever DNS resolution was disabled, while
+``collect_safe_addresses`` rejected them. It also used an ``is_global`` check
+that caught non-public ranges the primitive's hand-rolled CIDR list missed.
+Both are now fixed in the primitive, and this module holds no policy at all.
 """
 
 from __future__ import annotations
 
-import ipaddress
 import re
-import socket
 from urllib.parse import urlparse
 
+from quadkit.contracts.security import collect_safe_addresses
 from quadkit.http.exceptions import HTTPClientError
 
-# Regex for valid RFC-1123 hostnames
+#: RFC-1123 hostname: dot-separated labels, no leading/trailing hyphen.
 _HOSTNAME_PATTERN = re.compile(
     r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*"
     r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$",
 )
 
-# Regex for IPv4 addresses
+#: Dotted-quad IPv4, kept for :func:`validate_host`'s format check.
 _IPV4_PATTERN = re.compile(
     r"^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}"
     r"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$",
 )
-
-_BLOCKED_HOST_SUFFIXES = (
-    ".localhost",
-    ".local",
-    ".internal",
-    ".home.arpa",
-)
-
-
-def _assert_public_ip(
-    addr: ipaddress.IPv4Address | ipaddress.IPv6Address,
-    *,
-    host: str,
-) -> None:
-    """Reject loopback, private, link-local, multicast, unspecified, and reserved IPs."""
-    mapped = getattr(addr, "ipv4_mapped", None)
-    target = mapped if mapped is not None else addr
-    if (
-        target.is_loopback
-        or target.is_private
-        or target.is_link_local
-        or target.is_multicast
-        or target.is_unspecified
-        or target.is_reserved
-        or not target.is_global
-    ):
-        raise HTTPClientError(
-            f"Outbound URL host {host!r} resolves to non-public address {addr}"
-        )
 
 
 def validate_public_url(
@@ -68,59 +56,40 @@ def validate_public_url(
     ranges, cloud metadata link-local addresses (``169.254.169.254``), and
     internal DNS suffixes.
 
+    The decision is delegated to
+    :func:`quadkit.contracts.security.collect_safe_addresses`, so this function
+    cannot drift from the gate that actually guards requests. In particular the
+    alternate IPv4 literal forms are always decoded and rejected, whether or
+    not DNS resolution runs.
+
     Args:
         url: Candidate outbound URL.
-        resolve_dns: Resolve hostnames via ``socket.getaddrinfo`` and verify all
-            returned addresses are globally routable.
+        resolve_dns: Resolve hostnames and verify every returned address is
+            globally routable. When ``False`` no lookup happens and a DNS
+            hostname is accepted on its literal merits only — which narrows
+            the check to "do not resolve", never to "private targets are
+            allowed".
         fail_on_dns_error: When ``True`` (default), raise ``HTTPClientError`` if
-            DNS lookup fails; when ``False``, still validate any resolved IPs
-            while allowing mocked/offline transport layers to handle resolution.
+            DNS lookup fails; when ``False``, a hostname that cannot be
+            resolved is accepted so mocked/offline transports can handle
+            resolution themselves. Literal-IP and suffix checks are unaffected.
 
     Raises:
         HTTPClientError: When ``url`` is malformed, uses a non-HTTP(S) scheme,
             contains embedded credentials, or targets a non-public host/IP.
     """
-    validate_url(url, require_scheme=True)
-    parsed = urlparse(url)
-    scheme = parsed.scheme.lower()
-    if scheme not in ("http", "https"):
-        raise HTTPClientError(f"Unsupported URL scheme {parsed.scheme!r}")
-    if parsed.username is not None or parsed.password is not None:
-        raise HTTPClientError("URL must not contain embedded credentials")
-
-    raw_host = parsed.hostname
-    if not raw_host:
-        raise HTTPClientError("URL must include a hostname")
-    host = raw_host.rstrip(".").lower()
-    if host == "localhost" or host.endswith(_BLOCKED_HOST_SUFFIXES):
-        raise HTTPClientError(f"Outbound URL host {raw_host!r} is not permitted")
-
     try:
-        ip_literal = ipaddress.ip_address(host)
-    except ValueError:
-        validate_host(host)
-        if resolve_dns:
-            port = parsed.port or (443 if scheme == "https" else 80)
-            try:
-                infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-            except socket.gaierror as exc:
-                if fail_on_dns_error:
-                    raise HTTPClientError(
-                        f"Unable to resolve outbound URL host {raw_host!r}: {exc}"
-                    ) from exc
-                return
-            if not infos:
-                if fail_on_dns_error:
-                    raise HTTPClientError(
-                        f"Outbound URL host {raw_host!r} returned no addresses"
-                    )
-                return
-            for info in infos:
-                sockaddr = info[4]
-                resolved_ip = ipaddress.ip_address(str(sockaddr[0]).split("%")[0])
-                _assert_public_ip(resolved_ip, host=raw_host)
-    else:
-        _assert_public_ip(ip_literal, host=raw_host)
+        collect_safe_addresses(url, resolve_dns=resolve_dns)
+    except ValueError as exc:
+        message = str(exc)
+        # ``fail_on_dns_error=False`` keeps the historical contract: an
+        # unresolvable hostname is the transport's problem, not a safety
+        # verdict. Every non-DNS failure still raises.
+        if not fail_on_dns_error and message.startswith(
+            ("Host could not be resolved", "Host resolved to no")
+        ):
+            return
+        raise HTTPClientError(f"Unsafe outbound URL {url!r}: {message}") from None
 
 
 def validate_url(url: str, require_scheme: bool = True) -> None:
@@ -131,7 +100,7 @@ def validate_url(url: str, require_scheme: bool = True) -> None:
         require_scheme: When ``True``, ``http``/``https`` scheme is required.
 
     Raises:
-        HTTPError: If the URL is missing, malformed, or missing a required
+        HTTPClientError: If the URL is missing, malformed, or missing a required
             scheme.
     """
     if not url or not isinstance(url, str):
@@ -147,13 +116,16 @@ def validate_url(url: str, require_scheme: bool = True) -> None:
 
 
 def validate_host(host: str) -> None:
-    """Validate a hostname or IPv4 address.
+    """Validate a hostname or IPv4 address format.
+
+    This is a *syntax* check only; it says nothing about whether the host is
+    safe to connect to. For that, use :func:`validate_public_url`.
 
     Args:
         host: Hostname or IP address to validate.
 
     Raises:
-        HTTPError: If the host is empty or has an invalid format.
+        HTTPClientError: If the host is empty or has an invalid format.
     """
     if not host or not isinstance(host, str):
         raise HTTPClientError("Host must be a non-empty string")

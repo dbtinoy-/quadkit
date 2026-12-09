@@ -76,13 +76,76 @@ class MCPProvider(Provider):
         self._managed_client: Any | None = None
 
     async def register(self, container: ContainerRegistrarProtocol) -> None:
-        """Register MCPConfig with the DI container."""
+        """Register MCP config and boot-time bind targets.
+
+        All MCP runtime services are registered here as singletons so the
+        container can be frozen before boot. :meth:`boot` then replaces these
+        placeholders with fully wired instances via ``container.bind(...)``.
+        """
         self._config = self._requested_config or (
             self.config
             if isinstance(getattr(self, "config", None), MCPConfig)
             else self._config
         )
         container.singleton(MCPConfig, self._config)
+
+        # Pre-register boot-time bind targets. These placeholders are replaced
+        # during boot(); registering them here keeps boot compatible with the
+        # container freeze lifecycle.
+        container.singleton(ToolHandler, ToolHandler(None))
+        container.singleton(ResourceHandler, ResourceHandler(None))
+        container.singleton(PromptHandler, PromptHandler(None))
+        container.singleton(LoggingHandler, LoggingHandler())
+        container.singleton(SamplingHandler, SamplingHandler(llm=cast("Any", None)))
+
+        placeholder_server = MCPServer(
+            name=self._config.server_name,
+            version=self._config.server_version,
+            tool_handler=ToolHandler(None),
+            resource_handler=ResourceHandler(None),
+            prompt_handler=PromptHandler(None),
+            allow_unauthenticated=self._config.allow_unauthenticated,
+        )
+        container.singleton(MCPServer, placeholder_server)
+        container.singleton(StdioTransport, StdioTransport())
+        container.singleton(SSETransport, SSETransport())
+
+        if self._controllers:
+            from quadkit.ai.mcp.controllers import (
+                ControllerPromptProvider,
+                ControllerResourceProvider,
+                ControllerToolProvider,
+            )
+
+            container.singleton(ControllerToolProvider, ControllerToolProvider([]))
+            container.singleton(
+                ControllerResourceProvider, ControllerResourceProvider([])
+            )
+            container.singleton(ControllerPromptProvider, ControllerPromptProvider([]))
+
+        if self._services:
+            from quadkit.ai.mcp.controllers import ServiceToolProvider
+
+            container.singleton(
+                ServiceToolProvider,
+                ServiceToolProvider.from_services([], self._include_methods),
+            )
+
+        from quadkit.ai.mcp.adapters.skill_adapter import SkillToolAdapter
+        from quadkit.ai.mcp.controllers import (
+            _CombinedResourceProvider,
+            _CombinedToolProvider,
+        )
+
+        # Optional boot-time targets: pre-registered so bind() is always safe.
+        container.singleton(
+            SkillToolAdapter,
+            SkillToolAdapter(
+                skill_registry=cast("Any", None), skill_executor=cast("Any", None)
+            ),
+        )
+        container.singleton(_ConnectorToolBundle, _CombinedToolProvider([]))
+        container.singleton(_ConnectorResourceBundle, _CombinedResourceProvider([]))
 
     async def boot(self, container: BootContainerProtocol) -> None:
         """Wire up all MCP components using the resolved container."""
@@ -126,13 +189,11 @@ class MCPProvider(Provider):
             instances.append(instance)
             logger.debug("mcp_controller_registered", controller=ctrl_class.__name__)
 
-        container.singleton(ControllerToolProvider, ControllerToolProvider(instances))
-        container.singleton(
+        container.bind(ControllerToolProvider, ControllerToolProvider(instances))
+        container.bind(
             ControllerResourceProvider, ControllerResourceProvider(instances)
         )
-        container.singleton(
-            ControllerPromptProvider, ControllerPromptProvider(instances)
-        )
+        container.bind(ControllerPromptProvider, ControllerPromptProvider(instances))
 
     async def _boot_service_providers(self, container: BootContainerProtocol) -> None:
         """Resolve service classes and register a ServiceToolProvider."""
@@ -149,7 +210,7 @@ class MCPProvider(Provider):
             instances.append(instance)
             logger.debug("mcp_service_registered", service_type=svc_class.__name__)
 
-        container.singleton(
+        container.bind(
             ServiceToolProvider,
             ServiceToolProvider.from_services(instances, self._include_methods),
         )
@@ -182,7 +243,7 @@ class MCPProvider(Provider):
             skill_registry=skill_registry,
             skill_executor=skill_executor,
         )
-        container.singleton(SkillToolAdapter, adapter)
+        container.bind(SkillToolAdapter, adapter)
         logger.info("mcp_skill_bridge_registered")
 
     async def _boot_connectors(self, container: BootContainerProtocol) -> None:
@@ -261,9 +322,9 @@ class MCPProvider(Provider):
         resource_handler = ResourceHandler(resource_provider)
         prompt_handler = PromptHandler(prompt_provider)
 
-        container.singleton(ToolHandler, tool_handler)
-        container.singleton(ResourceHandler, resource_handler)
-        container.singleton(PromptHandler, prompt_handler)
+        container.bind(ToolHandler, tool_handler)
+        container.bind(ResourceHandler, resource_handler)
+        container.bind(PromptHandler, prompt_handler)
 
         # Optional: sampling handler (requires an LLM client in the container)
         try:
@@ -272,14 +333,14 @@ class MCPProvider(Provider):
             llm_client = await container.resolve_optional(LLMClientProtocol)
             if llm_client is not None:
                 sampling_handler = SamplingHandler(llm=llm_client)
-                container.singleton(SamplingHandler, sampling_handler)
+                container.bind(SamplingHandler, sampling_handler)
                 logger.info("mcp_sampling_handler_registered")
         except (ImportError, AttributeError):
             pass
 
         # Always register a logging handler
         logging_handler = LoggingHandler()
-        container.singleton(LoggingHandler, logging_handler)
+        container.bind(LoggingHandler, logging_handler)
 
         # G41: Optional observability wrapping
         try:
@@ -295,8 +356,8 @@ class MCPProvider(Provider):
                 observable_resource = ObservableResourceHandler(
                     resource_handler, metrics
                 )
-                container.singleton(ToolHandler, observable_tool)
-                container.singleton(ResourceHandler, observable_resource)
+                container.bind(ToolHandler, observable_tool)
+                container.bind(ResourceHandler, observable_resource)
                 logger.info("mcp_observability_wrapping_registered")
         except (ImportError, AttributeError):
             pass
@@ -324,16 +385,15 @@ class MCPProvider(Provider):
             allow_unauthenticated=self._config.allow_unauthenticated,
         )
 
-        registrar = cast("ContainerRegistrarProtocol", container)
-        registrar.singleton(MCPServer, server)
+        container.bind(MCPServer, server)
 
-    def _boot_transports(self, container: ContainerRegistrarProtocol) -> None:
-        """Register MCP transport singletons."""
+    def _boot_transports(self, container: BootContainerProtocol) -> None:
+        """Bind MCP transport singletons."""
         stdio_transport = StdioTransport()
         sse_transport = SSETransport()
 
-        container.singleton(StdioTransport, stdio_transport)
-        container.singleton(SSETransport, sse_transport)
+        container.bind(StdioTransport, stdio_transport)
+        container.bind(SSETransport, sse_transport)
         self._managed_transports = [stdio_transport, sse_transport]
 
     async def shutdown(self) -> None:

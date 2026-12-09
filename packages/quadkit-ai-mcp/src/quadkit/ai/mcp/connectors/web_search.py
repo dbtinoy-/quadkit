@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from quadkit.ai.mcp.connectors._args import guard_tool_args
 from quadkit.ai.mcp.types import MCPToolDefinition, MCPToolResult
 from quadkit.logging import (
     get_logger,
@@ -97,6 +98,7 @@ class WebSearchConnector:
             ).to_dict(),
         ]
 
+    @guard_tool_args
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> MCPToolResult:
         """Dispatch tool calls.
 
@@ -133,13 +135,18 @@ class WebSearchConnector:
                 f"No API key configured for provider '{self._provider}'. "
                 "Set api_key in the connector configuration."
             )
+        if self._provider == "google" and ":" not in self._api_key:
+            return MCPToolResult.error(
+                "Google CSE requires 'api_key' in format 'KEY:CX' "
+                "(API key and Custom Search Engine ID separated by ':')"
+            )
 
         try:
             import aiohttp
         except ImportError:
             return MCPToolResult.error(
                 "aiohttp is required for WebSearchConnector. "
-                "Install it with: pip install aiohttp"
+                "Install it with: pip install quadkit-ai-mcp[http]"
             )
 
         try:
@@ -221,16 +228,7 @@ class WebSearchConnector:
     async def _google_search(
         self, aiohttp: Any, query: str, count: int
     ) -> list[dict[str, Any]]:
-        # Require cx (search engine ID) in the api_key as "key:cx"
-        if ":" not in self._api_key:
-            return [
-                {
-                    "error": (
-                        "Google CSE requires 'api_key' in format 'KEY:CX' "
-                        "(API key and Custom Search Engine ID separated by ':')"
-                    )
-                }
-            ]
+        # api_key format is validated in _web_search before dispatch.
         key, cx = self._api_key.split(":", 1)
         url = "https://www.googleapis.com/customsearch/v1"
         params = {"q": query, "num": min(count, 10), "key": key, "cx": cx}

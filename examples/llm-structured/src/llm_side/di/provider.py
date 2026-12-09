@@ -28,9 +28,7 @@ class LlmSideProvider(Provider):
 
     async def register(self, container: ContainerRegistrarProtocol) -> None:
         config = (
-            self.config
-            if isinstance(self.config, LlmSideConfig)
-            else LlmSideConfig()
+            self.config if isinstance(self.config, LlmSideConfig) else LlmSideConfig()
         )
         container.singleton(LlmSideConfig, config)
         container.singleton(LLMCache, LLMCache(ttl=config.cache_ttl))

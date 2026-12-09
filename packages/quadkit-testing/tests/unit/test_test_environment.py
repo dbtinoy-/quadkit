@@ -275,3 +275,22 @@ async def test_health_check_with_app() -> None:
         assert entry["status"] == "healthy"
     finally:
         await env.teardown()
+
+
+async def test_convenience_asgi_hook_actually_registers_the_handler() -> None:
+    """The fabricated ``set_asgi_handler`` must store the app, not discard it.
+
+    The web provider prefers ``set_asgi_handler`` over assigning
+    ``_asgi_handler`` whenever it exists. A no-op stub therefore leaves the
+    Application with no ASGI callable, and every request fails with
+    "Application has no ASGI handler registered" -- so the convenience hook
+    has to do the assignment it stands in for.
+    """
+    env = TestEnvironment("asgi-hook-test")
+    app = await env.setup()
+    try:
+        sentinel = object()
+        app.set_asgi_handler(sentinel)
+        assert app._asgi_handler is sentinel
+    finally:
+        await env.teardown()

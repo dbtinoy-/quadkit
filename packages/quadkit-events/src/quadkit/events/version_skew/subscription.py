@@ -58,7 +58,7 @@ class VersionAwareSubscription:
         handler: Callable[[Any], Awaitable[None]],
     ) -> None:
         wrapped = self._wrap_handler(handler)
-        self._bus.subscribe(event_type_pattern, wrapped)  # type: ignore[arg-type]
+        cast("Any", self._bus).subscribe(event_type_pattern, wrapped)
 
     def _wrap_handler(
         self, handler: Callable[[Any], Awaitable[None]]

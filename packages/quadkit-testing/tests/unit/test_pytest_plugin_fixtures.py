@@ -7,6 +7,12 @@ This test validates that:
 4. The pytest_plugins chain is properly configured
 """
 
+import importlib.metadata
+import os
+from pathlib import Path
+import subprocess
+import sys
+
 import pytest
 
 
@@ -19,17 +25,73 @@ class TestPytestPluginFixtures:
         # (otherwise pytest would have failed during collection)
         assert True
 
-    def test_core_fixtures_are_available(self, pytestconfig: pytest.Config) -> None:
-        """Verify all 9 core fake fixtures are available.
+    def test_installed_pytest11_entrypoint_loads_fixture_plugins(
+        self, tmp_path: Path
+    ) -> None:
+        """Exercise pytest11 autoload without the repository conftest."""
+        entrypoints = importlib.metadata.entry_points(group="pytest11")
+        quadkit_entrypoints = [
+            entry for entry in entrypoints if entry.name == "quadkit"
+        ]
+        assert quadkit_entrypoints
+        assert all(
+            entry.value == "quadkit.testing.plugins.pytest"
+            for entry in quadkit_entrypoints
+        )
 
-        These fixtures should be auto-registered by the pytest plugin
-        when quadkit-testing is installed.
-        """
-        # Get registered fixtures (names that are publicly available)
-        fixture_names = set(pytestconfig.getini("usefixtures"))
+        smoke_file = tmp_path / "test_fixture_autoload.py"
+        smoke_file.write_text(
+            """\
+def test_core_fixtures_are_autoloaded(fake_event_bus, fake_config):
+    assert fake_event_bus is not None
+    assert fake_config is not None
 
-        # Expected core fixtures from quadkit.testing.fixtures.core
-        core_fixtures_required = {
+def test_pytest_configure_hook_registers_markers(pytestconfig):
+    markers = pytestconfig.getini('markers')
+    names = {line.split(':')[0].strip() for line in markers}
+    assert 'requires_redis' in names
+""",
+            encoding="utf-8",
+        )
+        config_file = tmp_path / "pytest.ini"
+        config_file.write_text("[pytest]\n", encoding="utf-8")
+
+        env = os.environ.copy()
+        for name in (
+            "COV_CORE_BRANCH",
+            "COV_CORE_CONFIG",
+            "COV_CORE_DATAFILE",
+            "COV_CORE_SOURCE",
+            "PYTHONPATH",
+            "PYTEST_ADDOPTS",
+            "PYTEST_CURRENT_TEST",
+            "PYTEST_PLUGINS",
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
+        ):
+            env.pop(name, None)
+
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-c",
+                str(config_file),
+                str(smoke_file),
+            ],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=30,
+        )
+        assert run.returncode == 0, f"{run.stdout}\n{run.stderr}"
+
+    @pytest.mark.parametrize(
+        "fixture_name",
+        [
             "fake_event_bus",
             "fake_logger",
             "fake_cache",
@@ -40,11 +102,13 @@ class TestPytestPluginFixtures:
             "fake_clock",
             "fake_unit_of_work",
             "fake_config",
-        }
-
-        # Note: usefixtures only shows fixtures used in ini, not all registered
-        # Better test: try to request a fixture directly
-        # The fact that we can request these in a real test means they're registered
+        ],
+    )
+    def test_core_fixture_is_registered(
+        self, request: pytest.FixtureRequest, fixture_name: str
+    ) -> None:
+        """Resolve every core fixture through pytest's active plugin chain."""
+        assert request.getfixturevalue(fixture_name) is not None
 
     def test_markers_are_registered(self, pytestconfig: pytest.Config) -> None:
         """Verify all service markers are registered for test skipping.
@@ -70,7 +134,8 @@ class TestPytestPluginFixtures:
 
         for marker_name in required_markers:
             assert marker_name in marker_names, (
-                f"Marker '{marker_name}' not registered in pytest config. Available: {marker_names}"
+                f"Marker '{marker_name}' not registered in pytest config. "
+                f"Available: {marker_names}"
             )
 
     @pytest.mark.asyncio
@@ -133,21 +198,19 @@ class TestPytestPluginFixtures:
         assert hasattr(assertions, "__class__")
 
     def test_plugin_chain_is_configured(self) -> None:
-        """Verify the pytest_plugins chain is properly configured.
+        """Verify the main plugin discovers fixture modules in this projection."""
+        from quadkit.testing.plugins.pytest import pytest_plugins
 
-        The main plugin should load sub-plugins for:
-        - core fixtures
-        - ai fixtures
-        - db fixtures
-        - messaging fixtures
-        - web fixtures
-        - task fixtures
-        - external-service integration fixtures
-        """
-        # This is implicitly tested by the fact that fixtures from
-        # each sub-plugin are available
-        # (e.g., web_test_client from web, database_provider from db, etc.)
-        assert True
+        expected_plugins = {
+            "quadkit.testing.fixtures.core",
+            "quadkit.testing.fixtures.web",
+            "quadkit.testing.fixtures.ai",
+            "quadkit.testing.fixtures.db",
+            "quadkit.testing.fixtures.tasks",
+            "quadkit.testing.integration.fixtures",
+        }
+        assert "quadkit.testing.fixtures.core" in pytest_plugins
+        assert set(pytest_plugins) <= expected_plugins
 
     def test_integration_config_fixture_is_available(self, integration_config) -> None:
         """Integration fixtures are available to package compliance tests."""

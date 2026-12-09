@@ -148,10 +148,10 @@ class TestInMemoryKVStorage:
         assert result == "value1"
 
     @pytest.mark.asyncio
-    async def test_ttl_negative_ignored(self, storage):
-        await storage.set("key1", "value1", ttl=-1)
-        result = await storage.get("key1")
-        assert result == "value1"
+    async def test_ttl_negative_rejected(self, storage):
+        with pytest.raises(ValueError, match="ttl"):
+            await storage.set("key1", "value1", ttl=-1)
+        assert await storage.get("key1") is None
 
     @pytest.mark.asyncio
     async def test_health_check_healthy(self, storage):
@@ -164,12 +164,12 @@ class TestInMemoryKVStorage:
     @pytest.mark.asyncio
     async def test_full_key_with_namespace(self, storage):
         full = storage._full_key("key1", "ns1")
-        assert full == "ns1:key1"
+        assert full == ("ns1", "key1")
 
     @pytest.mark.asyncio
     async def test_full_key_without_namespace(self, storage):
         full = storage._full_key("key1", None)
-        assert full == "key1"
+        assert full == (None, "key1")
 
     @pytest.mark.asyncio
     async def test_is_alive_none(self, storage):

@@ -9,10 +9,32 @@ dependencies to be installed.
 
 from __future__ import annotations
 
+from typing import Any
+
 from quadkit.tasks.backends.memory import MemoryTaskQueue
+from quadkit.tasks.backends.postgres_lease import (
+    PostgresLeaseDelivery,
+    PostgresLeaseInspection,
+    PostgresLeaseQueue,
+    PostgresLeaseReference,
+    install_postgres_lease_queue,
+)
+from quadkit.tasks.backends.redis_lease import (
+    RedisLeaseDelivery,
+    RedisLeaseInspection,
+    RedisLeaseQueue,
+)
 
 __all__ = [
     "MemoryTaskQueue",
+    "PostgresLeaseDelivery",
+    "PostgresLeaseInspection",
+    "PostgresLeaseQueue",
+    "PostgresLeaseReference",
+    "RedisLeaseDelivery",
+    "RedisLeaseInspection",
+    "RedisLeaseQueue",
+    "install_postgres_lease_queue",
 ]
 
 # Optional Postgres backend
@@ -23,7 +45,7 @@ try:
 
     __all__.append("PostgresTaskQueue")
 except (ImportError, AttributeError):
-    PostgresTaskQueue = None  # type: ignore[assignment,misc]
+    PostgresTaskQueue: Any = None
 
 # Optional Redis backend
 try:
@@ -31,7 +53,7 @@ try:
 
     __all__.append("RedisTaskQueue")
 except (ImportError, AttributeError):
-    RedisTaskQueue = None  # type: ignore[assignment,misc]
+    RedisTaskQueue: Any = None
 
 # Optional RabbitMQ backend
 try:
@@ -39,4 +61,4 @@ try:
 
     __all__.append("RabbitMQTaskQueue")
 except (ImportError, AttributeError):
-    RabbitMQTaskQueue = None  # type: ignore[assignment,misc]
+    RabbitMQTaskQueue: Any = None

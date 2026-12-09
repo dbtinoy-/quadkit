@@ -1,7 +1,7 @@
 # The public repository model
 
 This repository is **generated**: it is produced by an export pipeline
-from a development workspace. Its package allow-list is the 18 public-use
+from a development workspace. Its package allow-list is the 25 public-use
 distributions in [installation](../getting-started/installation.md), plus their
 tests, examples and documentation. Candidate exports may be reviewed before
 publication; membership does not mean a version is available on the index.
@@ -31,7 +31,7 @@ request for the rehearsal).
 
 - Open issues and pull requests against this repository as usual —
   review happens here, in the open.
-- Changes should use the 18 distributions' public APIs; the checks
+- Changes should use the 25 distributions' public APIs; the checks
   above treat everything else as an error, immediately.
 - If a change would need an internal package to make sense, say so in
   the issue instead — that conversation is cheaper than a PR that cannot

@@ -88,8 +88,14 @@ class TaskProvider(
             self.queue = self._backend_registry.create_backend(config)
         else:
             from quadkit.tasks.backends.memory import MemoryTaskQueue
+            from quadkit.tasks.constants import DEFAULT_MAX_PAYLOAD_BYTES
 
-            self.queue = MemoryTaskQueue()
+            bound = (
+                config.worker.max_payload_bytes
+                if config is not None
+                else DEFAULT_MAX_PAYLOAD_BYTES
+            )
+            self.queue = MemoryTaskQueue(max_payload_bytes=bound)
 
         self.worker_count = (
             worker_count

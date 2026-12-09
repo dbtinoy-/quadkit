@@ -12,7 +12,7 @@ targets the query language of the underlying store.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from quadkit.contracts.data.protocols import (
     AndExpr,
@@ -58,28 +58,44 @@ class PredicateCompiler:
         """
         match expression:
             case FieldEq(field=field, value=value):
-                return lambda obj, f=field, v=value: getattr(obj, f, None) == v  # type: ignore[misc]
+                return cast(
+                    "Predicate",
+                    lambda obj, f=field, v=value: getattr(obj, f, None) == v,
+                )
             case FieldGt(field=field, value=value):
-                return lambda obj, f=field, v=value: (  # type: ignore[misc]
-                    (val := getattr(obj, f, None)) is not None and val > v
+                return cast(
+                    "Predicate",
+                    lambda obj, f=field, v=value: (
+                        (val := getattr(obj, f, None)) is not None and val > v
+                    ),
                 )
             case FieldLt(field=field, value=value):
-                return lambda obj, f=field, v=value: (  # type: ignore[misc]
-                    (val := getattr(obj, f, None)) is not None and val < v
+                return cast(
+                    "Predicate",
+                    lambda obj, f=field, v=value: (
+                        (val := getattr(obj, f, None)) is not None and val < v
+                    ),
                 )
             case FieldIn(field=field, values=values):
-                return lambda obj, f=field, vs=values: getattr(obj, f, None) in vs  # type: ignore[misc]
+                return cast(
+                    "Predicate",
+                    lambda obj, f=field, vs=values: getattr(obj, f, None) in vs,
+                )
             case AndExpr(left=left, right=right):
                 left_p = self.compile(left)
                 right_p = self.compile(right)
-                return lambda obj, lp=left_p, rp=right_p: lp(obj) and rp(obj)  # type: ignore[misc]
+                return cast(
+                    "Predicate", lambda obj, lp=left_p, rp=right_p: lp(obj) and rp(obj)
+                )
             case OrExpr(left=left, right=right):
                 left_p = self.compile(left)
                 right_p = self.compile(right)
-                return lambda obj, lp=left_p, rp=right_p: lp(obj) or rp(obj)  # type: ignore[misc]
+                return cast(
+                    "Predicate", lambda obj, lp=left_p, rp=right_p: lp(obj) or rp(obj)
+                )
             case NotExpr(expr=inner):
                 inner_p = self.compile(inner)
-                return lambda obj, ip=inner_p: not ip(obj)  # type: ignore[misc]
+                return cast("Predicate", lambda obj, ip=inner_p: not ip(obj))
             case _:
                 raise QueryError(
                     f"Unsupported filter expression type: {type(expression).__name__}"

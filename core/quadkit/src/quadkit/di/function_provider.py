@@ -87,7 +87,7 @@ class FunctionProvider(Provider):
                     logger.debug(
                         "function_provider.resolution_error",
                         param=param_name,
-                        error=str(e),
+                        error_type=type(e).__name__,
                     )
                     if param.default is not inspect.Parameter.empty:
                         kwargs[param_name] = param.default
@@ -193,7 +193,7 @@ def provide(
                 provider_name=captured_name,
             )
 
-        cls.__init__ = __init__  # type: ignore[misc]
+        type.__setattr__(cls, "__init__", __init__)
         cls.__qualname__ = f"provide.{factory.__name__}"
         cls.__module__ = factory.__module__
 

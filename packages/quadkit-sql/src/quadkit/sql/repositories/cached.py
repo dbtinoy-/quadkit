@@ -17,6 +17,7 @@ Example:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from quadkit import serialization as json
@@ -37,7 +38,16 @@ class CachedRepository:
     """RepositoryProtocol wrapper with transparent read-through caching.
 
     Intercepts read operations to serve from cache when possible,
-    and automatically invalidates cache on write operations.
+    and automatically invalidates cache on selected write operations.
+
+    Scope safety: cache keys include an explicit scope identity. Provide
+    ``scope_key`` (callable returning a stable scope/tenant identifier) for
+    scoped data, or set ``allow_unscoped=True`` only for truly global,
+    non-tenant/non-RLS data. Unscoped caching is denied by default to prevent
+    cross-scope data leaks.
+
+    Proxied write methods bypass this wrapper's invalidation; review
+    consistency and authorization separately.
     """
 
     def __init__(
@@ -48,7 +58,15 @@ class CachedRepository:
         ttl: int = 300,
         prefix: str | None = None,
         hasher: HasherProtocol | None = None,
+        scope_key: Callable[[], Any] | None = None,
+        allow_unscoped: bool = False,
     ) -> None:
+        if scope_key is None and not allow_unscoped:
+            raise ValueError(
+                "CachedRepository requires scope_key for scoped data, or "
+                "allow_unscoped=True for explicitly global data. "
+                "Unscoped caching is denied by default to prevent cross-scope leaks."
+            )
         self._inner = inner
         self._cache = cache
         self._ttl = ttl
@@ -58,6 +76,19 @@ class CachedRepository:
             "entity",
         )
         self._hasher = hasher
+        self._scope_key = scope_key
+        self._allow_unscoped = allow_unscoped
+
+    def _resolve_scope(self) -> str:
+        if self._scope_key is None:
+            return "__unscoped__"
+        value = self._scope_key()
+        if value is None:
+            raise ValueError(
+                "CachedRepository scope_key returned None; refuse to cache without "
+                "an explicit scope identity"
+            )
+        return str(value)
 
     async def _get_version(self) -> int:
         version_key = f"{self._prefix}:__version__"
@@ -78,7 +109,8 @@ class CachedRepository:
 
     async def _cache_key(self, suffix: str) -> str:
         version = await self._get_version()
-        return f"{self._prefix}:v{version}:{suffix}"
+        scope = self._resolve_scope()
+        return f"{self._prefix}:v{version}:scope:{scope}:{suffix}"
 
     async def find_by_id(self, key: Any) -> Any | None:
         """Find by ID with cache."""

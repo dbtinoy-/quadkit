@@ -294,7 +294,7 @@ class LLMRouter:
                 try:
                     await closer()
                     logger.debug("llm_router_client_closed")
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                     logger.warning(
                         "llm_router_client_close_failed",
                         error_type=safe_error_type(exc),

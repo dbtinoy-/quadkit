@@ -75,7 +75,11 @@ class BulkItemError:
 
 @dataclass
 class BulkOperationMetrics:
-    """Metrics for bulk operations."""
+    """Batch-outcome metrics, not proof of individual side effects.
+
+    Item counters count inputs in returned batches, classified by batch outcome.
+    Skipped checkpoint batches and batches without a result are not counted.
+    """
 
     total_items: int = 0
     processed_items: int = 0
@@ -132,7 +136,6 @@ class BulkOperationMetrics:
                 timestamp=time.monotonic(),
             ),
         )
-        self.failed_batches += 1
 
     @property
     def duration(self) -> float | None:
@@ -145,7 +148,7 @@ class BulkOperationMetrics:
 
     @property
     def success_rate(self) -> float:
-        """Get the success rate as a percentage."""
+        """Successful batch inputs as a percentage of all input, including skips."""
         if self.total_items == 0:
             return 100.0
         return (self.successful_items / self.total_items) * 100.0
@@ -178,13 +181,13 @@ class BulkBatchResult(Generic[T, R]):
 
     @property
     def success_count(self) -> int:
-        """Get the number of successful items in this batch."""
-        return len(self.results)
+        """Number of inputs in a batch without an error (not result count)."""
+        return len(self.items) if not self.errors else 0
 
     @property
     def error_count(self) -> int:
-        """Get the number of failed items in this batch."""
-        return len(self.errors)
+        """Number of inputs in an errored batch, with effects potentially unknown."""
+        return len(self.items) if self.errors else 0
 
     @property
     def is_successful(self) -> bool:

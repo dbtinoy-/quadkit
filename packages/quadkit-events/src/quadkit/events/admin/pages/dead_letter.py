@@ -36,8 +36,10 @@ class EventsDeadLetterPage:
             store = getattr(self._event_bus, "dead_letter_store", None)
             if store is not None:
                 entries = await store.list_entries(limit=100)
-        except Exception as exc:
-            logger.warning("events_dead_letter.store_unavailable", error=str(exc))
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
+            logger.warning(
+                "events_dead_letter.store_unavailable", error_type=type(exc).__name__
+            )
             return PageContent(
                 title="Dead-Letter Queue",
                 body=EmptyContent(

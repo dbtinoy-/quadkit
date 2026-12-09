@@ -133,7 +133,7 @@ class DatabaseInferenceLogger:
                     error_message,
                     entry.created_at,
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "llm_inference_log_persist_failed",
                 error_type=type(exc).__name__,
@@ -199,7 +199,7 @@ class DatabaseInferenceLogger:
                     )
                 )
             return entries
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "llm_inference_log_read_failed",
                 error_type=type(exc).__name__,

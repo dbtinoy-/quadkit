@@ -10,17 +10,17 @@ class MemorySecretStore(SecretStoreProtocol):
     """In-memory secret store for testing"""
 
     def __init__(self, secrets: dict[str, str] | None = None):
-        self._secrets = secrets or {}
+        self._secrets = dict(secrets) if secrets is not None else {}
 
-    async def get_secret(self, key: str) -> str | None:  # type: ignore[override]
+    async def get_secret(self, key: str) -> str | None:  # type: ignore[override]  # justified: protocol/optional-dep boundary
         """Get a secret by name"""
         return self._secrets.get(key)
 
-    async def set_secret(self, key: str, value: str) -> None:  # type: ignore[override]
+    async def set_secret(self, key: str, value: str) -> None:  # type: ignore[override]  # justified: protocol/optional-dep boundary
         """Set a secret"""
         self._secrets[key] = value
 
-    async def delete_secret(self, key: str) -> None:  # type: ignore[override]
+    async def delete_secret(self, key: str) -> None:  # type: ignore[override]  # justified: protocol/optional-dep boundary
         """Delete a secret"""
         self._secrets.pop(key, None)
 

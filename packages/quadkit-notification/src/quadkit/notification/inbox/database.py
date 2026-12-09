@@ -85,6 +85,10 @@ class DatabaseInboxStore:
             raise ValueError("inbox table must be a plain SQL identifier")
         self._db = db
         self._table = table
+        #: Whether `_ensure_table` has already succeeded for this instance.
+        self._table_ready = False
+        #: Whether `_ensure_receipts_table` has already succeeded.
+        self._receipts_ready = False
 
     def _sql(self, sql: str) -> str:
         """Translate ``?`` placeholders to the provider dialect style."""
@@ -96,12 +100,62 @@ class DatabaseInboxStore:
     # ------------------------------------------------------------------
 
     async def _ensure_table(self) -> None:
-        """Create the inbox table (and index) if it does not exist."""
+        """Create the inbox table (and index) if it does not exist.
+
+        Idempotent, and remembered once it has succeeded: every write used to
+        re-issue the whole ``CREATE TABLE IF NOT EXISTS`` batch, and the boot
+        hook below now runs it too, so caching turns a per-write cost into a
+        one-off.
+        """
+
+        if self._table_ready:
+            return
         sql = _CREATE_TABLE_SQL.format(table=self._table)
         for statement in sql.split(";"):
             stmt = statement.strip()
             if stmt:
                 _require_success(await self._db.execute_query(stmt))
+        self._table_ready = True
+
+    async def _ensure_receipts_table(self) -> None:
+        """Create the delivery-receipts table if it does not exist.
+
+        Separate from the message table because send-once is optional — a store
+        that only ever calls :meth:`save` never needs it — but :meth:`prepare`
+        covers both, so a booted store serves either path with no first-write
+        surprise. Remembered once it succeeds, for the same reason
+        :meth:`_ensure_table` is.
+        """
+
+        if self._receipts_ready:
+            return
+        _require_success(
+            await self._db.execute_query(
+                f"CREATE TABLE IF NOT EXISTS {self._table}_receipts (delivery_key TEXT PRIMARY KEY, payload_digest TEXT NOT NULL, message_id TEXT NOT NULL, created_at TEXT NOT NULL)"  # noqa: S608
+            )
+        )
+        self._receipts_ready = True
+
+    async def prepare(self) -> None:
+        """Make the store usable before anything has been written to it.
+
+        The table is created lazily on the first :meth:`save`, which is fine for
+        a write path and wrong for everything that *reads* this store earlier —
+        which is exactly what the health probe does. So a fresh deployment
+        reported ``/health/ready`` as 503 with ``inbox`` unhealthy, naming a
+        table that only a first message would have created: the readiness probe
+        that is supposed to say "this process can serve traffic" was instead
+        reporting "nobody has been notified yet".
+
+        The fix belongs here rather than in the probe. A health check that
+        creates a table is a health check with a side effect, and the one thing
+        a probe must never do is change the thing it is measuring. Creation at
+        boot is the honest place: by the time the process reports ready, its
+        storage exists.
+        """
+
+        await self._ensure_table()
+        await self._ensure_receipts_table()
 
     async def save(self, message: InboxMessage) -> None:
         """Persist *message* in the database.
@@ -150,11 +204,7 @@ class DatabaseInboxStore:
                 "send_once requires a trusted committed-only database scope"
             )
         await self._ensure_table()
-        _require_success(
-            await self._db.execute_query(
-                f"CREATE TABLE IF NOT EXISTS {self._table}_receipts (delivery_key TEXT PRIMARY KEY, payload_digest TEXT NOT NULL, message_id TEXT NOT NULL, created_at TEXT NOT NULL)"  # noqa: S608
-            )
-        )
+        await self._ensure_receipts_table()
         async with self._db.transaction():
             inserted = await self._db.execute_query(
                 self._sql(
@@ -437,7 +487,7 @@ class DatabaseInboxStore:
 
             try:
                 metadata = loads(metadata)
-            except Exception:  # noqa: BLE001 — unreadable payload => empty
+            except (TypeError, ValueError):  # unreadable payload => empty
                 metadata = {}
         if not isinstance(metadata, dict):
             metadata = {}

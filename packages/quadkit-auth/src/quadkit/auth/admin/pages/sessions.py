@@ -42,7 +42,7 @@ class AuthSessionsPage:
                 user_id="*",
                 cutoff=datetime.now(UTC),
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 — a failing session store renders an error page, not a 500
             logger.warning("auth_sessions.list_failed")
             return PageContent(
                 title="Sessions",

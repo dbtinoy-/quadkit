@@ -30,8 +30,8 @@ def tool(name: str, description: str = "") -> Callable[[type], type]:
     def decorator(cls: type) -> type:
         if name in _TOOL_REGISTRY:
             raise ValueError("Tool already registered")
-        cls._tool_name = name  # type: ignore[attr-defined]
-        cls._tool_description = description  # type: ignore[attr-defined]
+        cls._tool_name = name  # type: ignore[attr-defined]  # reaching a private attribute the runtime has but the stubs omit
+        cls._tool_description = description  # type: ignore[attr-defined]  # reaching a private attribute the runtime has but the stubs omit
         _TOOL_REGISTRY[name] = cls
         return cls
 
@@ -57,7 +57,7 @@ def strategy(name: str) -> Callable[[type], type]:
     def decorator(cls: type) -> type:
         if name in _STRATEGY_REGISTRY:
             raise ValueError("Strategy already registered")
-        cls._strategy_name = name  # type: ignore[attr-defined]
+        cls._strategy_name = name  # type: ignore[attr-defined]  # reaching a private attribute the runtime has but the stubs omit
         _STRATEGY_REGISTRY[name] = cls
         return cls
 

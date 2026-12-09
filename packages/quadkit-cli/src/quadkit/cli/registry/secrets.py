@@ -102,7 +102,7 @@ class DotenvSecretBackend(SecretBackend):
             path = Path(self.env_file)
             if path.exists():
                 self._assert_restrictive_permissions(path)
-                with open(path) as f:
+                with open(path, encoding="utf-8") as f:
                     for raw_line in f:
                         line = raw_line.strip()
                         if line and not line.startswith("#"):
@@ -112,17 +112,17 @@ class DotenvSecretBackend(SecretBackend):
         except SecretAccessError:
             raise
         except Exception as exc:  # noqa: BLE001 — secrets load failures are logged, never raised
-            logger.debug("secrets_load_failed", error=str(exc))
+            logger.debug("secrets_load_failed", error_type=type(exc).__name__)
 
     def _save(self) -> None:
         try:
             path = Path(self.env_file)
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8") as f:
                 for key, value in self._secrets.items():
                     f.write(f"{key}={value}\n")
             path.chmod(0o600)
         except Exception as exc:  # noqa: BLE001 — secrets save failures are logged, never raised
-            logger.debug("secrets_save_failed", error=str(exc))
+            logger.debug("secrets_save_failed", error_type=type(exc).__name__)
 
     @staticmethod
     def _assert_restrictive_permissions(path: Path) -> None:

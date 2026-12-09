@@ -182,6 +182,8 @@ __all__ = [
     "RelayRuntimeEnableProtocol",
     "RelayStreamOptions",
     "RelayStreamSessionProtocol",
+    "RelayTopUpRecord",
+    "RelayTopUpStatus",
     "RelayUpstreamProtocol",
     "RelayUsage",
     "RelayUsageServiceProtocol",

@@ -78,7 +78,7 @@ class _MonitorMetricsMixin(_MonitorAttrsMixin):
                 logger.warning(
                     "monitor_health_check_failed",
                     component="monitor",
-                    error=str(e),
+                    error_type=type(e).__name__,
                 )
                 return HealthCheckResult(
                     component="monitor",

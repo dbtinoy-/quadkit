@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-http"
-version = "0.0.50"
+version = "0.0.60"
 description = "Outbound HTTP client for the Quadkit Framework"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,14 +23,17 @@ classifiers = [
     "Framework :: AsyncIO",
     "Typing :: Typed",
 ]
-authors = [{ name = "Quadkit Framework Team", email = "hello@oridecon.dev" }]
-maintainers = [{ name = "Quadkit Framework Team", email = "hello@oridecon.dev" }]
+authors = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
+maintainers = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
 
 dependencies = [
-    "quadkit-contracts>=0.0.50",
-    "quadkit>=0.0.50",
+    "quadkit-contracts>=0.0.60",
+    "quadkit>=0.0.60",
     "aiohttp>=3.9.0",
-    "jinja2>=3.1.0",
     "yarl>=1.9.0,<2",
 ]
 
@@ -42,8 +45,11 @@ Issues = "https://github.com/dbtinoy-/quadkit/issues"
 Changelog = "https://github.com/dbtinoy-/quadkit/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
+codegen = [
+    "jinja2>=3.1.0,<4",
+]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
@@ -55,7 +61,7 @@ dev = ["ruff>=0.16.4", "mypy>=1.0.0"]
 [dependency-groups]
 dev = ["ruff>=0.16.4", "mypy>=1.0.0"]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.0.0",
@@ -73,6 +79,8 @@ http = "quadkit.http.di.provider:HTTPProvider"
 http = "quadkit.http.cli.contributor:HttpCliContributor"
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed"]
 packages = ["src/quadkit"]
 
 [tool.uv.sources]

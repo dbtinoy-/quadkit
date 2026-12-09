@@ -134,7 +134,7 @@ class EncryptionService:
             logger.debug("encrypted_field", plaintext_len=len(plaintext))
             return Ok(result_bytes.hex())
         except (TypeError, ValueError, OSError) as e:
-            logger.error("encryption_failed", error=str(e))
+            logger.error("encryption_failed", error_type=type(e).__name__)
             return Err(EncryptionError(f"Encryption failed: {e}"))
 
     def _decrypt_sync(
@@ -168,13 +168,13 @@ class EncryptionService:
             logger.debug("decrypted_field", plaintext_len=len(plaintext))
             return Ok(plaintext)
         except ValueError as e:
-            logger.error("decryption_failed", error=str(e))
+            logger.error("decryption_failed", error_type=type(e).__name__)
             return Err(DecryptionError(f"Authentication tag verification failed: {e}"))
         except (TypeError, AttributeError) as e:
-            logger.error("decryption_failed", error=str(e))
+            logger.error("decryption_failed", error_type=type(e).__name__)
             return Err(DecryptionError(f"Decryption failed: {e}"))
         except Exception as e:  # noqa: BLE001 — catch cryptography.exceptions.InvalidTag and other auth failures
-            logger.error("decryption_failed", error=str(e))
+            logger.error("decryption_failed", error_type=type(e).__name__)
             return Err(DecryptionError(f"Decryption failed: {e}"))
 
     @staticmethod

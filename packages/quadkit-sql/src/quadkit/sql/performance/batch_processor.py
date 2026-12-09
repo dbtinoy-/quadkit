@@ -113,7 +113,7 @@ class BatchProcessor:
                 result.total_batches += 1
             except (DatabaseError, QueryError, DatabaseConnectionError):
                 result.errors += 1
-                logger.exception(
+                logger.error(
                     "Batch %d failed at offset %d",
                     result.total_batches,
                     offset,

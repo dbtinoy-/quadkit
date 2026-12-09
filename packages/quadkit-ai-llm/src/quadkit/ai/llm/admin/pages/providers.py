@@ -39,7 +39,7 @@ class LlmProvidersPage:
         provider_names: list[str] = []
         try:
             provider_names = self._registry.list_providers()
-        except Exception:
+        except Exception:  # noqa: BLE001 — a broken registry degrades to an empty list or an error row, not a failed page
             provider_names = []
 
         if not provider_names:
@@ -55,7 +55,7 @@ class LlmProvidersPage:
         all_models: list[Any] = []
         try:
             all_models = self._registry.list_models()
-        except Exception:
+        except Exception:  # noqa: BLE001 — a broken registry degrades to an empty list or an error row, not a failed page
             all_models = []
 
         model_map: dict[str, str] = {}
@@ -72,7 +72,7 @@ class LlmProvidersPage:
 
             try:
                 client = await self._registry.get_client(name)
-            except Exception:
+            except Exception:  # noqa: BLE001 — a broken registry degrades to an empty list or an error row, not a failed page
                 client = None
 
             if client is not None:
@@ -92,7 +92,7 @@ class LlmProvidersPage:
                         if result.duration_ms > 0
                         else "\u2014"
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 — a broken registry degrades to an empty list or an error row, not a failed page
                     status_label = "error"
                     status_tone = Tone.DANGER
                     latency = "\u2014"

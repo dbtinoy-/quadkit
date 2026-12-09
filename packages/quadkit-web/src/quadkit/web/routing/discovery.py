@@ -101,7 +101,9 @@ def _scan_subclasses(package: str, base: type) -> list[type]:
             results.extend(_collect_subclasses(module, base))
         except (ImportError, ModuleNotFoundError, AttributeError) as error:
             logger.debug(
-                "discovery.module.import_failed", module=modname, error=str(error)
+                "discovery.module.import_failed",
+                module=modname,
+                error_type=type(error).__name__,
             )
 
     results.extend(_collect_subclasses(root, base))
@@ -133,7 +135,9 @@ def _scan_marked_classes(package: str, marker: str) -> list[type]:
             results.extend(_collect_marked_classes(module, marker))
         except (ImportError, ModuleNotFoundError, AttributeError) as error:
             logger.debug(
-                "discovery.module.import_failed", module=modname, error=str(error)
+                "discovery.module.import_failed",
+                module=modname,
+                error_type=type(error).__name__,
             )
 
     results.extend(_collect_marked_classes(root, marker))
@@ -151,7 +155,7 @@ def _collect_marked_classes(module: Any, marker: str) -> list[type]:
                 "discovery.getattr_failed",
                 module=module.__name__,
                 attr=attr_name,
-                error=str(error),
+                error_type=type(error).__name__,
             )
             continue
         if (
@@ -174,7 +178,7 @@ def _collect_subclasses(module: Any, base: type) -> list[type]:
                 "discovery.getattr_failed",
                 module=module.__name__,
                 attr=attr_name,
-                error=str(error),
+                error_type=type(error).__name__,
             )
             continue
         if (

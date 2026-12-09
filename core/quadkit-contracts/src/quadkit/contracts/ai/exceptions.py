@@ -46,7 +46,7 @@ class LLMError(AIError):
 class RAGError(AIError):
     """Base for RAG pipeline errors.
 
-    Extended in the optional provider with specific failures like
+    Extended in quadkit-ai-rag with specific failures like
     retrieval, preprocessing, synthesis, etc.
     """
 
@@ -72,7 +72,7 @@ class RetrieverError(AIError):
 class AIMemoryError(AIError):
     """Base for AI memory system errors.
 
-    Extended in the optional provider with specific failures like
+    Extended in quadkit-ai-memory with specific failures like
     consolidation, retrieval, storage issues, etc.
     """
 

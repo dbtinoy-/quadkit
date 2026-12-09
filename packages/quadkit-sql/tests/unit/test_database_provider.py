@@ -403,15 +403,27 @@ class TestDatabaseProvider:
 
     @pytest.mark.asyncio
     async def test_health_check_exception(self, mock_db_provider):
-        """Test health check when exception occurs"""
+        """Test health check when exception occurs
+
+        The *message* is deliberately not surfaced. A driver's connection error
+        routinely embeds the DSN it failed to reach -- password included -- and
+        a health payload is served over an endpoint that is reachable before
+        anyone has authenticated. Only the exception type is reported, which is
+        enough to tell a refused connection from a timeout without handing out
+        the credential.
+        """
         provider = DatabaseService(DatabaseConfig.from_url("sqlite:///test.db"))
         provider.db_provider = mock_db_provider
-        mock_db_provider.health_check.side_effect = ConnectionError("Connection failed")
+        mock_db_provider.health_check.side_effect = ConnectionError(
+            "could not connect to postgresql://app:hunter2@db.internal/prod"
+        )
 
         result = await provider.health_check()
 
         assert result.status == HealthStatus.UNHEALTHY
-        assert "Connection failed" in (result.error or "")
+        assert result.error == "ConnectionError"
+        # The regression guard: whatever the driver says must not reach the payload.
+        assert "hunter2" not in (result.error or "")
 
     @pytest.mark.asyncio
     async def test_execute_query(self, mock_db_provider):

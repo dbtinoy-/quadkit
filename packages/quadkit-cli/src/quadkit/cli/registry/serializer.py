@@ -83,7 +83,7 @@ class YAMLSerializer(AsyncStringSerializerProtocol):
         try:
             import yaml
 
-            return yaml.dump(data, default_flow_style=False, sort_keys=False)
+            return str(yaml.dump(data, default_flow_style=False, sort_keys=False))
         except ImportError:
             return json.dumps(data, indent=2).decode("utf-8")
 
@@ -108,7 +108,9 @@ class MessagePackSerializer(AsyncStringSerializerProtocol):
         try:
             import msgpack
         except ImportError:
-            raise ImportError("msgpack not installed") from None
+            raise ImportError(
+                "msgpack not installed (pip install quadkit-cli[serializers])"
+            ) from None
 
         packed: bytes = msgpack.packb(data, use_bin_type=True)
         return packed
@@ -117,7 +119,9 @@ class MessagePackSerializer(AsyncStringSerializerProtocol):
         try:
             import msgpack
         except ImportError:
-            raise ImportError("msgpack not installed") from None
+            raise ImportError(
+                "msgpack not installed (pip install quadkit-cli[serializers])"
+            ) from None
 
         if isinstance(data, str):
             data = data.encode("utf-8")
@@ -134,9 +138,11 @@ class CBORSerializer(AsyncStringSerializerProtocol):
 
     def serialize(self, data: Any) -> bytes:
         try:
-            import cbor2  # type: ignore[import-not-found]
+            import cbor2  # type: ignore[import-not-found]  # optional dependency, absent at runtime unless the extra is installed
         except ImportError:
-            raise ImportError("cbor2 not installed") from None
+            raise ImportError(
+                "cbor2 not installed (pip install quadkit-cli[serializers])"
+            ) from None
 
         dumped: bytes = cbor2.dumps(data)
         return dumped
@@ -145,7 +151,9 @@ class CBORSerializer(AsyncStringSerializerProtocol):
         try:
             import cbor2
         except ImportError:
-            raise ImportError("cbor2 not installed") from None
+            raise ImportError(
+                "cbor2 not installed (pip install quadkit-cli[serializers])"
+            ) from None
 
         if isinstance(data, str):
             data = data.encode("utf-8")
@@ -162,10 +170,9 @@ class TOMLSerializer(AsyncStringSerializerProtocol):
 
     def serialize(self, data: Any) -> str:
         try:
-            import tomli  # noqa: F401
             import tomli_w
         except ImportError:
-            raise ImportError("tomli not installed") from None
+            raise ImportError("tomli_w not installed") from None
 
         import io
 
@@ -178,7 +185,7 @@ class TOMLSerializer(AsyncStringSerializerProtocol):
             import tomllib
         except ImportError:
             try:
-                import tomli as tomllib  # type: ignore[no-redef]
+                import tomli as tomllib  # type: ignore[no-redef]  # conditional import: the stdlib/fallback branch of the same module
             except ImportError:
                 raise ImportError("tomli not installed") from None
 

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from quadkit.contracts.infra.tasks.enums import JobStatus, OnErrorPolicy
-from quadkit.contracts.infra.tasks.exceptions import TaskQueueError
+from quadkit.contracts.infra.tasks.exceptions import (
+    TaskQueueError,
+    TaskQueueOutcomeUnknownError,
+)
 from quadkit.contracts.infra.tasks.idempotency import (
     IdempotencyResult,
     IdempotencyResultStatus,
@@ -43,6 +46,7 @@ __all__ = [
     "TaskManagerProtocol",
     "TaskProviderProtocol",
     "TaskQueueError",
+    "TaskQueueOutcomeUnknownError",
     "TaskQueueProtocol",
     "TaskWorkerProtocol",
 ]

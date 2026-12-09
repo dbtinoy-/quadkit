@@ -63,7 +63,7 @@ class LDAPManager(_LDAPDirectoryMixin):
         """
         if not LDAP_AVAILABLE:
             raise ImportError(
-                "LDAP support requires 'ldap3' package. Install with: pip install ldap3",
+                "LDAP support requires the ldap3 package. Install it with: pip install quadkit-auth[ldap]",
             )
 
         self.providers = {}
@@ -150,10 +150,15 @@ class LDAPManager(_LDAPDirectoryMixin):
             return None
 
         except LDAPException as e:
-            logger.exception("LDAP error during authentication")
+            logger.error(
+                "LDAP error during authentication", error_type=type(e).__name__
+            )
             raise AuthError(f"LDAP authentication failed: {e!s}") from e
         except Exception as e:  # noqa: BLE001 — any auth failure becomes AuthError, never a raw driver exception
-            logger.exception("Unexpected error during LDAP authentication")
+            logger.error(
+                "Unexpected error during LDAP authentication",
+                error_type=type(e).__name__,
+            )
             raise AuthError(f"LDAP authentication failed: {e!s}") from e
 
     async def get_user_info(
@@ -182,7 +187,7 @@ class LDAPManager(_LDAPDirectoryMixin):
             return await self._get_user_attributes(provider, user_dn)
 
         except (LDAPException, ConnectionError, OSError):
-            logger.exception("Error getting user info")
+            logger.error("Error getting user info")
             return None
 
     async def check_group_membership(
@@ -258,7 +263,7 @@ class LDAPManager(_LDAPDirectoryMixin):
                 self._return_connection(provider, conn)
 
         except (LDAPException, ConnectionError, OSError):
-            logger.exception("Error checking group membership")
+            logger.error("Error checking group membership")
             return False
 
     async def _bind_with_credentials(

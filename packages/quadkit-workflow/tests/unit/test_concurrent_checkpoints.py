@@ -1,4 +1,5 @@
 """Tests for concurrent (racing) saga behavior."""
+
 from __future__ import annotations
 
 import asyncio
@@ -7,6 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from quadkit.contracts.data.sql.database import QueryResult
 from quadkit.contracts.workflow.content_checkpoint import (
     ContentCheckpointEntry,
     ContentCheckpointKey,
@@ -94,7 +96,11 @@ class TestDatabaseStoreConflict:
         )
 
         mock_provider = AsyncMock()
-        mock_provider.execute = AsyncMock()
+        mock_provider.execute = AsyncMock(
+            return_value=QueryResult(
+                rows=[], row_count=0, execution_time=0.0, success=True
+            )
+        )
         mock_provider.execute_query = AsyncMock()
         mock_provider.execute_query.return_value.rows = []
 
@@ -137,7 +143,11 @@ class TestDatabaseStoreConflict:
         )
 
         mock_provider = AsyncMock()
-        mock_provider.execute = AsyncMock()
+        mock_provider.execute = AsyncMock(
+            return_value=QueryResult(
+                rows=[], row_count=0, execution_time=0.0, success=True
+            )
+        )
         mock_provider.execute_query = AsyncMock()
         mock_provider.execute_query.return_value.rows = []
 
@@ -179,9 +189,11 @@ class TestCacheStoreConflict:
         )
 
         mock_backend = MagicMock(spec=CacheBackendProtocol)
-        mock_backend.set = AsyncMock()
-        mock_backend.get = AsyncMock(return_value=None)
-        mock_backend.delete = AsyncMock()
+        from quadkit.result import Ok
+
+        mock_backend.set = AsyncMock(return_value=Ok(None))
+        mock_backend.get = AsyncMock(return_value=Ok(None))
+        mock_backend.delete = AsyncMock(return_value=Ok(True))
 
         store = CacheContentCheckpointStore(
             cache=mock_backend,

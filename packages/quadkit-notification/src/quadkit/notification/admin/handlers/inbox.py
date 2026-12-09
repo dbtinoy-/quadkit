@@ -10,7 +10,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from starlette.responses import JSONResponse
+try:
+    from starlette.responses import JSONResponse
+except ImportError as exc:
+    raise ImportError(
+        "starlette is required for the notification admin handlers. "
+        "Install with: pip install quadkit-notification[http]"
+    ) from exc
 
 from quadkit.logging import get_logger
 from quadkit.notification.inbox.service import InboxService
@@ -100,7 +106,9 @@ class InboxHandlers:
                 service: InboxService = await container.resolve(InboxService)
                 return service
             except Exception as exc:  # noqa: BLE001 — non-fatal
-                logger.warning("inbox_handlers.resolve_failed", error=str(exc))
+                logger.warning(
+                    "inbox_handlers.resolve_failed", error_type=type(exc).__name__
+                )
         return InboxService()
 
     async def get_inbox(self, request: Any) -> JSONResponse:

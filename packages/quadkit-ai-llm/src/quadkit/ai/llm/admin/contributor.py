@@ -249,7 +249,7 @@ class LlmAdminContributor(BaseAdminContributor):
 
             try:
                 result = await client.health_check(timeout=5.0)
-            except Exception:
+            except Exception:  # noqa: BLE001 — a failed stats row becomes an error row, not a failed admin page
                 rows.append(
                     (
                         TableCell(text=provider_cfg.name),

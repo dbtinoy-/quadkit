@@ -6,12 +6,44 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
 from quadkit.contracts import DatabaseProviderProtocol
 from quadkit.di.decorators import inject
+from quadkit.logging import get_logger
 from quadkit.sql.exceptions import RepositoryError
 from quadkit.sql.repositories.base import SQLRepository
 from quadkit.sql.repositories.filter_objects import Filter
 
 if TYPE_CHECKING:
+    from quadkit.sql.context import DbContext
     from quadkit.sql.row_level_security import RowLevelSecurityPolicy
+
+logger = get_logger(__name__)
+
+
+def _mapping_errors() -> tuple[type[BaseException], ...]:
+    """Exception types treated as entity mapping/validation failures."""
+    errors: list[type[BaseException]] = [
+        TypeError,
+        ValueError,
+        KeyError,
+        AttributeError,
+    ]
+    try:
+        from pydantic import ValidationError
+
+        errors.append(ValidationError)
+    except Exception:  # noqa: BLE001 — optional import; pydantic missing means one fewer error type
+        pass  # pragma: no cover - pydantic always available in quadkit-sql envs
+    try:
+        from quadkit.contracts.exceptions.domain import (
+            ValidationError as DomainValidationError,
+        )
+
+        errors.append(DomainValidationError)
+    except Exception:  # noqa: BLE001 — optional import; contracts missing is not fatal here
+        pass  # pragma: no cover
+    return tuple(errors)
+
+
+_MAPPING_ERRORS: tuple[type[BaseException], ...] = _mapping_errors()
 
 TEntity = TypeVar("TEntity")
 TKey = TypeVar("TKey")
@@ -34,6 +66,8 @@ class GenericRepository(SQLRepository[TEntity, TKey], Generic[TEntity, TKey]):
         soft_delete_enabled: bool = False,
         multi_tenant: bool | None = None,
         rls_policy: RowLevelSecurityPolicy | None = None,
+        *,
+        db_ctx: DbContext | None = None,
     ):
         if multi_tenant is None:
             multi_tenant = getattr(entity_class, "is_multi_tenant", False)
@@ -44,6 +78,7 @@ class GenericRepository(SQLRepository[TEntity, TKey], Generic[TEntity, TKey]):
             key_field,
             soft_delete_enabled,
             multi_tenant=multi_tenant,
+            db_ctx=db_ctx,
             rls_policy=rls_policy,
         )
         self.entity_class = entity_class
@@ -89,8 +124,14 @@ class GenericRepository(SQLRepository[TEntity, TKey], Generic[TEntity, TKey]):
             try:
                 typed_entity = self._row_to_entity(dict(entity))
                 typed_dict = self._entity_to_dict(typed_entity)
-            except Exception:  # noqa: BLE001 — fall back when DB column defaults supply omitted required fields
-                pass
+            except _MAPPING_ERRORS as exc:
+                logger.warning(
+                    "sql.repository.create_mapping_fallback",
+                    table=getattr(
+                        self, "_table", getattr(self, "table_name", "<unknown>")
+                    ),
+                    error_type=type(exc).__name__,
+                )
             else:
                 declared_fields = (
                     {f.name for f in dataclasses.fields(typed_entity)}
@@ -111,7 +152,13 @@ class GenericRepository(SQLRepository[TEntity, TKey], Generic[TEntity, TKey]):
             return cast("TEntity", created)
         try:
             return self._row_to_entity(created)
-        except Exception:  # noqa: BLE001 — fall back to re-fetching full row if DB defaults were omitted
+        except _MAPPING_ERRORS as exc:
+            logger.warning(
+                "sql.repository.create_refetch_fallback",
+                table=getattr(self, "_table", getattr(self, "table_name", "<unknown>")),
+                key_field=self.key_field,
+                error_type=type(exc).__name__,
+            )
             key_val = created.get(self.key_field)
             if key_val is not None:
                 found = await self.find_by_id(key_val)
@@ -130,7 +177,13 @@ class GenericRepository(SQLRepository[TEntity, TKey], Generic[TEntity, TKey]):
             return cast("TEntity", updated)
         try:
             return self._row_to_entity(updated)
-        except Exception:  # noqa: BLE001 — partial dict update lacks non-updated required fields
+        except _MAPPING_ERRORS as exc:
+            logger.warning(
+                "sql.repository.update_refetch_fallback",
+                table=getattr(self, "_table", getattr(self, "table_name", "<unknown>")),
+                key_field=self.key_field,
+                error_type=type(exc).__name__,
+            )
             key_val = updated.get(self.key_field)
             if key_val is not None:
                 found = await self.find_by_id(key_val)
@@ -213,12 +266,12 @@ class GenericRepository(SQLRepository[TEntity, TKey], Generic[TEntity, TKey]):
             **keyword_filters,
         )
 
-    async def get(self, key: TKey) -> TEntity | None:  # type: ignore[override]
+    async def get(self, item_id: str) -> TEntity | None:
         """Get a single entity by primary key.
 
         Convenience alias for ``find_by_id()``.
         """
-        return cast("TEntity | None", await self.find_by_id(key))
+        return cast("TEntity | None", await self.find_by_id(cast("TKey", item_id)))
 
     async def save_many(self, entities: list[TEntity]) -> list[TEntity]:
         """Persist *entities*, creating or updating each as appropriate.
@@ -237,7 +290,7 @@ class GenericRepository(SQLRepository[TEntity, TKey], Generic[TEntity, TKey]):
         """
         return [await self.save(entity) for entity in entities]
 
-    async def delete_many(self, item_ids: list[TKey]) -> int:  # type: ignore[override]
+    async def delete_many(self, item_ids: list[str]) -> int:
         """Delete every entity whose primary key appears in *item_ids*.
 
         Delegates to :meth:`delete` so the post-delete hooks run for each
@@ -249,5 +302,5 @@ class GenericRepository(SQLRepository[TEntity, TKey], Generic[TEntity, TKey]):
         Returns:
             Number of entities actually deleted.
         """
-        outcomes = [await self.delete(item_id) for item_id in item_ids]
+        outcomes = [await self.delete(cast("TKey", item_id)) for item_id in item_ids]
         return sum(1 for deleted in outcomes if deleted)

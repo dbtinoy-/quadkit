@@ -187,6 +187,37 @@ class _AuthCheckMixin:
 
         return False
 
+    def effective_permissions(self, user: Any) -> set[str]:
+        """Return every permission *user* holds, inheritance included.
+
+        Roles name permissions through the RBAC registry; the per-user
+        ``permissions`` list is only the ad-hoc grants. A client that shows or
+        hides a control from the user record alone hides everything the
+        registry granted, so anything reporting a caller's capabilities must
+        ask this instead.
+
+        Args:
+            user: A ``User`` model, a principal mapping, or anything exposing
+                ``roles``.
+
+        Returns:
+            The flattened permission set, empty when *user* carries no roles.
+        """
+        if not user:
+            return set()
+        roles = (
+            user.get("roles") if isinstance(user, dict) else getattr(user, "roles", None)
+        )
+        role = (
+            user.get("role") if isinstance(user, dict) else getattr(user, "role", None)
+        )
+        flattened = set(self._parse_list(roles)) if roles else set()
+        if role:
+            flattened.add(str(role))
+        if not flattened:
+            return set()
+        return set(self._get_user_permissions(self._flatten_roles(flattened)))
+
     def has_any_role(self, user: Any, roles: list[str]) -> bool:
         """Check if user has any of the given roles."""
         if not user:

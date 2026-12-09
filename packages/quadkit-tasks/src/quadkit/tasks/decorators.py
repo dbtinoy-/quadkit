@@ -7,10 +7,12 @@ queue metadata plus a lightweight discovery registry.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from functools import update_wrapper
 import inspect
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast, overload
 
+from quadkit.tasks._submission import enqueue_accepted_id
 from quadkit.tasks.models.job import JobProtocol
 from quadkit.tasks.types import Priority
 
@@ -176,8 +178,9 @@ def task(
                     else func_idempotency_key
                 ),
             )
-            await task_queue.enqueue(job)
-            return job
+            accepted_id = await enqueue_accepted_id(task_queue, job)
+            # Do not mutate an object a backend may already be using.
+            return replace(job, id=accepted_id)
 
         func_max_retries = max_retries
         func_timeout = timeout

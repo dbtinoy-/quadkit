@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-events"
-version = "0.0.50"
+version = "0.0.60"
 description = "Event Sourcing and CQRS engine for Quadkit Framework - Domain events, aggregates, and projections"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -35,23 +35,27 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "quadkit>=0.0.50",
-    "quadkit-contracts>=0.0.50",
-    "typing-extensions>=4.0.0",
-    "typer>=0.9.0",
-    "jinja2>=3.1.0",
+    "quadkit>=0.0.60",
+    "quadkit-contracts>=0.0.60",
+    "pydantic>=2.0.0,<3",
 ]
 authors = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 maintainers = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 
 [project.license]
 text = "Apache-2.0"
 
 [project.optional-dependencies]
+cli = [
+    "typer>=0.9.0",
+]
+encryption = [
+    "cryptography>=41.0.0,<52",
+]
 postgres = [
     "asyncpg>=0.29.0",
 ]
@@ -76,7 +80,7 @@ messaging = [
     "azure-servicebus>=7.0.0",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -94,7 +98,7 @@ all = [
     "aio-pika>=9.0.0",
     "aiokafka>=0.10.0",
     "azure-servicebus>=7.0.0",
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -124,7 +128,7 @@ dev = [
     "mypy>=1.0.0",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -202,6 +206,8 @@ markers = [
 ]
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed"]
 packages = [
     "src/quadkit",
 ]

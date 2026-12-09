@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.workflow.steps import SagaStep
 
@@ -20,10 +20,10 @@ def saga_step(
     """Decorator to mark saga step methods."""
 
     def decorator(func: Callable) -> Callable:
-        func._saga_step_name = name  # type: ignore[attr-defined]
-        func._saga_is_compensation = compensation  # type: ignore[attr-defined]
-        func._saga_max_retries = max_retries  # type: ignore[attr-defined]
-        func._saga_retry_delay = retry_delay  # type: ignore[attr-defined]
+        cast("Any", func)._saga_step_name = name
+        cast("Any", func)._saga_is_compensation = compensation
+        cast("Any", func)._saga_max_retries = max_retries
+        cast("Any", func)._saga_retry_delay = retry_delay
         return func
 
     return decorator
@@ -46,17 +46,28 @@ class SagaBase:
             method = getattr(self.__class__, attr_name, None)
             if method is None:
                 continue
-            step_name = getattr(method, "_saga_step_name", None)
-            if step_name is None:
+            if not hasattr(method, "_saga_step_name"):
                 continue
-            if getattr(method, "_saga_is_compensation", False):
+            step_name = method._saga_step_name
+            if type(step_name) is not str or not step_name.strip():
+                raise ValueError("Invalid saga step name")
+            is_compensation = getattr(method, "_saga_is_compensation", False)
+            if type(is_compensation) is not bool:
+                raise ValueError("Invalid saga compensation flag")
+            if is_compensation:
+                if step_name in compensations:
+                    raise ValueError("Duplicate saga compensation")
                 compensations[step_name] = getattr(self, attr_name)
             else:
+                if step_name in actions:
+                    raise ValueError("Duplicate saga action")
                 actions[step_name] = getattr(self, attr_name)
                 retries[step_name] = getattr(method, "_saga_max_retries", 3)
                 delays[step_name] = getattr(method, "_saga_retry_delay", 1.0)
-                if step_name not in order:
-                    order.append(step_name)
+                order.append(step_name)
+
+        if compensations.keys() - actions.keys():
+            raise ValueError("Saga compensation has no matching action")
 
         return [
             SagaStep(

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import inspect
 import types
-from typing import Any, Callable, Union, get_args, get_origin, get_type_hints
+from typing import Any, Union, cast, get_args, get_origin, get_type_hints
 
 
 def _parse_param_descriptions(docstring: str | None) -> dict[str, str]:
@@ -40,7 +41,9 @@ def _parse_param_descriptions(docstring: str | None) -> dict[str, str]:
             if stripped and not line.startswith("  ") and not line.startswith("\t"):
                 if stripped.endswith(":") and " " not in stripped.rstrip(":"):
                     if current_param:
-                        descriptions[current_param] = " ".join(current_desc_parts).strip()
+                        descriptions[current_param] = " ".join(
+                            current_desc_parts
+                        ).strip()
                     in_args = False
                     current_param = None
                     current_desc_parts = []
@@ -125,10 +128,7 @@ def _build_schema(
             continue
 
         param_type = hints.get(param_name)
-        if param_type is not None:
-            prop = _python_type_to_json_schema(param_type)
-        else:
-            prop = {}
+        prop = _python_type_to_json_schema(param_type) if param_type is not None else {}
 
         # Inject description from docstring
         if param_name in descriptions:
@@ -199,7 +199,7 @@ def _python_type_to_json_schema(py_type: Any) -> dict[str, Any]:
 
     # Pydantic models
     if hasattr(py_type, "model_json_schema"):
-        return py_type.model_json_schema()
+        return cast("dict[str, Any]", py_type.model_json_schema())
 
     # Plain type(None)
     if py_type is type(None):
@@ -207,14 +207,19 @@ def _python_type_to_json_schema(py_type: Any) -> dict[str, Any]:
 
     # Annotated[T, ...] → extract inner type T
     import typing
-    if origin is getattr(typing, "Annotated", type(None)) or str(origin).startswith("typing.Annotated"):
+
+    if origin is getattr(typing, "Annotated", type(None)) or str(origin).startswith(
+        "typing.Annotated"
+    ):
         # get_args(py_type)[0] is the base type
         args = get_args(py_type)
         if args:
             return _python_type_to_json_schema(args[0])
 
     # Literal[...] → {"type": "...", "enum": [...]}
-    if origin is getattr(typing, "Literal", type(None)) or str(origin).startswith("typing.Literal"):
+    if origin is getattr(typing, "Literal", type(None)) or str(origin).startswith(
+        "typing.Literal"
+    ):
         args = get_args(py_type)
         if not args:
             return {}
@@ -227,16 +232,17 @@ def _python_type_to_json_schema(py_type: Any) -> dict[str, Any]:
             base_type = "number"
         elif isinstance(first_val, bool):
             base_type = "boolean"
-            
+
         return {"type": base_type, "enum": list(args)}
 
     # enum.Enum
     import enum
+
     if isinstance(py_type, type) and issubclass(py_type, enum.Enum):
         values = [e.value for e in py_type]
         if not values:
             return {"type": "string"}
-        
+
         first_val = values[0]
         base_type = "string"
         if isinstance(first_val, int):
@@ -245,7 +251,7 @@ def _python_type_to_json_schema(py_type: Any) -> dict[str, Any]:
             base_type = "number"
         elif isinstance(first_val, bool):
             base_type = "boolean"
-            
+
         return {"type": base_type, "enum": values}
 
     _PYTHON_TO_JSON: dict[type, str] = {
@@ -267,6 +273,7 @@ def _python_type_to_json_schema(py_type: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Backward-compat alias — internal callers may use _python_type_to_json
 # ---------------------------------------------------------------------------
+
 
 def _python_type_to_json(py_type: Any) -> str:
     """Return the JSON schema type string for a Python type.

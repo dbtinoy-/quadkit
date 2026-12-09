@@ -367,7 +367,7 @@ class PostgresProvider(DatabaseDriver):
 
         return InsertResult(
             inserted_id=inserted_id,
-            affected_rows=len(rows) if rows else 1,
+            affected_rows=len(rows),
             execution_time=ctx.get_execution_time(),
             success=True,
         )

@@ -11,7 +11,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import pkgutil
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.logging import get_logger
 
@@ -119,7 +119,7 @@ class ProviderScanner:
         if not params:
             return provider_cls()
         if "config" in params:
-            return provider_cls(config=config)  # type: ignore[call-arg]
+            return cast("Provider", cast("Any", provider_cls)(config=config))
 
         return provider_cls()
 

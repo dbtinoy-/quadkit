@@ -139,7 +139,7 @@ class CachedUserStore:
         )
         if cached_data:
             logger.debug("L2 cache HIT for user ID: %s", user_id)
-            user = self._deserialize_user(cached_data)  # type: ignore[arg-type]
+            user = self._deserialize_user(cast("dict[str, Any]", cached_data))
 
             # Store in L1 cache
             self._memory_cache[cache_key] = {
@@ -195,7 +195,7 @@ class CachedUserStore:
         )
         if cached_data:
             logger.debug("L2 cache HIT for email: %s", email)
-            user = self._deserialize_user(cached_data)  # type: ignore[arg-type]
+            user = self._deserialize_user(cast("dict[str, Any]", cached_data))
 
             # Store in L1 cache
             self._memory_cache[cache_key] = {

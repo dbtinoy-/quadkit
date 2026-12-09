@@ -1,0 +1,19 @@
+{
+  "measured_version": "0.0.60",
+  "environment": {
+    "python": "3.11.2",
+    "runs": 5,
+    "aggregate": "median of 5 process runs",
+    "batch": "200 ops per timed batch, 5 batches per run"
+  },
+  "authority": "candidate record only; NOT methodology-reviewed",
+  "excludes": {
+    "event_publish_ms": "per-op cost varies ~70% within one process"
+  },
+  "cache_set_ms": 0.007085,
+  "cache_get_ms": 0.005701,
+  "event_publish_handle_ms": 0.077627,
+  "sql_repo_crud_ms": 0.801265,
+  "llm_token_count_ms": 0.000153,
+  "llm_prompt_sanitize_ms": 0.033084
+}

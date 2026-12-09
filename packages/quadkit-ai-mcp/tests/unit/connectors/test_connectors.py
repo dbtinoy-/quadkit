@@ -756,7 +756,10 @@ class TestFilesystemConnector:
     ) -> None:
         outside = tmp_path.parent / "outside.txt"
         outside.write_text("secret")
-        (sandbox / "link").symlink_to(outside)
+        try:
+            (sandbox / "link").symlink_to(outside)
+        except OSError as exc:
+            pytest.skip(f"symlinks unavailable: {exc}")
         conn = FilesystemConnector(str(sandbox))
         r = await conn.call_tool("read_file", {"path": "link"})
         assert r.is_error
@@ -772,7 +775,10 @@ class TestFilesystemConnector:
     ) -> None:
         outside = tmp_path.parent / "outside.txt"
         outside.write_text("secret")
-        (sandbox / "link").symlink_to(outside)
+        try:
+            (sandbox / "link").symlink_to(outside)
+        except OSError as exc:
+            pytest.skip(f"symlinks unavailable: {exc}")
         conn = FilesystemConnector(str(sandbox))
         r = await conn.call_tool("search_files", {"pattern": "*"})
         assert "link" not in r.content[0]["text"]
@@ -784,8 +790,14 @@ class TestFilesystemConnector:
     ) -> None:
         outside = tmp_path.parent / "outside.txt"
         outside.write_text("secret")
-        (sandbox / "out_link").symlink_to(outside)
-        (sandbox / "in_link").symlink_to(sandbox / "docs" / "a.txt")
+        try:
+            (sandbox / "out_link").symlink_to(outside)
+        except OSError as exc:
+            pytest.skip(f"symlinks unavailable: {exc}")
+        try:
+            (sandbox / "in_link").symlink_to(sandbox / "docs" / "a.txt")
+        except OSError as exc:
+            pytest.skip(f"symlinks unavailable: {exc}")
         conn = FilesystemConnector(str(sandbox))
         res = await conn.list_resources()
         names = [r["name"] for r in res]

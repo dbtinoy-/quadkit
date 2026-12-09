@@ -8,7 +8,7 @@ async-iteration support.
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 import contextvars
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Generic, TypeVar
@@ -71,6 +71,7 @@ class BoundedChannel(Generic[T]):
         #: either in the queue or in the consumer's hands — there is no tick
         #: in between where ``is_empty`` lies.
         self._wakeup = asyncio.Event()
+        self._space_wakeup = asyncio.Event()
 
     async def send(self, item: T) -> None:
         """Send an item, blocking if the channel is full.
@@ -81,31 +82,20 @@ class BoundedChannel(Generic[T]):
         Raises:
             ChannelClosedError: If the channel has been closed.
         """
-        # Check closed under lock, but release BEFORE the blocking put()
-        # to avoid deadlocking close() when the queue is full.
-        async with self._lock:
-            if self._closed:
-                msg = "Cannot send to closed channel"
-                raise ChannelClosedError(msg)
-
         wrapped = _ContextualItem(item=item, ctx=contextvars.copy_context())
-        try:
-            await self._queue.put(wrapped)
-        except asyncio.CancelledError:
-            # If cancelled mid-put, attempt to preserve the item so it
-            # is not silently lost.  put_nowait can fail if the queue is
-            # full, but that means the item was never actually enqueued.
-            with suppress(asyncio.QueueFull):
+        while True:
+            # The check and enqueue have no await between them; close and send
+            # therefore have a single ordering on the owning event loop.
+            if self._closed:
+                raise ChannelClosedError("Cannot send to closed channel")
+            try:
                 self._queue.put_nowait(wrapped)
-                self._wakeup.set()
-            raise
-        except asyncio.QueueFull:
-            msg = "Channel is full"
-            raise ChannelFullError(
-                msg,
-                capacity=self.capacity,
-            ) from None
-        self._wakeup.set()
+            except asyncio.QueueFull:
+                self._space_wakeup.clear()
+                await self._space_wakeup.wait()
+                continue
+            self._wakeup.set()
+            return
 
     def send_nowait(self, item: T) -> None:
         """Send an item without blocking.
@@ -171,7 +161,9 @@ class BoundedChannel(Generic[T]):
         """
         while True:
             try:
-                return self._queue.get_nowait()
+                item = self._queue.get_nowait()
+                self._space_wakeup.set()
+                return item
             except asyncio.QueueEmpty:
                 if self._closed:
                     msg = "Channel is closed"
@@ -193,6 +185,7 @@ class BoundedChannel(Generic[T]):
         """
         try:
             wrapped: _ContextualItem[T] = self._queue.get_nowait()
+            self._space_wakeup.set()
         except asyncio.QueueEmpty:
             if self._closed:
                 msg = "Channel is closed"
@@ -212,6 +205,7 @@ class BoundedChannel(Generic[T]):
         async with self._lock:
             self._closed = True
             self._wakeup.set()
+            self._space_wakeup.set()
 
     @property
     def is_closed(self) -> bool:

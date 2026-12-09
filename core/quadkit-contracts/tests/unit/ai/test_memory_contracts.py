@@ -1,7 +1,8 @@
 """Tests for memory contracts."""
 
+from datetime import UTC, datetime
+
 import pytest
-from datetime import datetime, timezone
 
 from quadkit.contracts.ai.memory import (
     ConsolidationResult,
@@ -26,7 +27,7 @@ class TestMemoryDataclasses:
             owner_id="owner-1",
             content="test",
             role="user",
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
         )
         with pytest.raises(AttributeError):
             entry.importance = 0.8
@@ -38,7 +39,7 @@ class TestMemoryDataclasses:
             owner_id="owner-1",
             content="test",
             role="user",
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
         )
         assert entry.importance == 0.5
         assert entry.metadata == {}
@@ -66,7 +67,7 @@ class TestMemoryDataclasses:
             owner_id="owner-1",
             content="test",
             role="user",
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
         )
         result = MemorySearchResult(entry=entry, score=0.95, source="episodic")
         with pytest.raises(AttributeError):
@@ -162,16 +163,18 @@ class TestMemoryProtocols:
         assert isinstance(SemanticMemoryProtocol, type)
 
         class MockSemantic:
-            async def store_fact(self, subject, predicate, object_, confidence):
+            async def store_fact(
+                self, owner_id, subject, predicate, object_, confidence
+            ):
                 pass
 
-            async def query_facts(self, subject):
+            async def query_facts(self, owner_id, subject):
                 return []
 
-            async def get_entity_facts(self, entity):
+            async def get_entity_facts(self, owner_id, entity):
                 return []
 
-            async def update_fact(self, fact_id, confidence):
+            async def update_fact(self, owner_id, fact_id, confidence):
                 pass
 
             async def health_check(self, timeout=5.0):

@@ -100,8 +100,8 @@ class TaskDependencyCycleError(TaskError):
 
     The scheduler validates the dependency graph upon each :meth:`schedule_job`
     call.  If adding the new job's :attr:`~quadkit.tasks.models.job.JobProtocol.depends_on`
-    edges would create a cycle, this exception is raised before the job is stored,
-    preventing a runtime deadlock.
+    edges would create a cycle, this exception is raised before the job is stored.
+    This metadata validation does not enforce runtime dependency ordering.
 
     Attributes:
         cycle: Ordered list of job IDs/names that form the cycle

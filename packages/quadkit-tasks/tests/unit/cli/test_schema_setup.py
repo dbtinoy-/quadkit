@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from quadkit.contracts.cli.contributions import SchemaSetupResult
+from quadkit.contracts.data import QueryResult
 from quadkit.tasks.cli.schema_setup import ensure_scheduled_jobs, ensure_workflow_states
 
 
@@ -13,7 +14,7 @@ async def test_ensure_scheduled_jobs_reports_created_when_absent():
     """Absent table yields CREATED."""
     db = AsyncMock()
     db.table_exists.return_value = False
-    db.execute.return_value = None
+    db.execute.return_value = QueryResult([], 0, 0.0, True)
 
     outcome = await ensure_scheduled_jobs(db)
 
@@ -21,11 +22,25 @@ async def test_ensure_scheduled_jobs_reports_created_when_absent():
 
 
 @pytest.mark.asyncio
+async def test_ensure_scheduled_jobs_reports_failed_ddl_result():
+    """A failed provider result must not be reported as table creation."""
+    db = AsyncMock()
+    db.table_exists.return_value = False
+    db.execute.return_value = QueryResult([], 0, 0.0, False, "private error")
+
+    outcome = await ensure_scheduled_jobs(db)
+
+    assert outcome.status == SchemaSetupResult.FAILED
+    assert outcome.message == "Schema setup failed (RuntimeError)"
+    assert "private" not in outcome.message
+
+
+@pytest.mark.asyncio
 async def test_ensure_workflow_states_reports_already_present():
     """Existing table yields ALREADY_PRESENT."""
     db = AsyncMock()
     db.table_exists.return_value = True
-    db.execute.return_value = None
+    db.execute.return_value = QueryResult([], 0, 0.0, True)
 
     outcome = await ensure_workflow_states(db)
 

@@ -109,9 +109,30 @@ class PushChannelProtocol(Protocol):
         ...
 
 
+@runtime_checkable
+class NotificationConsentProtocol(Protocol):
+    """Structural contract for notification consent checks.
+
+    Implementations decide whether a recipient has granted consent to receive
+    a notification on a given channel/topic. Dispatchers or channels should
+    deny delivery when consent is not granted.
+    """
+
+    async def has_consent(
+        self,
+        *,
+        channel: str,
+        recipient: str,
+        topic: str | None = None,
+    ) -> bool:
+        """Return True when delivery is allowed by recipient consent."""
+        ...
+
+
 __all__ = [
     "DeliveryChannelProtocol",
     "DeliveryDispatcherProtocol",
+    "NotificationConsentProtocol",
     "PushChannelProtocol",
     "SMSChannelProtocol",
 ]

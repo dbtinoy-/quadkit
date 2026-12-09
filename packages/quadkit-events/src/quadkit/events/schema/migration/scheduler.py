@@ -167,7 +167,7 @@ class MigrationScheduler:
         except Exception as e:  # noqa: BLE001 — migration job catch-all; marks job failed without crashing scheduler
             job["status"] = "failed"
             job["error"] = str(e)
-            logger.exception("Migration job %s failed", job_id)
+            logger.error("Migration job %s failed", job_id, error_type=type(e).__name__)
 
     async def _delayed_migration(self, job_id: str, delay: float) -> None:
         """Run a delayed migration."""

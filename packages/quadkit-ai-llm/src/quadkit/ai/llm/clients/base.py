@@ -110,7 +110,7 @@ class AbstractLLMClient(ABC):
                     sanitize_llm_error(err)
                 )  # Non-retryable or max retries reached
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
                 await self._circuit_breaker.record_failure(e)
                 if not self._is_retryable_exception(e) or attempt == self.max_retries:
                     raise _sanitize_llm_exception(e) from None
@@ -169,7 +169,7 @@ class AbstractLLMClient(ABC):
 
                     raise err
 
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — records the failure on the circuit breaker, which decides whether to re-raise
                     await self._circuit_breaker.record_failure(e)
                     if (
                         emitted_chunk
@@ -216,7 +216,7 @@ class AbstractLLMClient(ABC):
 
                 return Err(sanitize_llm_error(err))
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
                 await self._circuit_breaker.record_failure(e)
                 if not self._is_retryable_exception(e) or attempt == self.max_retries:
                     raise _sanitize_llm_exception(e) from None
@@ -252,9 +252,14 @@ class AbstractLLMClient(ABC):
         """
         if isinstance(err, (LLMRateLimitError, LLMTimeoutError)):
             return False
-        if "connection" in str(err).lower() or "timeout" in str(err).lower():
+        text = str(err).lower()
+        # A timeout retry costs another full timeout window and starves the
+        # router's cascade, which advances to the next entry instead.
+        if "timed out" in text or "timeout" in text:
+            return False
+        if "connection" in text:
             return True
-        return "503" in str(err) or "502" in str(err) or "504" in str(err)
+        return "503" in text or "502" in text or "504" in text
 
     def _is_retryable_exception(self, e: Exception) -> bool:
         """Determine if a raised exception should trigger a retry.
@@ -262,11 +267,17 @@ class AbstractLLMClient(ABC):
         Rate limits and request timeouts fail fast (cascade advancement
         handles them); authentication and validation errors are permanent.
         """
-        if isinstance(e, (LLMRateLimitError, LLMTimeoutError)):
+        if isinstance(e, (LLMRateLimitError, LLMTimeoutError, LLMAuthenticationError)):
             return False
-        if isinstance(e, LLMAuthenticationError):
+        # Provider SDKs raise their own timeout type (e.g. APITimeoutError),
+        # not LLMTimeoutError, so classify by class name and message too — a
+        # retried timeout is another full timeout window the cascade cannot
+        # afford.
+        name = type(e).__name__.lower()
+        text = str(e).lower()
+        if "timeout" in name or "timed out" in text or "timeout" in text:
             return False
-        return not ("invalid" in str(e).lower() or "not found" in str(e).lower())
+        return not ("invalid" in text or "not found" in text)
 
     async def _backoff(self, attempt: int) -> None:
         """Apply exponential backoff before the next retry."""

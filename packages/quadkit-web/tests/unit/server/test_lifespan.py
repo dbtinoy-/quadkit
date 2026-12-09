@@ -73,7 +73,7 @@ class TestLifespan:
             mock_db_pool.close.assert_called_once()
             mock_redis.close.assert_called_once()
             # Should log errors
-            mock_logger.exception.assert_called()
+            mock_logger.error.assert_called()
 
     @pytest.mark.asyncio
     async def test_background_tasks_handled(self):

@@ -8,7 +8,6 @@ Projections maintain read-optimized views of data by processing events.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-import contextlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -115,8 +114,9 @@ class ProjectionProtocol(ABC):
     async def apply(self, event: Event) -> None:
         """Apply an event to update the projection.
 
-        M-05: If ``idempotent_apply`` is True, events with a sequence number
-        less than or equal to the current projection position are ignored.
+        If ``idempotent_apply`` is True, older events and repeated positive
+        sequence numbers are ignored. Zero is the uninitialized marker, so
+        a zero-position event is not deduplicated.
 
         Args:
             event: Event to process
@@ -124,14 +124,20 @@ class ProjectionProtocol(ABC):
         # M-05: Skip if already processed
         if self.idempotent_apply:
             event_pos = getattr(event, "sequence_number", None)
-            if event_pos is not None and event_pos <= self.position:
+            if event_pos is not None and (
+                event_pos < self.position
+                or (event_pos > 0 and event_pos == self.position)
+            ):
                 return
 
         # First try to find a decorated handler
         handler = self._get_event_handler(event)
         if handler:
             await handler(event)
-        # No fallback shims — unknown events are ignored
+        elif self.can_handle(event):
+            # A declared event with no handler must never be checkpointed as
+            # successfully applied. Undeclared direct calls remain no-ops.
+            raise RuntimeError("No handler for declared projection event")
 
     def _get_event_handler(self, event: Event) -> Callable | None:
         """Get the event handler for the given event type.
@@ -160,25 +166,32 @@ class ProjectionProtocol(ABC):
                     return cast("Callable", attr)
 
         # 2) Per-projection registered handlers (registry pattern)
-        # Lazily invoke subclass registration hook if nothing registered yet.
         if not getattr(self, "_registered_event_handlers", []):
-            with contextlib.suppress(AttributeError, TypeError):
+            # Roll back partial registration if the hook raises; retrying after
+            # an explicit resume must not silently use a partial registry.
+            previous = list(getattr(self, "_registered_event_handlers", []))
+            try:
                 self._register_event_handlers()
+            except BaseException:  # noqa: BLE001 — restores the previous handler set before propagating the failure
+                self._registered_event_handlers = previous
+                raise
 
         for handler in getattr(self, "_registered_event_handlers", []):
             can_handle = getattr(handler, "can_handle", None)
             if not callable(can_handle):
-                continue
-            try:
-                if can_handle(event):
-                    # Return a callable wrapper that invokes handler.handle_event
-                    async def _wrapper(evt: Event) -> None:
-                        await handler.handle_event(evt)
+                raise TypeError("Invalid projection event handler")
+            decision = can_handle(event)
+            if type(decision) is not bool:
+                raise TypeError("Projection handler decision must be boolean")
+            if decision:
+                handle_event = getattr(handler, "handle_event", None)
+                if not callable(handle_event):
+                    raise TypeError("Invalid projection event handler")
 
-                    return _wrapper
-            except (TypeError, ValueError, AttributeError):
-                # GuardProtocol against misbehaving handler implementations
-                continue
+                async def _wrapper(evt: Event) -> None:
+                    await handle_event(evt)
+
+                return _wrapper
 
         return None
 

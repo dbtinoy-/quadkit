@@ -31,7 +31,7 @@ class InboxConfig(BaseConfig):
 
     config_section: ClassVar[str] = "inbox"
 
-    model_config: ClassVar[ConfigDict] = ConfigDict(  # type: ignore[typeddict-unknown-key]
+    model_config: ClassVar[ConfigDict] = ConfigDict(  # type: ignore[typeddict-unknown-key]  # extra key accepted by the runtime schema but absent from the TypedDict
         env_prefix=_INBOX_ENV_PREFIX,
         env_nested_delimiter=_INBOX_ENV_NESTED_DELIMITER,
         extra="ignore",

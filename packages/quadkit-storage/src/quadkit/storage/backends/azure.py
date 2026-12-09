@@ -34,7 +34,10 @@ from quadkit.storage.backends._azure_helpers import (
 )
 from quadkit.storage.backends.base import AbstractDriver
 from quadkit.storage.exceptions import StorageError
-from quadkit.storage.lib.content_type import get_content_type
+from quadkit.storage.lib.content_type import (
+    get_content_type,
+    get_content_type_from_data,
+)
 from quadkit.storage.lib.paths import sanitize_path
 
 if TYPE_CHECKING:
@@ -67,6 +70,7 @@ class AzureDriver(AbstractDriver):
         account_name: str,
         account_key: str | SecretStr,
         container: str,
+        service_config: Any | None = None,
     ) -> None:
         """Initialise the Azure Blob Storage driver.
 
@@ -86,6 +90,9 @@ class AzureDriver(AbstractDriver):
 
         self.account_name = account_name
         self.container = container
+        # Upload policy from ``StorageConfig.service``; ``None`` when the driver
+        # is constructed directly, which skips enforcement.
+        self.service_config = service_config
         # Store key as SecretStr; unwrap only at the SDK boundary.
         self._account_key: SecretStr = (
             account_key
@@ -144,6 +151,13 @@ class AzureDriver(AbstractDriver):
             else get_content_type(key)
         )
 
+        # Enforce the configured size/MIME policy before anything is sent.
+        self._enforce_upload_policy(
+            size_bytes=len(content),
+            content_type=resolved_content_type,
+            sniffed=get_content_type_from_data(content[:4096]),
+        )
+
         try:
             from azure.storage.blob import (
                 ContentSettings,
@@ -169,10 +183,8 @@ class AzureDriver(AbstractDriver):
                 last_modified=datetime.now(UTC),
                 metadata=upload_options.metadata if upload_options else None,
             )
-        except Exception as exc:
-            logger.exception(
-                "azure_upload_failed container=%s key=%s", self.container, key
-            )
+        except Exception as exc:  # noqa: BLE001 — translates any driver failure into StorageError
+            logger.error("azure_upload_failed container=%s key=%s", self.container, key)
             raise StorageError(
                 f"Azure upload failed for {key!r}: {exc}",
                 details={
@@ -202,7 +214,7 @@ class AzureDriver(AbstractDriver):
             downloader = await blob_client.download_blob()
             data: bytes = await downloader.readall()
             return data
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise reraise_blob_error(exc, self, "download", path)
 
     async def stream(
@@ -219,6 +231,7 @@ class AzureDriver(AbstractDriver):
         Yields:
             Raw byte chunks.
         """
+        self._validate_chunk_size(chunk_size)
         key = self._normalize_path(path)
         try:
             blob_client = self._container_client.get_blob_client(key)
@@ -228,7 +241,7 @@ class AzureDriver(AbstractDriver):
                 # honour the caller's requested chunk_size.
                 for i in range(0, len(chunk), chunk_size):
                     yield chunk[i : i + chunk_size]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise reraise_blob_error(exc, self, "stream", path)
 
     async def delete(self, path: str) -> None:
@@ -245,7 +258,7 @@ class AzureDriver(AbstractDriver):
         try:
             blob_client = self._container_client.get_blob_client(key)
             await blob_client.delete_blob()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise reraise_blob_error(exc, self, "delete", path)
 
     async def exists(self, path: str) -> bool:
@@ -267,7 +280,7 @@ class AzureDriver(AbstractDriver):
         try:
             blob_client = self._container_client.get_blob_client(key)
             return bool(await blob_client.exists())
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: classify and raise a typed error
             if is_blob_not_found(exc):
                 return False
             raise StorageError(
@@ -311,7 +324,7 @@ class AzureDriver(AbstractDriver):
                 etag=props.get("etag", ""),
                 metadata=dict(props.get("metadata", {})) or None,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise reraise_blob_error(exc, self, "info", path)
 
     async def list(self, prefix: str = "") -> AsyncGenerator[FileInfo, None]:
@@ -340,7 +353,7 @@ class AzureDriver(AbstractDriver):
                     last_modified=last_modified,
                     etag=item.get("etag", ""),
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: classify and raise a typed error
             raise StorageError(
                 f"Azure list failed for container={self.container} prefix={prefix!r}: {exc}"
             ) from exc
@@ -404,7 +417,7 @@ class AzureDriver(AbstractDriver):
                 f"/{self.container}/{key}"
             )
             return f"{base_url}?{sas_token}"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: classify and raise a typed error
             raise StorageError(
                 f"Azure presigned URL failed for {path!r}: {exc}",
                 details={
@@ -441,9 +454,13 @@ class AzureDriver(AbstractDriver):
                 },
                 duration_ms=latency_ms,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             latency_ms = (time.time() - start_time) * 1000
-            logger.exception("azure_health_check_failed container=%s", self.container)
+            logger.error(
+                "azure_health_check_failed container=%s",
+                self.container,
+                error_type=type(exc).__name__,
+            )
             return HealthCheckResult(
                 component=self.container,
                 status=HealthStatus.UNHEALTHY,

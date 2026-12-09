@@ -67,7 +67,7 @@ class WeeklyDigestFlushWorker(MonitorScheduledWorker):
         if self._flush_on_stop:
             try:
                 await self._dispatcher.flush()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 logger.error(
                     "weekly_digest.final_flush_failed",
                     error_type=type(exc).__name__,

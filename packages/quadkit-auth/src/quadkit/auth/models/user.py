@@ -71,6 +71,23 @@ class User(DomainModel):
     )
     login_count: int = Field(default=0, description="Total number of logins")
 
+    # Single-use flow tokens. Declared (not dynamic attributes) so stores
+    # and type-checkers see them; `exclude=True` keeps these bearer
+    # credentials out of model_dump()/to_public_dict() — undeclared extras
+    # would otherwise be swept into public representations.
+    password_reset_token: str | None = Field(
+        default=None, exclude=True, description="Pending password-reset token"
+    )
+    password_reset_expires_at: datetime | None = Field(
+        default=None, exclude=True, description="Password-reset token expiry"
+    )
+    verification_token: str | None = Field(
+        default=None, exclude=True, description="Pending account-verification token"
+    )
+    verification_expires_at: datetime | None = Field(
+        default=None, exclude=True, description="Account-verification token expiry"
+    )
+
     # Optional metadata for specialized use cases
     delegations: list[Any] = Field(
         default_factory=list, description="Active identity delegations"

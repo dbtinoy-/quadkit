@@ -178,10 +178,14 @@ def sanitize_llm_error(error: Exception) -> LLMError:
     generic :class:`LLMError`.
     """
     if not isinstance(error, LLMError):
-        return LLMError(
+        safe_error = LLMError(
             "LLM provider request failed",
             details={"error_type": type(error).__name__},
         )
+        safe_error.__cause__ = None
+        safe_error.__context__ = None
+        safe_error.__suppress_context__ = True
+        return safe_error
 
     safe_error = copy(error)
     error_type = type(error).__name__

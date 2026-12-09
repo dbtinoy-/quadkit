@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from quadkit.logging import get_logger
+from quadkit.logging import get_logger, safe_error_type
+from quadkit.notification.delivery._email_snapshot import snapshot_retry_email
+from quadkit.notification.delivery._validation import (
+    nonnegative_integer,
+    positive_finite,
+    representable_future,
+)
 from quadkit.notification.delivery.exceptions import PermanentDeliveryFailure
 from quadkit.result import Err, Ok, Result
 
@@ -12,6 +18,13 @@ if TYPE_CHECKING:
     from quadkit.contracts.notification.delivery import DeliveryStoreProtocol
 
 logger = get_logger(__name__)
+
+
+def _safe_log(level: str, event: str, **fields: Any) -> None:
+    try:
+        getattr(logger, level)(event, **fields)
+    except Exception:  # noqa: BLE001 — observability must not change delivery state
+        pass
 
 
 class DeferredRetryMailer:
@@ -72,13 +85,18 @@ class DeferredRetryMailer:
             ``Err(PermanentDeliveryFailure)`` when the first failure is terminal
             under ``max_retries``. Later failures are terminalized by the worker.
         """
-        if self._max_retries < 1:
-            raise ValueError("max_retries must be at least 1")
-        if self._base_delay <= 0:
-            raise ValueError("base_delay must be positive")
-        delivery_id = await self._store.create_pending(message)
+        max_retries = self._max_retries
+        base_delay = self._base_delay
+        if not nonnegative_integer(max_retries) or max_retries < 1:
+            raise ValueError("max_retries must be a positive integer")
+        if not positive_finite(base_delay):
+            raise ValueError("base_delay must be positive and finite")
+        if not representable_future(base_delay):
+            raise ValueError("base_delay must fit a future timestamp")
+        message = snapshot_retry_email(message)
+        delivery_id = await self._store.create_pending(snapshot_retry_email(message))
         claimed = await self._store.claim_delivery(delivery_id)
-        if not claimed:
+        if claimed is not True:
             raise RuntimeError("newly created delivery could not be claimed")
 
         recipient_value = getattr(message, "to", None)
@@ -90,36 +108,46 @@ class DeferredRetryMailer:
         )
 
         try:
-            result = await self._backend.send(message)
+            result = await self._backend.send(snapshot_retry_email(message))
         except Exception as exc:  # noqa: BLE001 — persist transport faults for retry
-            reason = f"{type(exc).__name__}: {exc}"
+            reason = safe_error_type(exc)
             await self._store.complete_attempt(
                 delivery_id, attempt_number, outcome="failed", error=reason
             )
-            return await self._schedule_or_fail(delivery_id, attempt_number, reason)
+            return await self._schedule_or_fail(
+                delivery_id, attempt_number, reason, max_retries, base_delay
+            )
 
         if result.is_ok():
             await self._store.complete_attempt(
                 delivery_id, attempt_number, outcome="delivered"
             )
             await self._store.mark_delivered(delivery_id)
-            logger.info("mail_delivered", delivery_id=delivery_id)
+            _safe_log("info", "mail_delivered", delivery_id=delivery_id)
             return Ok(delivery_id)
 
-        error = str(result.unwrap_err())
+        error = safe_error_type(result.unwrap_err())
         await self._store.complete_attempt(
             delivery_id, attempt_number, outcome="failed", error=error
         )
-        return await self._schedule_or_fail(delivery_id, attempt_number, error)
+        return await self._schedule_or_fail(
+            delivery_id, attempt_number, error, max_retries, base_delay
+        )
 
     async def _schedule_or_fail(
-        self, delivery_id: str, attempt_number: int, reason: str
+        self,
+        delivery_id: str,
+        attempt_number: int,
+        reason: str,
+        max_retries: int,
+        base_delay: float,
     ) -> Result[str, PermanentDeliveryFailure]:
         """Persist the deferred retry or terminal failure."""
-        if attempt_number < self._max_retries:
-            delay = self._base_delay * (2 ** (attempt_number - 1))
+        if attempt_number < max_retries:
+            delay = base_delay * (2 ** (attempt_number - 1))
             await self._store.schedule_retry(delivery_id, delay)
-            logger.warning(
+            _safe_log(
+                "warning",
                 "mail_delivery_retry_scheduled",
                 delivery_id=delivery_id,
                 attempt=attempt_number,
@@ -129,7 +157,8 @@ class DeferredRetryMailer:
             return Ok(delivery_id)
 
         await self._store.mark_failed(delivery_id, reason=reason)
-        logger.error(
+        _safe_log(
+            "error",
             "mail_delivery_permanently_failed",
             delivery_id=delivery_id,
             attempts=attempt_number,

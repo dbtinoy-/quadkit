@@ -176,7 +176,7 @@ class RetryPolicy:
         try:
             self.config.on_retry(attempt, error)
         except Exception:  # noqa: BLE001 — a broken callback must not fail the request
-            logger.exception("Error in retry callback")
+            logger.error("Error in retry callback")
 
 
 __all__ = ["RetryPolicy"]

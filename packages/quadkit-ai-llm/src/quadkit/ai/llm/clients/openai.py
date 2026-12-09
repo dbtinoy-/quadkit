@@ -49,7 +49,7 @@ class OpenAIClient(AbstractLLMClient):
     - Error handling and rate limit management
 
     Example:
-        >>> from the optional provider module import ClientConfig
+        >>> from quadkit.ai import ClientConfig
         >>> config = ClientConfig(provider="openai", model="gpt-4-turbo")
         >>> client = OpenAIClient(config)
         >>> completion = await client.complete([

@@ -43,7 +43,7 @@ class SchemaManager:
         except Exception:  # noqa: BLE001 — primary probe failed for any reason; attempt the fallback
             # Fallback for other databases - log and attempt simple probe
             with contextlib.suppress(ImportError, AttributeError, RuntimeError):
-                logger.exception("table_exists primary check failed")
+                logger.error("table_exists primary check failed")
 
             try:
                 safe_name = Table(table_name)
@@ -52,7 +52,7 @@ class SchemaManager:
                 )
             except Exception:  # noqa: BLE001 — fallback probe failed; treat the table as absent
                 with contextlib.suppress(ImportError, AttributeError, RuntimeError):
-                    logger.exception("table_exists fallback probe failed")
+                    logger.error("table_exists fallback probe failed")
                 return False
             else:
                 return True
@@ -96,7 +96,15 @@ class SchemaManager:
                 else:
                     column_defs.append(f"{safe_col} INTEGER PRIMARY KEY AUTOINCREMENT")
             else:
-                column_defs.append(f"{safe_col} {col_type}")
+                if not isinstance(col_type, str) or not col_type.strip():
+                    raise ValueError(f"Invalid column type for {name!r}")
+                # Conservative allowlist: SQL type tokens, size/precision, spaces.
+                # Reject quotes, semicolons, comments, and other injection vectors.
+                import re
+
+                if not re.fullmatch(r"[A-Za-z0-9_(), ]+", col_type.strip()):
+                    raise ValueError(f"Unsafe column type for {name!r}: {col_type!r}")
+                column_defs.append(f"{safe_col} {col_type.strip()}")
 
         sql = f"CREATE TABLE {safe_table} ({', '.join(column_defs)})"
         executor = getattr(self.crud_operations, "provider", self.crud_operations)

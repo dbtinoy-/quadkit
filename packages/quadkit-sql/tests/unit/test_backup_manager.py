@@ -170,7 +170,7 @@ class TestBackupManager:
         assert backup_file.exists()
 
         # Verify backup contents
-        with open(backup_file) as f:
+        with open(backup_file, encoding="utf-8") as f:
             data = json.loads(f.read())
 
         assert "metadata" in data
@@ -241,7 +241,7 @@ class TestBackupManager:
 
         # Write backup file
         backup_path = tmp_path / "test_backup.json"
-        with open(backup_path, "w") as f:
+        with open(backup_path, "w", encoding="utf-8") as f:
             f.write(json.dumps(backup_data, default=str))
 
         # Restore backup
@@ -274,7 +274,7 @@ class TestBackupManager:
 
         # Create uncompressed backup
         backup1_path = tmp_path / "backup1.json"
-        with open(backup1_path, "w") as f:
+        with open(backup1_path, "w", encoding="utf-8") as f:
             f.write(json.dumps(backup_data))
 
         # Create compressed backup
@@ -315,7 +315,7 @@ class TestBackupManager:
         }
 
         backup_path = tmp_path / "valid_backup.json"
-        with open(backup_path, "w") as f:
+        with open(backup_path, "w", encoding="utf-8") as f:
             f.write(json.dumps(backup_data))
 
         result = await backup_manager.validate_backup(backup_path)
@@ -337,7 +337,7 @@ class TestBackupManager:
         }
 
         backup_path = tmp_path / "invalid_backup.json"
-        with open(backup_path, "w") as f:
+        with open(backup_path, "w", encoding="utf-8") as f:
             f.write(json.dumps(backup_data))
 
         result = await backup_manager.validate_backup(backup_path)

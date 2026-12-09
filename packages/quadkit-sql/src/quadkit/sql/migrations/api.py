@@ -51,7 +51,7 @@ async def rollback_migrations(
     steps: int = 1,
 ) -> None:
     manager = AlembicManager(connection_string, migrations_path)
-    await manager.rollback(steps)  # type: ignore[attr-defined]
+    await manager.downgrade(f"-{steps}")
 
 
 async def rollback_to_revision(
@@ -60,7 +60,7 @@ async def rollback_to_revision(
     revision: str,
 ) -> None:
     manager = AlembicManager(connection_string, migrations_path)
-    await manager.rollback_to(revision)  # type: ignore[attr-defined]
+    await manager.downgrade(revision)
 
 
 async def migrate_up_dry_run(
@@ -89,7 +89,7 @@ async def rollback_dry_run(
     manager = AlembicManager(connection_string, migrations_path)
     return cast(
         "list[dict[str, Any]]",
-        await manager.rollback_dry_run(steps),  # type: ignore[attr-defined]
+        await manager.downgrade_dry_run(f"-{steps}"),
     )
 
 
@@ -108,7 +108,7 @@ async def create_migration_branch(
     parent_revision: str = "head",
 ) -> str:
     manager = AlembicManager(connection_string, migrations_path)
-    return await manager.create_branch(branch_name, parent_revision)  # type: ignore[call-arg]
+    return await manager.create_branch(branch_name, parent_revision=parent_revision)
 
 
 async def merge_migration_branches(

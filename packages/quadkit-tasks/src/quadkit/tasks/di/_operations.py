@@ -11,6 +11,7 @@ from quadkit.contracts.infra.tasks import (
     TaskQueueProtocol,
 )
 from quadkit.logging import get_logger
+from quadkit.tasks._submission import enqueue_accepted_id
 from quadkit.tasks.decorators import unwrap_task_handler
 from quadkit.tasks.di._attrs import _TaskAttrsMixin
 from quadkit.tasks.exceptions import TaskRegistrationError
@@ -97,26 +98,19 @@ class _TaskOperationsMixin(_TaskAttrsMixin):
                 self.schedule_job_sync(
                     job_template=task_func.signature(), cron_expression=cron
                 )
-        except Exception:
+        except Exception:  # noqa: BLE001 — unregisters a handler that failed to register, then propagates
             self.registry.unregister(task_name)
             self.refresh_worker_handlers()
             raise
 
     async def enqueue_job(self, job: JobProtocol) -> str:
-        """Return the job ID only after acceptance; raise queue rejection.
+        """Return the queue-assigned ID on acceptance or raise on failure.
 
-        The provider's string-returning API cannot represent an Err value.
-        Preserve the backend's typed error rather than acknowledge a job the
-        queue rejected. Infrastructure exceptions propagate unchanged.
+        Explicit typed queue rejections are preserved. A raised exception or
+        malformed acknowledgement becomes a sanitized unknown-outcome error;
+        cancellation propagates and may also follow acceptance.
         """
-        result = await self.queue.enqueue(job)
-        if result.is_err():
-            raise result.unwrap_err()
-        return job.id
-
-    async def _enqueue_job(self, job: JobProtocol) -> None:
-        """Internal method to enqueue jobs (used by scheduler)"""
-        await self.enqueue_job(job)
+        return await enqueue_accepted_id(self.queue, job)
 
     def schedule_job_sync(
         self,

@@ -51,10 +51,10 @@ class MigrationOrchestrator:
         # Handle cases where it might be called as MigrationOrchestrator(url) or (provider, url)
         if isinstance(provider, str) and database_url is None:
             self.provider = None
-            self.database_url = provider
+            self.database_url: str | None = provider
         else:
             self.provider = provider
-            self.database_url = database_url  # type: ignore[assignment]
+            self.database_url = database_url
 
         self.connection_string = self.database_url  # Compatibility
 
@@ -121,12 +121,12 @@ class MigrationOrchestrator:
         local_manifest = self.base_path / "migrations" / "manifest.yaml"
         if local_manifest.exists():
             try:
-                with local_manifest.open() as f:
+                with local_manifest.open(encoding="utf-8") as f:
                     manifest = yaml.safe_load(f)
                     manifest["path"] = local_manifest.parent
                     packages.append(manifest)
-            except Exception:  # noqa: BLE001 — a broken local manifest must not abort migration discovery
-                logger.exception("Failed to load local manifest: %s", local_manifest)
+            except (OSError, yaml.YAMLError, TypeError, AttributeError, ValueError):
+                logger.error("Failed to load local manifest: %s", local_manifest)
         elif (self.base_path / "migrations").exists():
             # If no manifest but migrations dir exists, treat as a generic package
             packages.append(
@@ -149,12 +149,12 @@ class MigrationOrchestrator:
                     if manifest_path.parent == (self.base_path / "migrations"):
                         continue
 
-                    with manifest_path.open() as f:
+                    with manifest_path.open(encoding="utf-8") as f:
                         manifest = yaml.safe_load(f)
                         manifest["path"] = manifest_path.parent
                         packages.append(manifest)
-                except Exception:  # noqa: BLE001 — one broken manifest must not abort discovery of the remaining packages
-                    logger.exception("Failed to load manifest: %s", manifest_path)
+                except (OSError, yaml.YAMLError, TypeError, AttributeError, ValueError):
+                    logger.error("Failed to load manifest: %s", manifest_path)
         else:
             logger.debug(
                 "Package root %s not found; skipping framework discovery.",

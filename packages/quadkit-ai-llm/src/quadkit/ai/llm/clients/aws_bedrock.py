@@ -104,7 +104,8 @@ class BedrockClient(AbstractLLMClient):
             import boto3
         except ImportError as exc:
             raise ImportError(
-                "BedrockClient requires 'boto3'. Install with: pip install boto3"
+                "BedrockClient requires 'boto3'. "
+                "Install with: pip install quadkit-ai-llm[bedrock]"
             ) from exc
 
         extra: dict[str, Any] = config.extra or {}

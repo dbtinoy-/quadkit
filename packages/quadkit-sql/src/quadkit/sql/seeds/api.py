@@ -1,4 +1,8 @@
-"""Convenience async API wrappers for SeedManager."""
+"""Convenience async API wrappers for SeedManager.
+
+Trust boundary: seed files are trusted operator/developer input. Do not pass
+untrusted paths or content.
+"""
 
 from __future__ import annotations
 

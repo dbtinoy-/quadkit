@@ -18,7 +18,7 @@ conventions as the rest of the optional provider.
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.mcp.exceptions import MCPError
 from quadkit.logging import (
@@ -52,23 +52,24 @@ class ObservableToolHandler:
         """
         self._inner = inner
         self._metrics = metrics
-        self._tool_calls_total = metrics._collector.create_counter(  # type: ignore[attr-defined]
+        collector = cast("Any", metrics)._collector
+        self._tool_calls_total = collector.create_counter(
             name="mcp_tool_calls_total",
             description="Total MCP tool calls by name and status",
         )
-        self._tool_duration = metrics._collector.create_histogram(  # type: ignore[attr-defined]
+        self._tool_duration = collector.create_histogram(
             name="mcp_tool_call_duration_seconds",
             description="MCP tool call duration in seconds",
             buckets=[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0],
         )
-        self._errors_total = metrics._collector.create_counter(  # type: ignore[attr-defined]
+        self._errors_total = collector.create_counter(
             name="mcp_errors_total",
             description="Total MCP errors by operation",
         )
 
-    async def list_tools(self) -> dict[str, Any]:
+    async def list_tools(self) -> Result[dict[str, Any], MCPError]:
         """Delegate to inner handler."""
-        return await self._inner.list_tools()  # type: ignore[return-value]
+        return await self._inner.list_tools()
 
     async def call_tool(
         self,
@@ -136,55 +137,56 @@ class ObservableResourceHandler:
         """
         self._inner = inner
         self._metrics = metrics
-        self._resource_reads_total = metrics._collector.create_counter(  # type: ignore[attr-defined]
+        collector = cast("Any", metrics)._collector
+        self._resource_reads_total = collector.create_counter(
             name="mcp_resource_reads_total",
             description="Total MCP resource reads by URI scheme and status",
         )
-        self._errors_total = metrics._collector.create_counter(  # type: ignore[attr-defined]
+        self._errors_total = collector.create_counter(
             name="mcp_errors_total",
             description="Total MCP errors by operation",
         )
 
-    async def list_resources(self) -> dict[str, Any]:
+    async def list_resources(self) -> Result[dict[str, Any], MCPError]:
         """Delegate to inner handler."""
-        return await self._inner.list_resources()  # type: ignore[return-value]
+        return await self._inner.list_resources()
 
-    async def list_templates(self) -> dict[str, Any]:
+    async def list_templates(self) -> Result[dict[str, Any], MCPError]:
         """Delegate to inner handler."""
-        return await self._inner.list_templates()  # type: ignore[return-value]
+        return await self._inner.list_templates()
 
-    async def read_resource(self, uri: str) -> dict[str, Any]:
+    async def read_resource(self, uri: str) -> Result[dict[str, Any], MCPError]:
         """Observe read_resource and delegate.
 
         Args:
             uri: Resource URI.
 
         Returns:
-            Resource content dict from the inner handler.
+            Result from the inner handler.
         """
         scheme = uri.split("://", maxsplit=1)[0] if "://" in uri else "unknown"
-        try:
-            result = await self._inner.read_resource(uri)
+        result = await self._inner.read_resource(uri)
+        if result.is_ok():
             self._resource_reads_total.increment(
                 labels={"scheme": scheme, "status": "success"}
             )
-            return result  # type: ignore[return-value]
-        except Exception as exc:  # noqa: BLE001 — metric recording is best-effort
+        else:
             self._resource_reads_total.increment(
                 labels={"scheme": scheme, "status": "error"}
             )
+            error = result.unwrap_err()
             self._errors_total.increment(
                 labels={
                     "operation": "resource_read",
-                    "error_type": type(exc).__name__,
+                    "error_type": type(error).__name__,
                 }
             )
             logger.debug(
                 "mcp_resource_read_error",
                 scheme=scheme,
-                error_type=type(exc).__name__,
+                error_type=type(error).__name__,
             )
-            raise
+        return result
 
 
 __all__ = ["ObservableResourceHandler", "ObservableToolHandler"]

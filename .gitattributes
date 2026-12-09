@@ -7,3 +7,22 @@ packages/quadkit-web/src/quadkit/web/static/docs/*.js linguist-generated
 
 # Lockfile collapsed in diffs
 uv.lock linguist-generated
+
+# Binary assets — never line-ending normalize or CRLF-mangle these
+*.png binary
+*.webp binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.avif binary
+*.ico binary
+*.mp3 binary
+*.wav binary
+*.mp4 binary
+*.woff2 binary
+*.pdf binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
+*.bin binary

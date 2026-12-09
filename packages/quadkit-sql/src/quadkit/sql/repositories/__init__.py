@@ -79,7 +79,6 @@ __all__ = [
     "GenericRepository",
     "SQLRepository",
     "SqlSpecification",
-    "_RLSMixin",
     "cacheable",
     "field",
     "timed",

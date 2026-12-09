@@ -70,7 +70,12 @@ def _run_plain_repl(use_ipython: bool = False) -> None:
     """Run a plain Python REPL."""
     if use_ipython:
         try:
-            from IPython import start_ipython  # type: ignore[import-not-found]
+            # Optional dependency, absent unless its extra is installed. The
+            # reason stays on the ignore line: the justification gate reads
+            # the comment token, not the prose around it.
+            from IPython import (  # type: ignore[import-not-found]  # optional extra
+                start_ipython,
+            )
 
             start_ipython()
             return

@@ -118,7 +118,7 @@ class TransactionMiddleware(AbstractMiddleware[Message, Any]):
             await context.commit()
         except (RuntimeError, ValueError, TypeError, AttributeError):
             with contextlib.suppress(OSError, ValueError, TypeError):
-                logger.exception("Transaction failed, rolling back")
+                logger.error("Transaction failed, rolling back")
             await context.rollback()
             raise
         finally:
@@ -195,7 +195,7 @@ class UnitOfWorkMiddleware(AbstractMiddleware[Message, Any]):
             return result
         except (RuntimeError, ValueError, TypeError, AttributeError):
             with contextlib.suppress(OSError, ValueError, TypeError):
-                logger.exception("UnitOfWork failed, rolling back")
+                logger.error("UnitOfWork failed, rolling back")
             if hasattr(uow, "rollback"):
                 await uow.rollback()
             raise

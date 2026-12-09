@@ -15,7 +15,9 @@ from quadkit.sql.repositories.base import SQLRepository
 
 
 class QueryRecordingProvider:
-    def __init__(self, rows: list[dict[str, Any]] | None = None, success: bool = True) -> None:
+    def __init__(
+        self, rows: list[dict[str, Any]] | None = None, success: bool = True
+    ) -> None:
         self._rows = rows if rows is not None else []
         self._success = success
         self.queries: list[tuple[str, list[Any] | None]] = []
@@ -45,7 +47,9 @@ class DictRepo(SQLRepository[dict[str, Any], int]):
         return dict(row)
 
 
-def _repo(rows: list[dict[str, Any]] | None = None, **kw: Any) -> tuple[DictRepo, QueryRecordingProvider]:
+def _repo(
+    rows: list[dict[str, Any]] | None = None, **kw: Any
+) -> tuple[DictRepo, QueryRecordingProvider]:
     p = QueryRecordingProvider(rows)
     return DictRepo(p, **kw), p
 
@@ -81,10 +85,11 @@ class TestFindById:
         query, _ = p.queries[0]
         assert "deleted_at" not in query
 
-    async def test_failure_returns_none(self) -> None:
+    async def test_failure_raises(self) -> None:
         repo, provider = _repo()
         provider._success = False
-        assert await repo.find_by_id(1) is None
+        with pytest.raises(RepositoryError, match="Failed to find entity"):
+            await repo.find_by_id(1)
 
     async def test_db_error_wrapped(self) -> None:
         from quadkit.sql.exceptions import RepositoryError
@@ -265,3 +270,46 @@ class TestExists:
         p.execute_query = boom  # type: ignore[method-assign]
         with pytest.raises(RepositoryError, match="Failed to check existence"):
             await repo.exists()
+
+
+@pytest.mark.parametrize("operation", ["find_by_id", "find_one", "find_many", "count"])
+@pytest.mark.parametrize("rows", [[], [{"id": 1, "count": 1}]])
+async def test_read_failure_result_raises_without_provider_message(
+    operation, rows
+) -> None:
+    """A failed result is never absence, even if it contains rows."""
+    repo, provider = _repo(rows)
+    provider._success = False
+    call = getattr(repo, operation)
+    with pytest.raises(RepositoryError) as raised:
+        await (call(1) if operation == "find_by_id" else call())
+    assert "boom" not in str(raised.value)
+    assert raised.value.__cause__ is None
+
+
+@pytest.mark.parametrize("operation", ["find_by_id", "find_one", "find_many", "count"])
+async def test_read_provider_exception_is_wrapped(operation) -> None:
+    repo, provider = _repo()
+
+    async def fail_query(query: str, params: Any = None) -> QueryResult:
+        raise DatabaseError("provider detail")
+
+    provider.execute_query = fail_query  # type: ignore[method-assign]
+    call = getattr(repo, operation)
+    with pytest.raises(RepositoryError) as raised:
+        await (call(1) if operation == "find_by_id" else call())
+    assert "provider detail" not in str(raised.value)
+    assert isinstance(raised.value.__cause__, DatabaseError)
+
+
+@pytest.mark.parametrize("operation", ["find_by_id", "find_one", "find_many", "count"])
+async def test_missing_provider_result_is_not_absence(operation) -> None:
+    repo, provider = _repo()
+
+    async def missing_query(query: str, params: Any = None) -> Any:
+        return None
+
+    provider.execute_query = missing_query  # type: ignore[method-assign]
+    call = getattr(repo, operation)
+    with pytest.raises(AttributeError):
+        await (call(1) if operation == "find_by_id" else call())

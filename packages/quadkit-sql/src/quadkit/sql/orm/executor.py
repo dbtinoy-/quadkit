@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+    from quadkit.contracts.data.sql.sql import RawSQL
+
 __all__ = ["SessionExecutor", "SessionmakerExecutor"]
 
 
@@ -45,6 +47,22 @@ def _params(
     return dict(params)
 
 
+def _trusted_sql(sql: Any, *, trusted: bool) -> str:
+    """Resolve a raw SQL string, enforcing an explicit trust boundary."""
+    from quadkit.contracts.data.sql.sql import RawSQL
+
+    if isinstance(sql, RawSQL):
+        return str(sql)
+    if not isinstance(sql, str):
+        raise TypeError("sql must be a str or RawSQL")
+    if not trusted:
+        raise ValueError(
+            "Raw SQL execution requires trusted=True; pass a trusted RawSQL or "
+            "mark the call trusted only for static/internal SQL"
+        )
+    return sql
+
+
 class SessionExecutor:
     """Execute raw SQL on one session, inside the owner's transaction."""
 
@@ -52,20 +70,58 @@ class SessionExecutor:
         self._session = session
 
     async def execute(
-        self, sql: str, params: Mapping[str, Any] | tuple[Any, ...] | None = None
+        self,
+        sql: str | RawSQL,
+        params: Mapping[str, Any] | tuple[Any, ...] | None = None,
+        *,
+        trusted: bool = False,
     ) -> None:
-        await self._session.execute(sa.text(sql), _params(params))
+        await self._session.execute(
+            sa.text(_trusted_sql(sql, trusted=trusted)), _params(params)
+        )
+
+    async def execute_with_rowcount(
+        self,
+        sql: str | RawSQL,
+        params: Mapping[str, Any] | tuple[Any, ...] | None = None,
+        *,
+        trusted: bool = False,
+    ) -> int:
+        """Execute a mutation in the owner's transaction and return its row count.
+
+        A nonnegative integer count is required; unsupported or malformed
+        driver results raise instead of claiming that a write succeeded.
+        """
+        result = await self._session.execute(
+            sa.text(_trusted_sql(sql, trusted=trusted)), _params(params)
+        )
+        count = getattr(result, "rowcount", None)
+        if type(count) is not int or count < 0:
+            raise RuntimeError("SQL mutation row count is unavailable")
+        return count
 
     async def fetch_all(
-        self, sql: str, params: Mapping[str, Any] | tuple[Any, ...] | None = None
+        self,
+        sql: str | RawSQL,
+        params: Mapping[str, Any] | tuple[Any, ...] | None = None,
+        *,
+        trusted: bool = False,
     ) -> list[dict[str, Any]]:
-        result = await self._session.execute(sa.text(sql), _params(params))
+        result = await self._session.execute(
+            sa.text(_trusted_sql(sql, trusted=trusted)), _params(params)
+        )
         return [dict(row) for row in result.mappings().all()]
 
     async def fetch_one(
-        self, sql: str, params: Mapping[str, Any] | tuple[Any, ...] | None = None
+        self,
+        sql: str | RawSQL,
+        params: Mapping[str, Any] | tuple[Any, ...] | None = None,
+        *,
+        trusted: bool = False,
     ) -> dict[str, Any] | None:
-        result = await self._session.execute(sa.text(sql), _params(params))
+        result = await self._session.execute(
+            sa.text(_trusted_sql(sql, trusted=trusted)), _params(params)
+        )
         row = result.mappings().first()
         return dict(row) if row is not None else None
 
@@ -77,22 +133,53 @@ class SessionmakerExecutor:
         self._sessionmaker = sessionmaker
 
     async def execute(
-        self, sql: str, params: Mapping[str, Any] | tuple[Any, ...] | None = None
+        self,
+        sql: str | RawSQL,
+        params: Mapping[str, Any] | tuple[Any, ...] | None = None,
+        *,
+        trusted: bool = False,
     ) -> None:
         async with self._sessionmaker() as session, session.begin():
-            await session.execute(sa.text(sql), _params(params))
+            await session.execute(
+                sa.text(_trusted_sql(sql, trusted=trusted)), _params(params)
+            )
+
+    async def execute_with_rowcount(
+        self,
+        sql: str | RawSQL,
+        params: Mapping[str, Any] | tuple[Any, ...] | None = None,
+        *,
+        trusted: bool = False,
+    ) -> int:
+        """Execute and commit one mutation, returning its verified row count."""
+        async with self._sessionmaker() as session, session.begin():
+            return await SessionExecutor(session).execute_with_rowcount(
+                sql, params, trusted=trusted
+            )
 
     async def fetch_all(
-        self, sql: str, params: Mapping[str, Any] | tuple[Any, ...] | None = None
+        self,
+        sql: str | RawSQL,
+        params: Mapping[str, Any] | tuple[Any, ...] | None = None,
+        *,
+        trusted: bool = False,
     ) -> list[dict[str, Any]]:
         async with self._sessionmaker() as session:
-            result = await session.execute(sa.text(sql), _params(params))
+            result = await session.execute(
+                sa.text(_trusted_sql(sql, trusted=trusted)), _params(params)
+            )
             return [dict(row) for row in result.mappings().all()]
 
     async def fetch_one(
-        self, sql: str, params: Mapping[str, Any] | tuple[Any, ...] | None = None
+        self,
+        sql: str | RawSQL,
+        params: Mapping[str, Any] | tuple[Any, ...] | None = None,
+        *,
+        trusted: bool = False,
     ) -> dict[str, Any] | None:
         async with self._sessionmaker() as session:
-            result = await session.execute(sa.text(sql), _params(params))
+            result = await session.execute(
+                sa.text(_trusted_sql(sql, trusted=trusted)), _params(params)
+            )
             row = result.mappings().first()
             return dict(row) if row is not None else None

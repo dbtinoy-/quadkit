@@ -113,7 +113,7 @@ class DatabaseQuotaBackend:
                 if exhausted_until is None:
                     return False
                 return bool(datetime.now(UTC) < exhausted_until)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "llm.quota.db: is_exhausted query failed",
                 error_type=safe_error_type(exc),
@@ -130,7 +130,7 @@ class DatabaseQuotaBackend:
             async with self._db.scoped_context():
                 conn = await self._db.get_scoped_connection()
                 await conn.execute(_INCREMENT_SQL, provider, self._today())
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "llm.quota.db: increment failed",
                 error_type=safe_error_type(exc),
@@ -151,7 +151,7 @@ class DatabaseQuotaBackend:
                 conn = await self._db.get_scoped_connection()
                 await conn.execute(_MARK_EXHAUSTED_SQL, provider, self._today(), expiry)
                 logger.info("llm.quota.db: quota marked exhausted")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "llm.quota.db: mark_exhausted failed",
                 error_type=safe_error_type(exc),
@@ -167,7 +167,7 @@ class DatabaseQuotaBackend:
             async with self._db.scoped_context():
                 conn = await self._db.get_scoped_connection()
                 await conn.execute(_RECORD_ERROR_SQL, provider, self._today())
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "llm.quota.db: record_error failed",
                 error_type=safe_error_type(exc),
@@ -196,7 +196,7 @@ class DatabaseQuotaBackend:
                     is_exhausted=row["is_exhausted"],
                     exhausted_until=row["exhausted_until"],
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "llm.quota.db: get_usage failed",
                 error_type=safe_error_type(exc),
@@ -223,7 +223,7 @@ class DatabaseQuotaBackend:
                     )
                     for row in rows
                 ]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "llm.quota.db: get_all_usage failed",
                 error_type=safe_error_type(exc),

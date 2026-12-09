@@ -72,7 +72,7 @@ class RabbitMQAdapterConfig(AdapterConfig):
         routing_key_prefix: Prefix for routing keys.
     """
 
-    connection_string: SecretStr  # type: ignore[assignment]
+    connection_string: SecretStr  # type: ignore[assignment]  # required dataclass field annotation
     exchange_name: str = "domain_events"
     exchange_type: str = "topic"
     queue_name: str = ""
@@ -288,7 +288,9 @@ class RabbitMQAdapter(MessageAdapter["Event"]):
                             await result
 
                     except Exception as e:  # noqa: BLE001 — logs per-message error and re-raises for aio-pika to nack
-                        logger.exception("Error processing message", error=str(e))
+                        logger.error(
+                            "Error processing message", error_type=type(e).__name__
+                        )
                         raise
 
             consumer_tag = await queue.consume(process_message)
@@ -307,7 +309,7 @@ class RabbitMQAdapter(MessageAdapter["Event"]):
             return subscription_id
 
         except Exception as e:  # noqa: BLE001 — wraps subscribe setup failure as RuntimeError
-            logger.exception("Failed to subscribe")
+            logger.error("Failed to subscribe", error_type=type(e).__name__)
             raise RuntimeError(f"Failed to subscribe: {e}") from e
 
     async def unsubscribe(self, subscription_id: str) -> None:
@@ -324,7 +326,7 @@ class RabbitMQAdapter(MessageAdapter["Event"]):
             await sub["queue"].cancel(sub["consumer_tag"])
             logger.info("Unsubscribed: %s", subscription_id)
         except Exception as e:  # noqa: BLE001 — best-effort unsubscribe cleanup; log and continue
-            logger.exception("Error unsubscribing", error=str(e))
+            logger.error("Error unsubscribing", error_type=type(e).__name__)
 
     async def publish_batch(self, events: list[Event]) -> None:
         """Publish multiple events in a batch.
@@ -371,5 +373,5 @@ class RabbitMQAdapter(MessageAdapter["Event"]):
             logger.info("Created dead letter queue: %s", queue_name)
 
         except Exception as e:  # noqa: BLE001 — wraps DLQ creation failure; re-raises
-            logger.exception("Failed to create DLQ", error=str(e))
+            logger.error("Failed to create DLQ", error_type=type(e).__name__)
             raise

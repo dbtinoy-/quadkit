@@ -1,0 +1,332 @@
+[build-system]
+requires = [
+    "hatchling",
+]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed"]
+packages = [
+    "src/quadkit",
+]
+
+[tool.ruff]
+extend = "../../pyproject.toml"
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+extend-ignore = [
+    "PYI063",  # `exit()` in protocol stubs — intentional for Protocol return types
+]
+# One ignore was removed here because it suppressed nothing:
+#   "S301" -- the comment claimed pickle was used for ML model serialization in
+#             "registry.py". No such module has ever existed in this package and
+#             no file in it imports pickle. The ignore therefore did not cover a
+#             reviewed trust boundary; it pre-authorised any future
+#             ``pickle.load`` on untrusted input. The rule stays on so a new
+#             unrestrained unpickle stays visible in review.
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+"src/quadkit/ai/governance/audit.py" = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.isort]
+known-first-party = ["quadkit"]
+force-sort-within-sections = true
+
+[tool.mypy]
+python_version = "3.13"
+namespace_packages = true
+explicit_package_bases = true
+mypy_path = ["src"]
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+warn_unreachable = true
+strict_equality = true
+show_error_codes = true
+overrides = [
+    { module = "tests.*", ignore_errors = true },
+    { module = "docs.*", ignore_errors = true },
+]
+
+[tool.black]
+line-length = 88
+target-version = [
+    "py311",
+]
+include = "\\.pyi?$"
+extend-exclude = "/(\n  # directories\n  \\.eggs\n  | \\.git\n  | \\.hg\n  | \\.mypy_cache\n  | \\.tox\n  | \\.venv\n  | build\n  | dist\n  | htmlcov\n  | .coverage\n)/\n"
+
+[tool.isort]
+profile = "black"
+line_length = 88
+known_first_party = [
+    "quadkit",
+]
+multi_line_output = 3
+include_trailing_comma = true
+force_grid_wrap = 0
+use_parentheses = true
+ensure_newline_before_comments = true
+
+[tool.uv.sources.quadkit]
+workspace = true
+
+[tool.uv.sources.quadkit-contracts]
+workspace = true
+
+[tool.uv.sources.quadkit-ai-llm]
+workspace = true
+
+[tool.uv.sources.quadkit-ai-rag]
+workspace = true
+
+[tool.uv.sources.quadkit-testing]
+workspace = true
+
+[tool.uv.sources.quadkit-vector]
+workspace = true
+
+[tool.pytest.ini_options]
+# Scoped to this package's own tree. The bare `quadkit.ai` name resolves to
+# the whole shared namespace, so this member's suite was grading sixteen
+# sibling distributions it does not depend on (llm, rag, agents, workers, ...).
+# Each of those declares and enforces its own much stricter floor (78-89%)
+# from its own rootdir; measuring them here again only diluted this gate.
+addopts = [
+    "--cov=src/quadkit/ai",
+    "--cov-report=html",
+    "--cov-report=term",
+    "--cov-fail-under=85",
+]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+    "integration: mark a test as an integration test",
+    "scenario: marks cross-package scenario integration tests",
+]
+
+[project]
+name = "quadkit-ai"
+version = "0.0.60"
+description = "AI Layer for Quadkit Framework - Native LLM, Vector, RAG integration"
+readme = "README.md"
+requires-python = ">=3.11"
+keywords = [
+    "ai",
+    "llm",
+    "rag",
+    "vector",
+    "agents",
+    "framework",
+    "intelligence",
+    "artificial-intelligence",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+    "Framework :: AsyncIO",
+    "Typing :: Typed",
+]
+dependencies = [
+    "quadkit>=0.0.60",
+    "quadkit-contracts>=0.0.60",
+    "quadkit-ai-llm>=0.0.60",
+    "quadkit-ai-rag>=0.0.60",
+    "numpy>=1.25.0",
+    "typer>=0.9.0",
+]
+authors = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
+maintainers = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
+
+[project.license]
+text = "Apache-2.0"
+
+[project.optional-dependencies]
+llm = [
+    "quadkit-ai-llm>=0.0.60",
+    "openai>=1.0.0",
+    "anthropic>=0.20.0",
+    "ollama>=0.1.0",
+    "openrouter>=0.1.0",
+]
+vector = [
+    "quadkit-vector>=0.0.60",
+    "chromadb>=0.4.0",
+    "qdrant-client>=1.7.0",
+    "pgvector>=0.2.0",
+    "psycopg[binary]>=3.1.0",
+    "weaviate-client>=3.20.0",
+    "pinecone-client>=2.2.0",
+    "milvus>=2.3.0,<2.3.6",
+]
+# The README's end-to-end example is a web app (a `Controller` served by
+# `run_server`), but `quadkit.web` is never imported by this package's own
+# source -- so it is a demo dependency, not a runtime one. Declared as an
+# extra to keep the base install free of starlette/jinja2 while making the
+# example installable: `pip install "quadkit-ai[web]"`.
+web = [
+    "quadkit-web>=0.0.60",
+]
+rag = [
+    "quadkit-ai-rag>=0.0.60",
+    "pypdf>=3.0.0",
+    "beautifulsoup4>=4.12.0",
+    "markdown>=3.5.0",
+    "sentence-transformers>=2.2.0",
+    "Pillow>=10.0.0",
+    "opencv-python-headless>=4.8.0",
+]
+llm-utils = [
+    "tiktoken>=0.5.0",
+    "jinja2>=3.1.0",
+    "redis>=5.0.0",
+]
+ai = [
+    "tiktoken>=0.5.0",
+    "jinja2>=3.1.0",
+    "chromadb>=0.4.0",
+    "qdrant-client>=1.7.0",
+    "pgvector>=0.2.0",
+    "pypdf>=3.0.0",
+    "scikit-learn>=1.3.0",
+]
+test = [
+    "quadkit-testing>=0.0.60",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.21.0",
+    "pytest-cov>=4.0.0",
+    "pytest-mock>=3.10.0",
+    "jsonschema>=4.0.0",
+    "pyyaml>=6.0",
+]
+dev = [
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+    "pre-commit>=3.0.0",
+    "types-Pillow>=9.0.0",
+    "types-beautifulsoup4>=4.12.0",
+    "types-PyYAML>=6.0",
+    "types-requests>=2.31.0",
+]
+docs = [
+    "mkdocs>=1.4.0",
+    "mkdocs-material>=9.0.0",
+]
+all = [
+    "quadkit-ai-llm>=0.0.60",
+    "quadkit-ai-rag>=0.0.60",
+    "quadkit-vector>=0.0.60",
+    "openai>=1.0.0",
+    "anthropic>=0.20.0",
+    "ollama>=0.1.0",
+    "chromadb>=0.4.0",
+    "qdrant-client>=1.7.0",
+    "pgvector>=0.2.0",
+    "psycopg[binary]>=3.1.0",
+    "weaviate-client>=3.20.0",
+    "pinecone-client>=2.2.0",
+    "milvus>=2.3.0,<2.3.6",
+    "pypdf>=3.0.0",
+    "beautifulsoup4>=4.12.0",
+    "markdown>=3.5.0",
+    "sentence-transformers>=2.2.0",
+    "scikit-learn>=1.3.0",
+    "xgboost>=2.0.0",
+    "joblib>=1.3.0",
+    "numpy>=1.25.0",
+    "scipy>=1.11.0",
+    "tiktoken>=0.5.0",
+    "jinja2>=3.1.0",
+    "redis>=5.0.0",
+    "quadkit-testing>=0.0.60",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.21.0",
+    "pytest-cov>=4.0.0",
+    "pytest-mock>=3.10.0",
+    "jsonschema>=4.0.0",
+    "pyyaml>=6.0",
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+    "pre-commit>=3.0.0",
+    "mkdocs>=1.4.0",
+    "mkdocs-material>=9.0.0",
+]
+
+[project.urls]
+Homepage = "https://dbtinoy-.github.io/quadkit"
+Repository = "https://github.com/dbtinoy-/quadkit"
+Documentation = "https://dbtinoy-.github.io/quadkit"
+Issues = "https://github.com/dbtinoy-/quadkit/issues"
+Changelog = "https://github.com/dbtinoy-/quadkit/blob/main/CHANGELOG.md"
+
+[project.entry-points."quadkit.modules"]
+ai = "quadkit.ai.module:AIModule"
+
+[project.entry-points."quadkit.config"]
+ai = "quadkit.ai.config:AIConfig"
+
+[project.entry-points."quadkit.cli.contributors"]
+ai = "quadkit.ai.cli.contributor:AICliContributor"
+
+[dependency-groups]
+dev = [
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+    "pre-commit>=3.0.0",
+    "types-Pillow>=9.0.0",
+    "types-beautifulsoup4>=4.12.0",
+    "types-PyYAML>=6.0",
+    "types-requests>=2.31.0",
+]
+test = [
+    "quadkit-testing>=0.0.60",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.21.0",
+    "pytest-cov>=4.0.0",
+    "pytest-mock>=3.10.0",
+    "jsonschema>=4.0.0",
+    "pyyaml>=6.0",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["src/quadkit/ai"]
+omit = [
+    "*/tests/*",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]

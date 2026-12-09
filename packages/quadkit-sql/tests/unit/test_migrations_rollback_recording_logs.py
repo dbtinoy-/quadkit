@@ -1,12 +1,11 @@
-import pytest
 from unittest.mock import patch
+
+import pytest
 
 from quadkit.contracts.exceptions import DatabaseError
 from quadkit.sql.migrations.manager import ALEMBIC_AVAILABLE, AlembicManager
 
-pytestmark = pytest.mark.skipif(
-    not ALEMBIC_AVAILABLE, reason="Alembic not installed"
-)
+pytestmark = pytest.mark.skipif(not ALEMBIC_AVAILABLE, reason="Alembic not installed")
 
 
 class BadSession:
@@ -58,5 +57,5 @@ async def test_apply_migration_rollback_failure_logs(tmp_path):
 
         assert any(
             "Rollback failed during migration apply" in str(meta)
-            for meta in mock_logger.exception.call_args_list
+            for meta in mock_logger.error.call_args_list
         )

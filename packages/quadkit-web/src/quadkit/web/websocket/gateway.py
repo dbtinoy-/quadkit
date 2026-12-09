@@ -73,7 +73,7 @@ def subscribe_message(event_type: str) -> Callable[[F], F]:
 
     def decorator(fn: F) -> F:
         existing: list[str] = getattr(fn, _SUBSCRIBE_MESSAGE_ATTR, [])
-        fn.__ws_subscribe_message__ = [*existing, event_type]  # type: ignore[attr-defined]
+        setattr(fn, _SUBSCRIBE_MESSAGE_ATTR, [*existing, event_type])
         return fn
 
     return decorator
@@ -88,7 +88,7 @@ def on_connect(fn: F) -> F:
     Args:
         fn: The async method to call on connection.
     """
-    fn.__ws_on_connect__ = True  # type: ignore[attr-defined]
+    setattr(fn, _ON_CONNECT_ATTR, True)
     return fn
 
 
@@ -98,7 +98,7 @@ def on_disconnect(fn: F) -> F:
     Args:
         fn: The async method to call upon disconnection.
     """
-    fn.__ws_on_disconnect__ = True  # type: ignore[attr-defined]
+    setattr(fn, _ON_DISCONNECT_ATTR, True)
     return fn
 
 
@@ -108,7 +108,7 @@ def on_error(fn: F) -> F:
     Args:
         fn: The async method to call when an error occurs.
     """
-    fn.__ws_on_error__ = True  # type: ignore[attr-defined]
+    setattr(fn, _ON_ERROR_ATTR, True)
     return fn
 
 
@@ -276,22 +276,23 @@ def websocket_gateway(
     """
 
     def decorator(cls: type) -> type:
+        target: Any = cls
         if ping_interval is not None:
-            cls.ping_interval = ping_interval  # type: ignore[attr-defined]
+            target.ping_interval = ping_interval
         if ping_timeout is not None:
-            cls.ping_timeout = ping_timeout  # type: ignore[attr-defined]
+            target.ping_timeout = ping_timeout
         if max_connections_per_user is not None:
-            cls.max_connections_per_user = max_connections_per_user  # type: ignore[attr-defined]
+            target.max_connections_per_user = max_connections_per_user
 
-        cls._ws_path = path  # type: ignore[attr-defined]
-        cls._ws_metadata = {  # type: ignore[attr-defined]
+        target._ws_path = path
+        target._ws_metadata = {
             "path": path,
             "ping_interval": ping_interval,
             "ping_timeout": ping_timeout,
             "max_connections_per_user": max_connections_per_user,
         }
-        cls._is_websocket_handler = True  # type: ignore[attr-defined]
-        cls._is_websocket_gateway = True  # type: ignore[attr-defined]
+        target._is_websocket_handler = True
+        target._is_websocket_gateway = True
         return cls
 
     return decorator

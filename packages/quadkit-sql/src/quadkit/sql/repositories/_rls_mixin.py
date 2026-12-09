@@ -74,33 +74,39 @@ class _RLSMixin:
         return query, params
 
     def _rls_validate_insert(self, data: dict[str, Any]) -> None:
-        """Validate that insert *data* carries all required scope columns.
+        """Require insert scope columns to match the current policy scope.
 
-        For repositories with an RLS policy, every INSERT must include a
-        value for each scope column.  This prevents rows from being written
-        without ownership markers.
+        The policy and scope values must be established by trusted application
+        code. Admin bypass deliberately permits missing or mismatched values.
+        Other write paths may not invoke this check; it is not database RLS.
 
         Args:
             data: The column→value dict that will be inserted.
 
         Raises:
-            ValueError: If a required scope column is absent or ``None``.
+            NoSecurityPolicyError: When no scope or admin bypass is active.
+            ValueError: If a required scope column is missing, null or mismatched.
         """
         policy = getattr(self, "_rls_policy", None)
         if policy is None:
             return
 
-        # Admin bypass is allowed to insert without scope columns.
         if policy.is_admin_bypass_active():
             return
 
+        table: str = getattr(self, "table_name", "unknown")
+        scope = policy.require_scope(table=table, operation="INSERT")
         for col in policy.columns:
-            if data.get(col.name) is None:
-                table: str = getattr(self, "table_name", "unknown")
+            value = data.get(col.name)
+            if value is None:
                 raise ValueError(
                     f"INSERT into '{table}' rejected by row-level security: "
-                    f"required scope column '{col.name}' is missing or None. "
-                    f"Provide a value or use with_admin_scope() for a bypass."
+                    f"required scope column '{col.name}' is missing or None."
+                )
+            if col.name not in scope.values or value != scope.values[col.name]:
+                raise ValueError(
+                    f"INSERT into '{table}' rejected by row-level security: "
+                    f"scope column '{col.name}' does not match the active scope."
                 )
 
     @asynccontextmanager

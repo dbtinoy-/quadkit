@@ -13,6 +13,21 @@ from quadkit.result import Err, Ok, Result
 logger = get_logger(__name__)
 
 
+def _redact_resource_uri(uri: str) -> str:
+    """Return a URI safe for audit logs (no query, fragment, or userinfo)."""
+    try:
+        from urllib.parse import urlsplit, urlunsplit
+
+        parts = urlsplit(uri)
+        # Drop query/fragment; keep scheme, host/path, no userinfo.
+        netloc = parts.hostname or ""
+        if parts.port:
+            netloc = f"{netloc}:{parts.port}"
+        return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    except Exception:  # noqa: BLE001 — redaction must never fail open
+        return "<redacted>"
+
+
 class ResourceHandler:
     """Handler for MCP resource-related methods.
 
@@ -70,20 +85,14 @@ class ResourceHandler:
                 )
             )
 
+        safe_uri = _redact_resource_uri(uri)
         try:
             content = await self._provider.read_resource(uri)
-            return Ok({"contents": [content]})
         except MCPResourceError as exc:
-            return Err(
-                MCPResourceError(
-                    message=f"Failed to read resource ({type(exc).__name__})",
-                    uri="resources/read",
-                )
-            )
-        except Exception as exc:  # noqa: BLE001 — read failures are logged, never raised
             error_type = type(exc).__name__
             logger.error(
                 "mcp_read_resource_error",
+                resource=safe_uri,
                 error_type=error_type,
             )
             return Err(
@@ -92,6 +101,22 @@ class ResourceHandler:
                     uri="resources/read",
                 )
             )
+        except Exception as exc:  # noqa: BLE001 — read failures are logged, never raised
+            error_type = type(exc).__name__
+            logger.error(
+                "mcp_read_resource_error",
+                resource=safe_uri,
+                error_type=error_type,
+            )
+            return Err(
+                MCPResourceError(
+                    message=f"Failed to read resource ({error_type})",
+                    uri="resources/read",
+                )
+            )
+
+        logger.info("mcp_read_resource_ok", resource=safe_uri)
+        return Ok({"contents": [content]})
 
     async def list_templates(self) -> Result[dict[str, Any], MCPError]:
         """Handle resources/templates/list method.

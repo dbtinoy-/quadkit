@@ -48,6 +48,7 @@ from quadkit.auth.storage.session_store import (
     SessionStore,
 )
 from quadkit.auth.storage.sql_sessions import SQLSessionStore
+from quadkit.auth.storage.sqlite_token_blacklist import SQLiteTokenBlacklist
 from quadkit.auth.storage.token_store import (
     CachedUserStore,
     InMemoryUserStore,
@@ -65,6 +66,7 @@ __all__ = [
     "RedisUserStore",
     "SQLSessionStore",
     "SQLUserStore",
+    "SQLiteTokenBlacklist",
     "SessionStore",
     "UserStoreProtocol",
 ]

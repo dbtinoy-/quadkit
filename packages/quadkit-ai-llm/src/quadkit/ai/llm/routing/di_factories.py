@@ -7,7 +7,7 @@ Used by ``LLMRoutingProvider`` to build a dict of provider-keyed
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.ai.llm.config import ClientConfig
 from quadkit.contracts.ai.thinking import ThinkingConfig
@@ -52,7 +52,7 @@ def _build_openai_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return OpenAIClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", OpenAIClient(config))
 
 
 def _build_anthropic_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -65,7 +65,7 @@ def _build_anthropic_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return AnthropicClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", AnthropicClient(config))
 
 
 def _build_groq_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -78,7 +78,7 @@ def _build_groq_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return GroqClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", GroqClient(config))
 
 
 def _build_gemini_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -91,7 +91,7 @@ def _build_gemini_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return GeminiClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", GeminiClient(config))
 
 
 def _build_mistral_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -104,7 +104,7 @@ def _build_mistral_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return MistralClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", MistralClient(config))
 
 
 def _build_cohere_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -117,7 +117,7 @@ def _build_cohere_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return CohereClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", CohereClient(config))
 
 
 def _build_openrouter_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -131,7 +131,7 @@ def _build_openrouter_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return OpenRouterClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", OpenRouterClient(config))
 
 
 def _build_deepseek_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -145,7 +145,7 @@ def _build_deepseek_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return OpenAICompatibleClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", OpenAICompatibleClient(config))
 
 
 def _build_together_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -159,7 +159,7 @@ def _build_together_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return OpenAICompatibleClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", OpenAICompatibleClient(config))
 
 
 def _build_fireworks_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -173,7 +173,7 @@ def _build_fireworks_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return OpenAICompatibleClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", OpenAICompatibleClient(config))
 
 
 def _build_ollama_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -186,7 +186,7 @@ def _build_ollama_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return OllamaClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", OllamaClient(config))
 
 
 def _build_openai_compatible_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -200,7 +200,7 @@ def _build_openai_compatible_client(p: ProviderConfig) -> LLMClientProtocol:
         timeout=float(p.timeout),
         thinking=_thinking_from_provider(p),
     )
-    return OpenAICompatibleClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", OpenAICompatibleClient(config))
 
 
 def _build_azure_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -215,7 +215,7 @@ def _build_azure_client(p: ProviderConfig) -> LLMClientProtocol:
         extra=p.extras,
         thinking=_thinking_from_provider(p),
     )
-    return AzureOpenAIClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", AzureOpenAIClient(config))
 
 
 def _build_cloudflare_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -228,7 +228,7 @@ def _build_cloudflare_client(p: ProviderConfig) -> LLMClientProtocol:
         extra=p.extras,
         thinking=_thinking_from_provider(p),
     )
-    return CloudflareWorkersClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", CloudflareWorkersClient(config))
 
 
 def _build_bedrock_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -241,7 +241,7 @@ def _build_bedrock_client(p: ProviderConfig) -> LLMClientProtocol:
         extra=p.extras,
         thinking=_thinking_from_provider(p),
     )
-    return BedrockClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", BedrockClient(config))
 
 
 def _build_vertex_client(p: ProviderConfig) -> LLMClientProtocol:
@@ -254,10 +254,10 @@ def _build_vertex_client(p: ProviderConfig) -> LLMClientProtocol:
         extra=p.extras,
         thinking=_thinking_from_provider(p),
     )
-    return VertexAIClient(config)  # type: ignore[return-value]
+    return cast("LLMClientProtocol", VertexAIClient(config))
 
 
-_CLIENT_FACTORIES: dict[str, object] = {
+_CLIENT_FACTORIES: dict[str, Any] = {
     "openai": _build_openai_client,
     "anthropic": _build_anthropic_client,
     "groq": _build_groq_client,
@@ -306,9 +306,9 @@ def create_routing_clients(config: LLMConfig) -> dict[str, LLMClientProtocol]:
             continue
 
         try:
-            clients[provider_cfg.key] = factory(provider_cfg)  # type: ignore[operator]
+            clients[provider_cfg.key] = cast("LLMClientProtocol", factory(provider_cfg))
             logger.info("llm.routing: built provider client")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "llm.routing: failed to build provider client",
                 error_type=safe_error_type(exc),

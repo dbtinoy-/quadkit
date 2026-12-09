@@ -60,11 +60,15 @@ async def test_close_is_idempotent_and_refuses_new_events() -> None:
     result = await bus.publish(_Happened())
     assert result.is_err()
     assert "closed" in str(result.unwrap_err())
-    assert not any(not task.done() for task in bus._background_tasks), "no drain task was started after close"
+    assert not any(not task.done() for task in bus._background_tasks), (
+        "no drain task was started after close"
+    )
 
 
 async def test_close_cancels_a_handler_that_outlives_the_timeout() -> None:
-    bus = EventBusImpl(config=EventBusConfig(retry_failed_handlers=False, handler_timeout_seconds=60))
+    bus = EventBusImpl(
+        config=EventBusConfig(retry_failed_handlers=False, handler_timeout_seconds=60)
+    )
     started = asyncio.Event()
 
     async def stuck(event: _Happened) -> None:
@@ -102,21 +106,43 @@ async def test_close_does_not_spend_the_timeout_on_a_foreign_drain_task() -> Non
     foreign_loop = asyncio.new_event_loop()
     worker = threading.Thread(target=foreign_loop.run_forever, daemon=True)
     worker.start()
+    foreign = []
     try:
-        asyncio.run_coroutine_threadsafe(bus.publish(_Happened()), foreign_loop).result(timeout=5)
-        foreign = [task for task in bus._background_tasks if task.get_loop() is foreign_loop]
-        assert foreign, "the drain task belongs to the loop that published, not this one"
-        assert all(task.get_loop() is not asyncio.get_running_loop() for task in foreign)
+        asyncio.run_coroutine_threadsafe(bus.publish(_Happened()), foreign_loop).result(
+            timeout=5
+        )
+        foreign = [
+            task for task in bus._background_tasks if task.get_loop() is foreign_loop
+        ]
+        assert foreign, (
+            "the drain task belongs to the loop that published, not this one"
+        )
+        assert all(
+            task.get_loop() is not asyncio.get_running_loop() for task in foreign
+        )
 
         started = time.monotonic()
         await bus.close(timeout=10)
         elapsed = time.monotonic() - started
     finally:
+        # The bus deliberately does not await foreign-loop tasks. Settle them
+        # on their owning loop before stopping that loop, or this test destroys
+        # pending handler/drain tasks and leaks unawaited coroutines.
+        async def settle_foreign():
+            for task in foreign:
+                task.cancel()
+            await asyncio.gather(*foreign, return_exceptions=True)
+
+        asyncio.run_coroutine_threadsafe(settle_foreign(), foreign_loop).result(
+            timeout=5
+        )
         foreign_loop.call_soon_threadsafe(foreign_loop.stop)
         worker.join(timeout=5)
         foreign_loop.close()
 
-    assert elapsed < 2, f"close() spent {elapsed:.1f}s of its timeout on a task it cannot observe"
+    assert elapsed < 2, (
+        f"close() spent {elapsed:.1f}s of its timeout on a task it cannot observe"
+    )
 
 
 async def test_provider_shutdown_closes_the_event_bus() -> None:
@@ -134,18 +160,24 @@ async def test_provider_shutdown_closes_the_event_bus() -> None:
 
 
 def test_explicit_config_is_marked_authoritative() -> None:
-    explicit = EventsProvider(config=EventsConfig(event_bus=EventBusConfig(handler_timeout_seconds=5)))
+    explicit = EventsProvider(
+        config=EventsConfig(event_bus=EventBusConfig(handler_timeout_seconds=5))
+    )
     assert explicit._config_from_factory is True
     assert explicit.config is not None
     assert explicit.config.event_bus.handler_timeout_seconds == 5
 
     injected = EventsProvider()
-    assert injected._config_from_factory is False, "zero-config construction still takes the yaml section"
+    assert injected._config_from_factory is False, (
+        "zero-config construction still takes the yaml section"
+    )
 
 
 @pytest.mark.parametrize("as_dict", [True, False])
 def test_dict_config_counts_as_explicit(as_dict: bool) -> None:
-    config = {"event_bus": {"handler_timeout_seconds": 7}} if as_dict else EventsConfig()
+    config = (
+        {"event_bus": {"handler_timeout_seconds": 7}} if as_dict else EventsConfig()
+    )
     provider = EventsProvider(config=config)
     assert provider._config_from_factory is True
 
@@ -167,6 +199,8 @@ async def test_flush_waits_for_a_handler_the_drain_task_has_not_resumed_for() ->
         for round_no in range(1, 6):
             await bus.publish(_Happened())
             await bus.flush()
-            assert len(handled) == round_no, f"flush returned before handler on round {round_no}"
+            assert len(handled) == round_no, (
+                f"flush returned before handler on round {round_no}"
+            )
     finally:
         await bus.close()

@@ -70,9 +70,11 @@ class ProgressSnapshot:
 
         Returns ``0.0`` when ``total`` is unknown (zero).
         """
-        if self.total == 0:
+        if self.total <= 0 or self.current <= 0:
             return 0.0
-        return min(100.0, self.current / self.total * 100)
+        if self.current >= self.total:
+            return 100.0
+        return self.current / self.total * 100
 
 
 @runtime_checkable

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from quadkit.contracts.events import (
         WebhookSignatureVerifierProtocol,
     )
-    from quadkit.contracts.web.protocols import (  # type: ignore[attr-defined]
+    from quadkit.contracts.web.protocols import (  # type: ignore[attr-defined]  # optional protocol import path
         HTTPClientProtocol,
     )
 
@@ -168,7 +168,7 @@ class WebhookDispatcher:
                 "webhook_delivery_error",
                 url=endpoint.url,
                 event_type=event_type,
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
 
 

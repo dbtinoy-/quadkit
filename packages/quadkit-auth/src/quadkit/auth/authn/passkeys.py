@@ -575,7 +575,9 @@ class PasskeyService:
             )
         try:
             public_key = serialization.load_pem_public_key(public_key_pem)
-            public_key.verify(signature, signed_message, ec.ECDSA(hashes.SHA256()))  # type: ignore[union-attr, call-arg, arg-type]
+            if not isinstance(public_key, ec.EllipticCurvePublicKey):
+                return False
+            public_key.verify(signature, signed_message, ec.ECDSA(hashes.SHA256()))
         except (ValueError, TypeError):
             return False
 

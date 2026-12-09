@@ -148,7 +148,7 @@ class MailerConfig(BaseConfig):
     variable overrides via ``QK_NOTIFICATION__MAILER__*`` prefix.
     """
 
-    model_config: ClassVar[ConfigDict] = ConfigDict(  # type: ignore[typeddict-unknown-key]
+    model_config: ClassVar[ConfigDict] = ConfigDict(  # type: ignore[typeddict-unknown-key]  # extra key accepted by the runtime schema but absent from the TypedDict
         env_prefix="QK_NOTIFICATION__MAILER__",
         env_nested_delimiter="__",
         extra="ignore",

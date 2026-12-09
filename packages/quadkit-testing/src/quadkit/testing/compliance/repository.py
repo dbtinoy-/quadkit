@@ -16,7 +16,7 @@ Subclass :class:`RepositoryCompliance` and implement
 from __future__ import annotations
 
 from abc import abstractmethod
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, TypeVar, cast
 
 import pytest
 
@@ -64,6 +64,7 @@ class RepositoryCompliance(Generic[T]):
         repo = await self.create_repository()
         entity = self.create_entity()
         await repo.save(entity)
-        found = await repo.get(entity.id)  # type: ignore[attr-defined]
+        entity_any = cast("Any", entity)
+        found = await repo.get(entity_any.id)
         assert found is not None
-        assert found.id == entity.id  # type: ignore[attr-defined]
+        assert cast("Any", found).id == entity_any.id

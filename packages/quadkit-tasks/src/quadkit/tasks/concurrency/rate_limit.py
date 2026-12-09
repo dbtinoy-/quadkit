@@ -8,8 +8,34 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+import math
 
 from quadkit.primitives import clock as ambient_clock
+
+
+def _number(value: float, name: str, *, allow_zero: bool = False) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
+        raise ValueError(f"{name} must be finite")
+    if value < 0 or (not allow_zero and value == 0):
+        raise ValueError(
+            f"{name} must be {'nonnegative' if allow_zero else 'positive'}"
+        )
+    return float(value)
+
+
+def _limit_parameters(
+    rate: int, per: float, burst: int | None
+) -> tuple[int, float, int]:
+    if type(rate) is not int or rate < 1:
+        raise ValueError("rate must be a positive integer")
+    if burst is not None and (type(burst) is not int or burst < 1):
+        raise ValueError("burst must be a positive integer")
+    period = _number(per, "per")
+    return rate, period, burst if burst is not None else rate
 
 
 class TokenBucket:
@@ -31,20 +57,30 @@ class TokenBucket:
         refill_rate: float,
         initial_tokens: float | None = None,
     ) -> None:
-        self.capacity = float(capacity)
-        self.refill_rate = float(refill_rate)
-        self._tokens: float = float(
-            initial_tokens if initial_tokens is not None else capacity
+        self.capacity = _number(capacity, "capacity")
+        self.refill_rate = _number(refill_rate, "refill_rate")
+        self._tokens = (
+            self.capacity
+            if initial_tokens is None
+            else _number(initial_tokens, "initial_tokens", allow_zero=True)
         )
+        if self._tokens > self.capacity:
+            raise ValueError("initial_tokens cannot exceed capacity")
         self._last_refill = ambient_clock.monotonic()
         self._lock = asyncio.Lock()
 
     def _refill(self) -> None:
         """Add tokens proportional to elapsed time since last refill."""
         now = ambient_clock.monotonic()
-        elapsed = now - self._last_refill
+        elapsed = max(0.0, now - self._last_refill)
         self._tokens = min(self.capacity, self._tokens + elapsed * self.refill_rate)
-        self._last_refill = now
+        self._last_refill = max(self._last_refill, now)
+
+    def _validate_tokens(self, tokens: int) -> None:
+        if type(tokens) is not int or tokens < 1 or tokens > self.capacity:
+            raise ValueError(
+                "tokens must be a positive integer no greater than capacity"
+            )
 
     async def acquire(self, tokens: int = 1) -> None:
         """Block until *tokens* are available in the bucket.
@@ -53,11 +89,10 @@ class TokenBucket:
             tokens: Number of tokens to consume (default 1).
 
         Raises:
-            ValueError: If *tokens* exceeds :attr:`capacity`.
+            ValueError: If *tokens* is not a positive integer or exceeds
+                :attr:`capacity`.
         """
-        if tokens > self.capacity:
-            msg = "Cannot acquire more tokens than bucket capacity"
-            raise ValueError(msg)
+        self._validate_tokens(tokens)
 
         while True:
             async with self._lock:
@@ -77,6 +112,7 @@ class TokenBucket:
         Returns:
             ``True`` if the tokens were acquired; ``False`` if insufficient.
         """
+        self._validate_tokens(tokens)
         async with self._lock:
             self._refill()
             if self._tokens >= tokens:
@@ -123,10 +159,10 @@ class QueueRateLimiter:
             per: Length of the time period in seconds.
             burst: Maximum burst size (defaults to *rate*).
         """
-        burst_size = burst if burst is not None else rate
+        rate, period, burst_size = _limit_parameters(rate, per, burst)
         self._limits[queue] = TokenBucket(
             capacity=float(burst_size),
-            refill_rate=rate / per,
+            refill_rate=rate / period,
         )
 
     async def acquire(self, queue: str) -> None:
@@ -174,10 +210,10 @@ class GlobalRateLimiter:
             per: Length of the time period in seconds.
             burst: Maximum burst capacity (defaults to *rate*).
         """
-        burst_size = burst if burst is not None else rate
+        rate, period, burst_size = _limit_parameters(rate, per, burst)
         self._bucket = TokenBucket(
             capacity=float(burst_size),
-            refill_rate=rate / per,
+            refill_rate=rate / period,
         )
 
     async def acquire(self) -> None:

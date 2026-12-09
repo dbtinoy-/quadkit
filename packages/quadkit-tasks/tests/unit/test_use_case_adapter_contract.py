@@ -83,6 +83,7 @@ async def test_returned_failure_is_data_not_failed_execution(
 async def test_missing_command_bus_fails_without_dispatch() -> None:
     """Native worker does not invent a command bus without its container."""
     dlq = MagicMock()
+    dlq.add.return_value = None
     worker = TaskWorker(
         "audit",
         MemoryTaskQueue(),  # type: ignore[abstract]  # Existing queue protocol typing debt.
@@ -131,6 +132,7 @@ async def test_retry_count_is_not_a_retry_policy() -> None:
         raise ValueError("rejected")
 
     dlq = MagicMock()
+    dlq.add.return_value = None
     worker = TaskWorker(
         "audit",
         MemoryTaskQueue(),  # type: ignore[abstract]  # Existing queue protocol typing debt.
@@ -157,30 +159,34 @@ def test_current_task_generator_is_not_a_use_case_binding(tmp_path: Path) -> Non
     assert "CommandBusProtocol" not in source
 
 
-@pytest.mark.parametrize("internal", [False, True])
-async def test_enqueue_rejection_is_not_an_acknowledged_job(internal: bool) -> None:
-    """Both producer and scheduler paths preserve a queue Err as failure."""
+async def test_enqueue_rejection_is_not_an_acknowledged_job() -> None:
+    """The producer path preserves a queue Err as failure."""
     error = QueueFullError("queue capacity reached")
     queue = MagicMock()
     queue.enqueue = AsyncMock(return_value=Err(error))
     provider = TaskProvider(queue, enable_scheduler=False)
     job = JobProtocol(id="rejected", name="probe")
-    enqueue = provider._enqueue_job if internal else provider.enqueue_job
     with pytest.raises(QueueFullError) as caught:
-        await enqueue(job)
+        await provider.enqueue_job(job)
     assert caught.value is error
     queue.enqueue.assert_awaited_once_with(job)
 
 
-async def test_enqueue_infrastructure_error_propagates() -> None:
-    """Do not turn broker connectivity failure into an accepted job ID."""
-    error = ConnectionError("broker unavailable")
+async def test_enqueue_infrastructure_error_reports_unknown_outcome() -> None:
+    """A broker failure can occur after acceptance and must be redacted.
+
+    It is reported as an unknown outcome, not as a rejection: the queue may
+    have taken the job, and the generated caller distinguishes the two.
+    """
+    from quadkit.contracts.infra.tasks import TaskQueueOutcomeUnknownError
+
     queue = MagicMock()
-    queue.enqueue = AsyncMock(side_effect=error)
+    queue.enqueue = AsyncMock(side_effect=ConnectionError("private broker detail"))
     provider = TaskProvider(queue, enable_scheduler=False)
-    with pytest.raises(ConnectionError) as caught:
+    with pytest.raises(TaskQueueOutcomeUnknownError, match="outcome is unknown") as caught:
         await provider.enqueue_job(JobProtocol(id="lost", name="probe"))
-    assert caught.value is error
+    assert "private broker detail" not in str(caught.value)
+    assert caught.value.__suppress_context__
 
 
 @pytest.mark.parametrize("rejected", [False, True])
@@ -208,7 +214,7 @@ async def test_generated_runner_reports_queue_acceptance(
     queue = MagicMock()
     error = QueueFullError("queue capacity reached")
     queue.enqueue = AsyncMock(
-        side_effect=lambda job: Err(error) if rejected else Ok(job.id)
+        side_effect=lambda _job: Err(error) if rejected else Ok("queue-assigned-id")
     )
     try:
         sys.modules[module_name] = module
@@ -222,7 +228,8 @@ async def test_generated_runner_reports_queue_acceptance(
             assert caught.value is error
         else:
             identifier = await runner.run(title="New")
-            assert identifier == queue.enqueue.call_args.args[0].id
+            assert identifier == "queue-assigned-id"
+            assert identifier != queue.enqueue.call_args.args[0].id
         queue.enqueue.assert_awaited_once()
         assert queue.enqueue.call_args.args[0].kwargs == {"title": "New"}
     finally:

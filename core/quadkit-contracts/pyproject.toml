@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-contracts"
-version = "0.0.50"
+version = "0.0.60"
 description = "Core types and protocols for the Quadkit Framework"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,8 +23,12 @@ classifiers = [
     "Framework :: AsyncIO",
     "Typing :: Typed",
 ]
-authors = [{ name = "Quadkit Framework Team", email = "hello@oridecon.dev" }]
-maintainers = [{ name = "Quadkit Framework Team", email = "hello@oridecon.dev" }]
+authors = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
+maintainers = [
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
+]
 dependencies = [
     "typing-extensions>=4.0.0,<5",
 ]
@@ -55,6 +59,8 @@ test = [
 ]
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed"]
 packages = ["src/quadkit"]
 
 [tool.mypy]

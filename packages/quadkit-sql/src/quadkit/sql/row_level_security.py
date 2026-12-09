@@ -1,15 +1,17 @@
 """Row-level security (RLS) policy for ``SQLRepository``.
 
-Enforces ownership / tenant isolation at the query layer so that
-individual repository callers cannot accidentally return rows belonging
-to a different principal.
+Provides opt-in ownership / tenant predicates at the query layer on repository
+paths that invoke it. It is not a complete access-control boundary; see the
+limitations below before using any repository method with protected data.
 
 Design goals
 ------------
-* **Fail-secure**: if a repository has a policy attached but the current
-  execution context carries no active scope *and* no admin bypass is in
-  effect, every SELECT / UPDATE / DELETE raises ``NoSecurityPolicyError``
-  rather than silently returning rows.
+* **Fail-secure where applied**: if a repository has a policy attached but the
+  current execution context carries no active scope *and* no admin bypass is
+  in effect, paths that apply the policy raise ``NoSecurityPolicyError``.
+  Repository paths require their own review; this policy is not a substitute
+  for database-enforced access control. SQL fragments and expressions must be
+  trusted, not arbitrary caller-supplied SQL.
 * **Opt-in at repo level**: repositories that existed before QK-008 keep
   working unchanged — the policy only activates when a repository is
   constructed with ``rls_policy=<RowLevelSecurityPolicy>``.
@@ -274,8 +276,8 @@ class RowLevelSecurityPolicy:
     def require_scope(self, *, table: str, operation: str) -> ActiveScope:
         """Return the active scope, or raise :exc:`NoSecurityPolicyError`.
 
-        Called by repository mixins before issuing any SELECT / UPDATE /
-        DELETE.  Admin bypass suppresses the check.
+        Called by repository mixins on paths that apply this policy. Admin
+        bypass suppresses the check.
 
         Args:
             table: Table name (for the error message).

@@ -22,12 +22,12 @@ from quadkit.events.sagas.orchestrator import (
     OrchestratedStep,
     SagaOrchestrator,
 )
-from quadkit.events.sagas.store import InMemorySagaStore
+from quadkit.events.sagas.store import InMemorySagaStore, _SagaCheckpoint
 from quadkit.events.sagas.types import (
     SagaRecord,
+    SagaStatus,
     SagaStepRecord,
     SagaStepStatus,
-    SagaStatus,
 )
 
 
@@ -49,7 +49,7 @@ class TestSagaManagerForeignErrors:
         result = await manager._execute_step(step, SagaContext("s1", "s"), step_record)
 
         assert result.success is False
-        assert "step exploded" in (result.error or "")
+        assert result.error == "Saga step failed (KeyError)"
 
     @pytest.mark.asyncio
     async def test_all_compensations_attempted_on_foreign_error(self) -> None:
@@ -72,14 +72,16 @@ class TestSagaManagerForeignErrors:
         record = SagaRecord(
             saga_id="s1",
             saga_name="s",
-            status=SagaStatus.FAILED,
+            status=SagaStatus.RUNNING,
             data={},
         )
         record.steps["step1"] = SagaStepRecord("step1")
         record.steps["step2"] = SagaStepRecord("step2")
         await store.save(record)
 
-        await manager._compensate(steps, SagaContext("s1", "s"), record)
+        await manager._compensate(
+            steps, SagaContext("s1", "s"), record, _SagaCheckpoint(store, record)
+        )
 
         # step1's compensation raised a foreign type; step2's must still run.
         assert calls == ["comp2"]
@@ -113,7 +115,8 @@ class TestSagaOrchestratorForeignErrors:
         step_record = record.steps.get("step1")
         assert step_record is not None
         assert step_record.status == SagaStepStatus.FAILED
-        assert "action exploded" in (step_record.error or "")
+        assert step_record.error == "Saga step failed"
+        assert "action exploded" not in repr(record)
 
     @pytest.mark.asyncio
     async def test_all_compensations_attempted_on_foreign_error(self) -> None:
@@ -140,20 +143,29 @@ class TestSagaOrchestratorForeignErrors:
         record = SagaRecord(
             saga_id="s1",
             saga_name="s",
-            status=SagaStatus.FAILED,
+            status=SagaStatus.RUNNING,
             data={},
         )
         record.steps["good"] = SagaStepRecord("good")
         record.steps["bad"] = SagaStepRecord("bad")
         await store.save(record)
 
+        orchestrator.define(
+            "s",
+            [
+                OrchestratedStep(name="good", action=_GoodAction()),
+                OrchestratedStep(name="bad", action=_BadAction()),
+            ],
+        )
+        plan = orchestrator._definitions["s"]
         await orchestrator._compensate(
-            ["good", "bad"],
-            {"good": OrchestratedStep(name="good", action=_GoodAction()),
-             "bad": OrchestratedStep(name="bad", action=_BadAction())},
+            [plan["good"], plan["bad"]],
             SagaContext("s1", "s"),
             record,
+            _SagaCheckpoint(store, record),
         )
+        assert record.status is SagaStatus.FAILED
+        assert record.steps["bad"].error == "Saga compensation failed"
 
         # "bad" compensates first (reverse order) and raises; "good" must still run.
         assert calls == ["good"]

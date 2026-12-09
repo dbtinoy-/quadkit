@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from copy import copy
 from datetime import datetime
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, cast
@@ -10,7 +11,9 @@ from uuid import UUID
 
 from quadkit.contracts.core import HealthCheckResult, HealthStatus
 from quadkit.contracts.data.identifiers import Table
+from quadkit.contracts.data.sql.database import DeleteResult, QueryResult
 from quadkit.events.exceptions import ConcurrencyError, EventStoreError
+from quadkit.events.stores._write_ack import require_single_insert
 from quadkit.events.stores.base import AbstractEventStore, StoredEvent
 from quadkit.events.stores.postgres.queries import PostgresQueries
 from quadkit.logging import get_logger
@@ -26,12 +29,62 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+def _query_rows(result: Any, message: str) -> list[dict[str, Any]]:
+    """Reject failed or malformed pages before consuming their rows."""
+    if (
+        not isinstance(result, QueryResult)
+        or result.success is not True
+        or not isinstance(result.rows, list)
+        or type(result.row_count) is not int
+        or result.row_count != len(result.rows)
+        or any(not isinstance(row, dict) for row in result.rows)
+    ):
+        raise EventStoreError(message)
+    return result.rows
+
+
+def _stream_positions(rows: list[dict[str, Any]], position: int) -> list[int]:
+    """Validate all positions before any event on the page is exposed."""
+    positions = []
+    for row in rows:
+        sequence = row.get("global_sequence")
+        if type(sequence) is not int or sequence <= position:
+            raise EventStoreError("Malformed PostgreSQL event stream page")
+        positions.append(sequence)
+        position = sequence
+    return positions
+
+
+def _deleted_count(result: Any, message: str) -> int:
+    """Require a successful deletion with a nonnegative integer count."""
+    if (
+        not isinstance(result, DeleteResult)
+        or result.success is not True
+        or type(result.affected_rows) is not int
+        or result.affected_rows < 0
+    ):
+        raise EventStoreError(message)
+    return result.affected_rows
+
+
+def _event_count(result: Any) -> int:
+    rows = _query_rows(result, "Could not count PostgreSQL events")
+    if len(rows) != 1 or type(rows[0].get("count")) is not int or rows[0]["count"] < 0:
+        raise EventStoreError("Could not count PostgreSQL events")
+    return int(rows[0]["count"])
+
+
 class PostgresEventStore(AbstractEventStore):
     """PostgreSQL event store implementation.
 
     This store uses the generic DatabaseProviderProtocol for async database access.
     Events are stored with optimistic concurrency control.
     """
+
+    # BIGSERIAL is allocated before commit, so cursors can skip late commits.
+    # EventSubscriber uses this marker to refuse unsafe consumption by default;
+    # it is not a general capability or a guarantee about other stores.
+    sequence_cursor_commit_ordered = False
 
     def __init__(
         self,
@@ -46,10 +99,13 @@ class PostgresEventStore(AbstractEventStore):
             provider: The generic database provider injected via DI.
             event_serializer: Optional custom event serializer.
         """
+        super().__init__()
         self.config = config
         self.provider = provider
         self.event_serializer = event_serializer
-        self._table = str(Table(self.config.events_table))
+        table = Table(self.config.events_table)
+        self._table = str(table)
+        self._table_name = table.name
         self._connected: bool = False
 
     async def connect(self) -> None:
@@ -73,15 +129,29 @@ class PostgresEventStore(AbstractEventStore):
             # ``_write_events`` is check-then-insert: two transactions
             # could both observe the same version and both pass the
             # optimistic check, double-appending events. The per-stream
-            # advisory lock (held until transaction end) makes the check
-            # authoritative; the key is stable across connections.
-            lock = await self.provider.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
-                [stream_id],
-            )
-            if not lock.success:
-                raise EventStoreError("Could not lock event stream")
+            # advisory lock (held until transaction end) serializes writers
+            # that use this same lock key; other writers can bypass it.
+            await self._lock_stream(stream_id)
             return await self._write_events(stream_id, events, expected_version)
+
+    async def _lock_stream(self, stream_id: str) -> None:
+        """Require the single void result from the transaction-scoped lock call."""
+        result = await self.provider.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0)) AS locked",
+            [stream_id],
+        )
+        if (
+            not isinstance(result, QueryResult)
+            or result.success is not True
+            or type(result.row_count) is not int
+            or result.row_count != 1
+            or not isinstance(result.rows, list)
+            or len(result.rows) != 1
+            or not isinstance(result.rows[0], dict)
+            or "locked" not in result.rows[0]
+            or result.rows[0]["locked"] is not None
+        ):
+            raise EventStoreError("Could not lock event stream")
 
     async def _write_events(
         self,
@@ -103,14 +173,7 @@ class PostgresEventStore(AbstractEventStore):
         Returns:
             New stream version after appending.
         """
-        # Check current version
-        res = await self.provider.execute_query(
-            PostgresQueries.GET_STREAM_VERSION.format(table=self._table),
-            [stream_id],
-        )
-        if not res.success:
-            raise EventStoreError("Could not read event stream version")
-        current_version = int(res.rows[0]["version"]) if res.rows else 0
+        current_version = await self.get_stream_version(stream_id)
 
         if expected_version is not None and current_version != expected_version:
             raise ConcurrencyError(stream_id, expected_version, current_version or 0)
@@ -133,8 +196,7 @@ class PostgresEventStore(AbstractEventStore):
                 ],
             )
 
-            if not result.success:
-                raise EventStoreError("Could not write event")
+            require_single_insert(result, "Could not write event")
 
         return current_version + len(events)
 
@@ -155,7 +217,8 @@ class PostgresEventStore(AbstractEventStore):
             args.append(limit)
 
         result = await self.provider.execute_query(query, args)
-        events = list(map(self._deserialize_event, result.rows))
+        rows = _query_rows(result, "Could not read PostgreSQL event stream")
+        events = list(map(self._deserialize_event, rows))
 
         # M-03: Apply upcasting
         return await self._apply_upcasting(events)
@@ -165,24 +228,52 @@ class PostgresEventStore(AbstractEventStore):
         result = await self.provider.execute_query(
             f"SELECT DISTINCT stream_id FROM {self._table}"  # noqa: S608 — table name from validated Table() identifier, never user input
         )
-        return [row["stream_id"] for row in result.rows]
+        rows = _query_rows(result, "Could not read PostgreSQL stream IDs")
+        if any(not isinstance(row.get("stream_id"), str) for row in rows):
+            raise EventStoreError("Could not read PostgreSQL stream IDs")
+        return [row["stream_id"] for row in rows]
 
     async def compact(self, stream_id: str, up_to_version: int) -> int:
-        """Purge events for a stream up to (and including) the given version (MF-04)."""
-        result = await self.provider.execute_delete(
-            self._table,
-            "stream_id = $1 AND stream_version <= $2",
-            [stream_id, up_to_version],
-        )
-        return result.affected_rows
+        """Purge retained events; this does not preserve a version high-water mark."""
+        if type(up_to_version) is not int or up_to_version < 0:
+            raise ValueError("up_to_version must be a non-negative integer")
+        async with self.provider.transaction():
+            await self._lock_stream(stream_id)
+            count_result = await self.provider.execute_query(
+                f"SELECT COUNT(*) AS count FROM {self._table} "  # noqa: S608 — table validated at initialization
+                "WHERE stream_id = $1 AND stream_version <= $2",
+                [stream_id, up_to_version],
+            )
+            expected = _event_count(count_result)
+            result = await self.provider.execute_delete(
+                self._table_name,
+                "stream_id = $1 AND stream_version <= $2",
+                [stream_id, up_to_version],
+            )
+            count = _deleted_count(result, "Could not compact PostgreSQL event stream")
+            if count != expected:
+                raise EventStoreError("Could not compact PostgreSQL event stream")
+            return count
 
     async def get_stream_version(self, stream_id: str) -> int:
-        """Get current stream version."""
+        """Get the highest retained version, rejecting failed or malformed reads."""
         result = await self.provider.execute_query(
             PostgresQueries.GET_STREAM_VERSION.format(table=self._table),
             [stream_id],
         )
-        return int(result.rows[0]["version"]) if result.rows else 0
+        if (
+            not isinstance(result, QueryResult)
+            or result.success is not True
+            or type(result.row_count) is not int
+            or result.row_count != 1
+            or not isinstance(result.rows, list)
+            or len(result.rows) != 1
+            or not isinstance(result.rows[0], dict)
+            or type(result.rows[0].get("version")) is not int
+            or result.rows[0]["version"] < 0
+        ):
+            raise EventStoreError("Could not read event stream version")
+        return int(result.rows[0]["version"])
 
     async def stream_all(
         self,
@@ -191,7 +282,24 @@ class PostgresEventStore(AbstractEventStore):
         partition: int | None = None,
         total_partitions: int | None = None,
     ) -> AsyncIterator[Event]:
-        """Stream all events from a global position."""
+        """Stream ordered pages; an error may follow earlier yielded events.
+
+        PostgreSQL sequences are allocated before commit, so a later-visible
+        row can advance the cursor past an earlier transaction that commits
+        afterwards. This cursor alone is not a reliable delivery checkpoint.
+        """
+        if type(from_position) is not int:
+            raise ValueError("from_position must be an integer")
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+        if partition is not None or total_partitions is not None:
+            if (
+                type(partition) is not int
+                or type(total_partitions) is not int
+                or total_partitions < 1
+                or not 0 <= partition < total_partitions
+            ):
+                raise ValueError("invalid stream partition")
         position = from_position
 
         while True:
@@ -206,15 +314,35 @@ class PostgresEventStore(AbstractEventStore):
                     [position, batch_size],
                 )
 
-            if not result.rows:
+            rows = _query_rows(result, "Could not stream PostgreSQL events")
+            if len(rows) > batch_size:
+                raise EventStoreError("Malformed PostgreSQL event stream page")
+            positions = _stream_positions(rows, position)
+            if not rows:
                 break
 
-            for row in result.rows:
-                event = self._deserialize_event(row)
-                # M-03: Apply upcasting per event for streaming
-                migrated = await self._apply_upcasting([event])
-                yield migrated[0]
-                position = row["global_sequence"]
+            for row, position in zip(rows, positions, strict=True):
+                yield await self._stream_event(row, position)
+
+    async def _stream_event(self, row: dict[str, Any], position: int) -> Event:
+        """Copy and stamp the database cursor after deserialization and upcasting."""
+        event = self._deserialize_event(row)
+        migrated = (await self._apply_upcasting([event]))[0]
+        try:
+            stamped = copy(migrated)
+            if stamped is migrated:
+                raise TypeError("event copy is not independent")
+            object.__setattr__(stamped, "sequence_number", position)
+            if (
+                type(stamped.sequence_number) is not int
+                or stamped.sequence_number != position
+            ):
+                raise TypeError("event did not retain stream position")
+        except Exception:  # noqa: BLE001 — incompatible custom event cannot carry a cursor
+            raise EventStoreError(
+                "Could not attach PostgreSQL event stream position"
+            ) from None
+        return stamped
 
     async def get_stored_events_since(
         self,
@@ -239,7 +367,7 @@ class PostgresEventStore(AbstractEventStore):
                 metadata=loads(row["metadata"]) if row["metadata"] else {},
                 timestamp=row["timestamp"],
             )
-            for row in result.rows
+            for row in _query_rows(result, "Could not read stored PostgreSQL events")
         ]
 
     async def stream_by_type(
@@ -247,17 +375,20 @@ class PostgresEventStore(AbstractEventStore):
         event_types: list[str],
         from_position: int = 0,
     ) -> AsyncIterator[Event]:
-        """Stream events filtered by type."""
+        """Stream filtered events after a global position, without a page bound.
+
+        Sequence allocation is not commit order; a cursor can skip late commits.
+        """
+        if type(from_position) is not int:
+            raise ValueError("from_position must be an integer")
         result = await self.provider.execute_query(
             PostgresQueries.STREAM_BY_TYPE.format(table=self._table),
             [from_position, event_types],
         )
-
-        for row in result.rows:
-            event = self._deserialize_event(row)
-            # M-03: Apply upcasting
-            migrated = await self._apply_upcasting([event])
-            yield migrated[0]
+        rows = _query_rows(result, "Could not stream PostgreSQL events by type")
+        positions = _stream_positions(rows, from_position)
+        for row, position in zip(rows, positions, strict=True):
+            yield await self._stream_event(row, position)
 
     async def find_by_type(
         self,
@@ -271,11 +402,12 @@ class PostgresEventStore(AbstractEventStore):
             [event_type, count, start],
         )
 
-        return list(map(self._deserialize_event, result.rows))
+        rows = _query_rows(result, "Could not find PostgreSQL events by type")
+        return list(map(self._deserialize_event, rows))
 
     async def get_events_count(self, stream_id: str | None = None) -> int:
         """Get total event count."""
-        if stream_id:
+        if stream_id is not None:
             result = await self.provider.execute_query(
                 f"SELECT COUNT(*) as count FROM {self._table} WHERE stream_id = $1",  # noqa: S608 — table name from validated Table() identifier, never user input
                 [stream_id],
@@ -285,14 +417,20 @@ class PostgresEventStore(AbstractEventStore):
                 f"SELECT COUNT(*) as count FROM {self._table}"  # noqa: S608 — table name from validated Table() identifier, never user input
             )
 
-        return int(result.rows[0]["count"]) if result.rows else 0
+        return _event_count(result)
 
     async def delete_stream(self, stream_id: str) -> int:
-        """Delete all events for a stream."""
-        result = await self.provider.execute_delete(
-            self._table, "stream_id = $1", [stream_id]
-        )
-        return result.affected_rows
+        """Delete retained events, serialized with compatible stream writers."""
+        async with self.provider.transaction():
+            await self._lock_stream(stream_id)
+            expected = await self.get_events_count(stream_id)
+            result = await self.provider.execute_delete(
+                self._table_name, "stream_id = $1", [stream_id]
+            )
+            count = _deleted_count(result, "Could not delete PostgreSQL event stream")
+            if count != expected:
+                raise EventStoreError("Could not delete PostgreSQL event stream")
+            return count
 
     def _serialize_event(self, event: Event) -> dict[str, Any]:
         """Serialize an event to dict."""
@@ -349,22 +487,26 @@ class PostgresEventStore(AbstractEventStore):
                     component=self.__class__.__name__,
                 )
 
-            await self.provider.execute_query("SELECT 1")
-            count_res = await self.provider.execute_query(
-                f"SELECT COUNT(*) as count FROM {self._table}"  # noqa: S608 — table name from validated Table() identifier, never user input
-            )
+            probe = await self.provider.execute_query("SELECT 1 AS ok")
+            probe_rows = _query_rows(probe, "Could not probe PostgreSQL event store")
+            if (
+                len(probe_rows) != 1
+                or type(probe_rows[0].get("ok")) is not int
+                or probe_rows[0]["ok"] != 1
+            ):
+                raise EventStoreError("Could not probe PostgreSQL event store")
+            count = await self.get_events_count()
             return HealthCheckResult(
                 status=HealthStatus.HEALTHY,
                 component=self.__class__.__name__,
                 details={
                     "provider": "quadkit-sql",
                     "connected": True,
-                    "event_count": int(count_res.rows[0]["count"])
-                    if count_res.rows
-                    else 0,
+                    "event_count": count,
                 },
             )
         except (
+            EventStoreError,
             RuntimeError,
             OSError,
             ConnectionError,
@@ -374,7 +516,7 @@ class PostgresEventStore(AbstractEventStore):
             return HealthCheckResult(
                 status=HealthStatus.UNHEALTHY,
                 component=self.__class__.__name__,
-                error=str(e),
+                error=type(e).__name__,
                 details={"provider": "quadkit-sql"},
             )
 

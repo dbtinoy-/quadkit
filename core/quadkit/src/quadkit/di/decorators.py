@@ -226,11 +226,12 @@ def provider(
     """
 
     def decorator(cls: T) -> T:
-        if not issubclass(cls, Provider):  # type: ignore[arg-type]
+        cls_any: Any = cls
+        if not (isinstance(cls_any, type) and issubclass(cls_any, Provider)):
             cls_name = getattr(cls, "__name__", str(cls))
             raise TypeError(f"{cls_name} must extend Provider")
 
-        original_init = cls.__init__  # type: ignore[misc]
+        original_init = cls_any.__init__
 
         @wraps(original_init)
         def new_init(self: Any, *args: Any, **kwargs: Any) -> None:
@@ -240,7 +241,7 @@ def provider(
             self.priority = priority
             self.dependencies = tuple(dependencies)
 
-        cls.__init__ = new_init  # type: ignore[misc]
+        setattr(cls_any, "__init__", new_init)  # noqa: B010 — intentional __init__ wrap on the decorated provider class; direct assignment trips mypy method-assign
         return cls
 
     return decorator

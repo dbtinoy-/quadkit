@@ -31,9 +31,7 @@ class McpSideProvider(Provider):
 
     async def register(self, container: ContainerRegistrarProtocol) -> None:
         config = (
-            self.config
-            if isinstance(self.config, McpSideConfig)
-            else McpSideConfig()
+            self.config if isinstance(self.config, McpSideConfig) else McpSideConfig()
         )
         container.singleton(McpSideConfig, config)
         container.singleton(RunbookMCPController, RunbookMCPController())

@@ -13,4 +13,4 @@ except (ImportError, ModuleNotFoundError):
     HAS_MYSQL = False
 
 # Fallback alias: Exception when aiomysql is unavailable
-MySQLError: type = getattr(aiomysql, "Error", Exception)
+MySQLError: type[BaseException] = getattr(aiomysql, "Error", Exception)

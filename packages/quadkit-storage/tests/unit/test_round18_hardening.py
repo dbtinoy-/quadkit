@@ -17,6 +17,18 @@ import pytest
 from quadkit.storage.exceptions import StorageError
 
 
+def _azure_missing():
+    exceptions = pytest.importorskip("azure.core.exceptions")
+    error = exceptions.ResourceNotFoundError("missing")
+    error.error_code = "BlobNotFound"
+    return error
+
+
+def _gcs_missing():
+    aiohttp = pytest.importorskip("aiohttp")
+    return aiohttp.ClientResponseError(None, (), status=404, message="missing")
+
+
 # ────────────────────────────────────────────────────────────
 # Azure exists()
 # ────────────────────────────────────────────────────────────
@@ -49,7 +61,7 @@ class TestAzureExistsErrorBoundary:
     @pytest.mark.asyncio
     async def test_not_found_returns_false(self, driver) -> None:
         driver._container_client.get_blob_client.return_value.exists = AsyncMock(
-            side_effect=Exception("ServiceRequestError: BlobNotFound (404)")
+            side_effect=_azure_missing()
         )
         assert await driver.exists("file.txt") is False
 
@@ -91,9 +103,7 @@ class TestGcsExistsErrorBoundary:
 
     @pytest.mark.asyncio
     async def test_not_found_returns_false(self, driver) -> None:
-        driver._client.download_metadata = AsyncMock(
-            side_effect=Exception('404 Object not found: bkt/file.txt')
-        )
+        driver._client.download_metadata = AsyncMock(side_effect=_gcs_missing())
         assert await driver.exists("file.txt") is False
 
     @pytest.mark.asyncio
@@ -191,7 +201,7 @@ class TestReraiseBlobError:
 
         with pytest.raises(StorageFileNotFoundError):
             reraise_blob_error(
-                Exception("ServiceRequestError: BlobNotFound (404)"),
+                _azure_missing(),
                 self._driver(),
                 "download",
                 "f.txt",
@@ -203,9 +213,7 @@ class TestReraiseBlobError:
 
         for op in ("download", "stream", "delete", "info"):
             with pytest.raises(StorageFileNotFoundError) as exc_info:
-                reraise_blob_error(
-                    Exception("BlobNotFound 404"), self._driver(), op, "f.txt"
-                )
+                reraise_blob_error(_azure_missing(), self._driver(), op, "f.txt")
             assert "cont" in str(exc_info.value.hint)
 
     def test_other_error_raises_storage_error(self) -> None:

@@ -11,6 +11,7 @@ from quadkit.sql.exceptions import (
     DatabaseError,
     QueryError,
     RepositoryError,
+    TenantScopingError,
 )
 from quadkit.sql.repositories.cursor import CursorPage, decode_cursor, encode_cursor
 from quadkit.sql.repositories.filter_objects import ComputedKey
@@ -37,7 +38,26 @@ def _buckets(bucket: ComputedKey | Iterable[ComputedKey] | None) -> list[Compute
     return list(bucket)
 
 
-class _AdvancedMixin:
+if TYPE_CHECKING:
+
+    class _AdvancedMixinBase:
+        _apply_filters_to_query: Any
+        _entity_to_dict: Any
+        _rls_apply: Any
+        _row_to_entity: Any
+        _table: Any
+        count: Any
+        create: Any
+        delete: Any
+        find_many: Any
+        find_one: Any
+        provider: Any
+        update: Any
+else:
+    _AdvancedMixinBase = object
+
+
+class _AdvancedMixin(_AdvancedMixinBase):
     """Provides aggregate queries, specs, cursor pagination, streaming, and bulk ops."""
 
     _table: Table
@@ -102,6 +122,9 @@ class _AdvancedMixin:
         **filters: Any,
     ) -> dict[str, Any] | list[dict[str, Any]]:
         """Run aggregate queries using raw SQL.
+
+        Applies configured application-level tenant, RLS and soft-delete
+        filters. Raw predicates and custom SQL expressions must be trusted code.
 
         Args:
             sum: Column(s) to SUM.
@@ -190,18 +213,19 @@ class _AdvancedMixin:
             query = f"SELECT {', '.join(select_parts)} FROM {self._table}"  # noqa: S608 -- self._table Table()-validated; select parts Column()-validated
             params: list[Any] = []
 
-            query = await self._apply_filters_to_query(  # type: ignore[attr-defined]
+            query = await self._apply_filters_to_query(
                 query,
                 params,
                 filters,
                 False,
                 tuple(filter_expressions or ()),
             )
+            query, params = self._rls_apply(query, params, "SELECT")
 
             if group_cols:
                 query += f" GROUP BY {', '.join(group_cols)}"
 
-            result = await self.provider.execute_query(query, params)  # type: ignore[attr-defined]
+            result = await self.provider.execute_query(query, params)
 
             if not result.success:
                 raise RepositoryError(
@@ -228,8 +252,13 @@ class _AdvancedMixin:
         offset: int | None = None,
         sort_by: str | None = None,
         sort_order: str = "asc",
+        include_deleted: bool = False,
     ) -> list[Any]:
-        """Find entities matching a specification.
+        """Find entities matching a trusted specification.
+
+        Repository tenant, RLS and soft-delete filters are applied to the whole
+        specification. Raw and custom SQL fragments must be trusted code; they
+        are not sandboxed and can defeat query-level predicates.
 
         Args:
             spec: SQL specification providing a WHERE clause.
@@ -237,16 +266,24 @@ class _AdvancedMixin:
             offset: Rows to skip.
             sort_by: Column to sort by.
             sort_order: ``"asc"`` or ``"desc"``.
+            include_deleted: Include soft-deleted rows.
 
         Returns:
             List of matching entities.
 
         Raises:
             RepositoryError: On database failure.
+            TenantScopingError: When a required tenant is not active.
+            NoSecurityPolicyError: When a required RLS scope is not active.
         """
         try:
-            where_sql, params = spec.to_sql()
-            query = f"SELECT * FROM {self._table} WHERE {where_sql}"  # noqa: S608 -- self._table Table()-validated; spec fragments Column()-validated (RawSpecification is documented escape hatch)  # type: ignore[attr-defined]
+            where_sql, spec_params = spec.to_sql()
+            params = list(spec_params)
+            query = f"SELECT * FROM {self._table} WHERE ({where_sql})"  # noqa: S608 -- spec fragments are trusted; RawSpecification is an escape hatch
+            query = await self._apply_filters_to_query(
+                query, params, {}, include_deleted
+            )
+            query, params = self._rls_apply(query, params, "SELECT")
 
             if sort_by:
                 sort_col = Column(sort_by)
@@ -259,42 +296,60 @@ class _AdvancedMixin:
                 query += " OFFSET ?"
                 params.append(offset)
 
-            result = await self.provider.execute_query(query, params)  # type: ignore[attr-defined]
+            result = await self.provider.execute_query(query, params)
             if result.success:
-                return [self._row_to_entity(row) for row in result.rows]  # type: ignore[attr-defined]
-            return []
+                return [self._row_to_entity(row) for row in result.rows]
+        except TenantScopingError:
+            raise
         except (DatabaseError, QueryError, DatabaseConnectionError) as err:
             logger.error(
                 "repository_find_by_spec_failed",
                 error_type=safe_error_type(err),
             )
             raise RepositoryError("Failed to find by spec") from err
+        raise RepositoryError("Failed to find by spec")
 
-    async def count_by_spec(self, spec: SqlSpecification) -> int:
-        """Count entities matching a specification.
+    async def count_by_spec(
+        self, spec: SqlSpecification, *, include_deleted: bool = False
+    ) -> int:
+        """Count entities matching a trusted specification.
+
+        Repository tenant, RLS and soft-delete filters are applied to the whole
+        specification. Raw and custom SQL fragments must be trusted code; they
+        are not sandboxed and can defeat query-level predicates.
 
         Args:
             spec: SQL specification providing a WHERE clause.
+            include_deleted: Include soft-deleted rows.
 
         Returns:
             Number of matching entities.
 
         Raises:
             RepositoryError: On database failure.
+            TenantScopingError: When a required tenant is not active.
+            NoSecurityPolicyError: When a required RLS scope is not active.
         """
         try:
-            where_sql, params = spec.to_sql()
-            query = f"SELECT COUNT(*) AS count FROM {self._table} WHERE {where_sql}"  # noqa: S608 -- self._table Table()-validated; spec fragments Column()-validated (RawSpecification is documented escape hatch)  # type: ignore[attr-defined]
-            result = await self.provider.execute_query(query, params)  # type: ignore[attr-defined]
-            if result.success and result.rows:
-                return int(result.rows[0]["count"])
-            return 0
+            where_sql, spec_params = spec.to_sql()
+            params = list(spec_params)
+            query = f"SELECT COUNT(*) AS count FROM {self._table} WHERE ({where_sql})"  # noqa: S608 -- spec fragments are trusted; RawSpecification is an escape hatch
+            query = await self._apply_filters_to_query(
+                query, params, {}, include_deleted
+            )
+            query, params = self._rls_apply(query, params, "SELECT")
+            result = await self.provider.execute_query(query, params)
+            if result.success:
+                return int(result.rows[0]["count"]) if result.rows else 0
+        except TenantScopingError:
+            raise
         except (DatabaseError, QueryError, DatabaseConnectionError) as err:
             logger.error(
                 "repository_count_by_spec_failed",
                 error_type=safe_error_type(err),
             )
             raise RepositoryError("Failed to count by spec") from err
+        raise RepositoryError("Failed to count by spec")
 
     async def paginate_cursor(
         self,
@@ -307,6 +362,11 @@ class _AdvancedMixin:
         **filters: Any,
     ) -> CursorPage[Any]:
         """Cursor-based pagination using keyset pagination.
+
+        Applies configured application-level tenant, RLS and soft-delete
+        filters to page items and to the optional total. The page and total are
+        separate queries and may observe concurrent changes without a suitable
+        caller-managed transaction and isolation level.
 
         Args:
             cursor: Opaque cursor from a previous page response.
@@ -327,15 +387,16 @@ class _AdvancedMixin:
             direction = "DESC" if is_desc else "ASC"
             op = "<" if is_desc else ">"
 
-            query = f"SELECT * FROM {self._table}"  # noqa: S608 -- self._table Table()-validated  # type: ignore[attr-defined]
+            query = f"SELECT * FROM {self._table}"  # noqa: S608 -- self._table Table()-validated
             params: list[Any] = []
 
             # Apply filters
-            query = await self._apply_filters_to_query(  # type: ignore[attr-defined]
+            query = await self._apply_filters_to_query(
                 query,
                 params,
                 dict(filters),
             )
+            query, params = self._rls_apply(query, params, "SELECT")
 
             # Apply cursor condition
             if cursor:
@@ -354,7 +415,7 @@ class _AdvancedMixin:
             query += " LIMIT ?"
             params.append(limit + 1)
 
-            result = await self.provider.execute_query(query, params)  # type: ignore[attr-defined]
+            result = await self.provider.execute_query(query, params)
 
             if not result.success:
                 raise RepositoryError(
@@ -363,7 +424,7 @@ class _AdvancedMixin:
 
             rows = result.rows or []
             has_next = len(rows) > limit
-            items = [self._row_to_entity(r) for r in rows[:limit]]  # type: ignore[attr-defined]
+            items = [self._row_to_entity(r) for r in rows[:limit]]
 
             # Build next cursor
             next_cursor = None
@@ -379,7 +440,7 @@ class _AdvancedMixin:
 
             total = None
             if include_total:
-                total = await self.count(**filters)  # type: ignore[attr-defined]
+                total = await self.count(**filters)
 
             return CursorPage(
                 items=items,
@@ -416,8 +477,8 @@ class _AdvancedMixin:
             ``total_pages`` keys.
         """
         offset = (page - 1) * per_page
-        data = await self.find_many(limit=per_page, offset=offset, **filters)  # type: ignore[attr-defined]
-        total = await self.count(**filters)  # type: ignore[attr-defined]
+        data = await self.find_many(limit=per_page, offset=offset, **filters)
+        total = await self.count(**filters)
         return {
             "data": data,
             "total": total,
@@ -447,7 +508,7 @@ class _AdvancedMixin:
         """
         offset = 0
         while True:
-            batch = await self.find_many(  # type: ignore[attr-defined]
+            batch = await self.find_many(
                 limit=batch_size,
                 offset=offset,
                 sort_by=sort_by,
@@ -477,12 +538,12 @@ class _AdvancedMixin:
             ``(entity, created)`` tuple where *created* is ``True`` when
             a new entity was inserted.
         """
-        existing = await self.find_one(**lookup)  # type: ignore[attr-defined]
+        existing = await self.find_one(**lookup)
         if existing is not None:
             return existing, False
         data = {**lookup, **(defaults or {})}
-        entity = self._row_to_entity(data)  # type: ignore[attr-defined]
-        created = await self.create(entity)  # type: ignore[attr-defined]
+        entity = self._row_to_entity(data)
+        created = await self.create(entity)
         return created, True
 
     async def update_or_create(
@@ -500,16 +561,16 @@ class _AdvancedMixin:
             ``(entity, created)`` tuple where *created* is ``True`` when
             a new entity was inserted.
         """
-        existing = await self.find_one(**lookup)  # type: ignore[attr-defined]
+        existing = await self.find_one(**lookup)
         if existing is not None:
-            data = self._entity_to_dict(existing)  # type: ignore[attr-defined]
+            data = self._entity_to_dict(existing)
             data.update(defaults or {})
-            updated_entity = self._row_to_entity(data)  # type: ignore[attr-defined]
-            result = await self.update(updated_entity)  # type: ignore[attr-defined]
+            updated_entity = self._row_to_entity(data)
+            result = await self.update(updated_entity)
             return result, False
         data = {**lookup, **(defaults or {})}
-        entity = self._row_to_entity(data)  # type: ignore[attr-defined]
-        created = await self.create(entity)  # type: ignore[attr-defined]
+        entity = self._row_to_entity(data)
+        created = await self.create(entity)
         return created, True
 
     async def bulk_create(self, entities: list[Any]) -> list[Any]:
@@ -523,7 +584,7 @@ class _AdvancedMixin:
         """
         results = []
         for entity in entities:
-            results.append(await self.create(entity))  # type: ignore[attr-defined]
+            results.append(await self.create(entity))
         return results
 
     async def bulk_update(self, entities: list[Any]) -> list[Any]:
@@ -537,7 +598,7 @@ class _AdvancedMixin:
         """
         results = []
         for entity in entities:
-            results.append(await self.update(entity))  # type: ignore[attr-defined]
+            results.append(await self.update(entity))
         return results
 
     async def bulk_delete(self, keys_or_entities: list[Any]) -> bool:
@@ -551,6 +612,6 @@ class _AdvancedMixin:
         """
         success = True
         for item in keys_or_entities:
-            if not await self.delete(item):  # type: ignore[attr-defined]
+            if not await self.delete(item):
                 success = False
         return success

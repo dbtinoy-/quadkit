@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from quadkit.testing.clients.web.client import TestResponse, WebTestClient
 from quadkit.testing.fixtures.bed import TestEnvironment
@@ -60,7 +60,9 @@ class WebTestBed(TestEnvironment):
                 self.use_provider(provider_or_app)
             else:
                 # Raw ASGI callable: expose it as self.app and wire up client eagerly
-                self.app = provider_or_app  # type: ignore[assignment]
+                self.app = cast(
+                    "Any", provider_or_app
+                )  # raw ASGI callable, not Application
 
         self._raise_server_exceptions = raise_server_exceptions
         # For raw ASGI apps, build the client immediately so tests work without async setup
@@ -77,7 +79,7 @@ class WebTestBed(TestEnvironment):
         if not self.web_provider:
             from quadkit.contracts.web import WebProviderProtocol
 
-            self.web_provider = await self.container.resolve_optional(  # type: ignore[union-attr]
+            self.web_provider = await cast("Any", self.container).resolve_optional(
                 WebProviderProtocol
             )
 

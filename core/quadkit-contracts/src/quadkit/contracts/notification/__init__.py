@@ -17,6 +17,7 @@ from quadkit.contracts.notification.inbox import (
 from quadkit.contracts.notification.protocols import (
     DeliveryChannelProtocol,
     DeliveryDispatcherProtocol,
+    NotificationConsentProtocol,
     PushChannelProtocol,
     SMSChannelProtocol,
 )
@@ -37,6 +38,7 @@ __all__ = [
     "IdempotentInboxStoreProtocol",
     "InboxMessage",
     "InboxStoreProtocol",
+    "NotificationConsentProtocol",
     "NotificationError",
     "PushChannelProtocol",
     "PushMessage",

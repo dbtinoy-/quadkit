@@ -80,7 +80,7 @@ class ConnectionPoolMonitor:
                 RuntimeError,
                 TimeoutError,
             ):
-                logger.exception("Error monitoring connection pool")
+                logger.error("Error monitoring connection pool")
                 await asyncio.sleep(30)
 
     async def _probe_pool(self) -> None:
@@ -162,7 +162,7 @@ class ConnectionPoolMonitor:
             RuntimeError,
             TimeoutError,
         ):
-            logger.exception("Error collecting pool metrics")
+            logger.error("Error collecting pool metrics")
 
     async def get_stats(self, time_range_seconds: int = 3600) -> dict[str, Any]:
         """Get connection pool monitoring statistics"""

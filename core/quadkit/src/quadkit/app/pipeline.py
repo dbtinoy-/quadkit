@@ -92,7 +92,7 @@ class MiddlewarePipeline:
 
         try:
             return await chain(context)
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 — outer pipeline boundary: logs, re-raises cancellation and shutdown
             if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
                 raise
             _logger.error(

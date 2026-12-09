@@ -162,9 +162,7 @@ class TransformPipe(Generic[T]):
                     value = await result
                 else:
                     value = result
-            except (
-                Exception
-            ) as exc:  # pipeline step can raise any exception; routed to error handler
+            except Exception as exc:  # noqa: BLE001 — a step may raise anything; it is routed to the configured error handler; was: pipeline step can raise any exception; routed to error handler
                 if self._error_handler is not None:
                     recovery = self._error_handler(exc, value)
                     if inspect.isawaitable(recovery):

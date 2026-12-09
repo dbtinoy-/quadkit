@@ -188,7 +188,7 @@ def create_cockroachdb_pool(
             database=resolved_database,
         )
 
-    return CockroachDBConnection(  # type: ignore[abstract]
+    return CockroachDBConnection(
         host=resolved_host,
         port=resolved_port,
         user=resolved_user,

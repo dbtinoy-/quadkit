@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import timedelta
 import inspect
 import random
-from typing import Any
+from typing import Any, cast
 import weakref
 
 from quadkit.cache.types import CacheEntry
@@ -145,8 +145,13 @@ class StampedeProtectedCache:
                 cached_at=datetime.fromisoformat(parsed["cached_at"]),
                 expires_at=datetime.fromisoformat(parsed["expires_at"]),
             )
-        except Exception as e:  # noqa: BLE001 — a failed cache read degrades to a miss, never a raw exception
-            logger.error("cache_get_failed", key=key, error=str(e))
+        except (
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+        ) as e:  # malformed cache payload degrades to miss
+            logger.error("cache_get_failed", key=key, error_type=type(e).__name__)
             return None
 
     async def _compute_and_cache(
@@ -205,8 +210,8 @@ class StampedeProtectedCache:
 
             return value
 
-        except Exception as e:
-            logger.error("compute_failed", key=key, error=str(e))
+        except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
+            logger.error("compute_failed", key=key, error_type=type(e).__name__)
             raise
 
     async def invalidate(self, key: str) -> bool:
@@ -221,9 +226,11 @@ class StampedeProtectedCache:
         try:
             deleted = await self.cache.delete(f"cache:{key}")
             logger.debug("cache_invalidated", key=key, deleted=deleted)
-            return deleted  # type: ignore[return-value]
+            return cast("Any", deleted)
         except Exception as e:  # noqa: BLE001 — a failed cache read degrades to a miss, never a raw exception
-            logger.error("cache_invalidate_failed", key=key, error=str(e))
+            logger.error(
+                "cache_invalidate_failed", key=key, error_type=type(e).__name__
+            )
             return False
 
     def _add_jitter(self, ttl: int, jitter_factor: float) -> int:

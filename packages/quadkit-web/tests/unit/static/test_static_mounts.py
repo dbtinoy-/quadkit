@@ -18,7 +18,7 @@ async def test_webprovider_mounts_static_dirs(test_bed):
     
     with tempfile.TemporaryDirectory() as td:
         # create a dummy file to ensure directory exists
-        open(os.path.join(td, "dummy.txt"), "w").write("ok")
+        open(os.path.join(td, "dummy.txt"), "w", encoding="utf-8").write("ok")
 
         # Verify we can set static_mounts attribute
         # (The actual mounting would happen during startup with proper config)

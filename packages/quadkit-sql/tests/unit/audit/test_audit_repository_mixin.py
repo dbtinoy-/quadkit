@@ -45,8 +45,9 @@ class _Base:
         self.created.append(entity)
         return entity
 
-    async def update(self, entity) -> _Entity:
+    async def update(self, entity, check_version=None) -> _Entity:
         self.store[entity.id] = entity
+        self.last_check_version = check_version
         return entity
 
     async def find_by_id(self, key):
@@ -123,6 +124,13 @@ class TestUpdate:
         repo = _repo(logger, store={})
         await repo.update(_Entity(id=42, name="x"))
         assert logger.entries[0].old_values == {}
+
+    async def test_forwards_check_version(self) -> None:
+        repo = _repo(store={})
+        await repo.update(_Entity(id=7, name="v"), check_version=True)
+        assert repo.last_check_version is True
+        await repo.update(_Entity(id=7, name="v2"))
+        assert repo.last_check_version is None
 
 
 class TestDelete:

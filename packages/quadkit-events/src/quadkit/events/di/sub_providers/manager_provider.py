@@ -59,7 +59,12 @@ class ManagerSubProvider:
                     else:
                         saga_store = resolve_coro
             except (LookupError, RuntimeError, AttributeError, TypeError) as exc:
-                logger.debug("events.saga_store_not_registered", reason=str(exc))
+                logger.debug(
+                    "events.saga_store_not_registered",
+                    # raw-exception-log: DEBUG on an expected "not registered"
+                    # path; the message names the container type, never I/O text.
+                    reason=str(exc),
+                )
 
         self.saga_manager = SagaManagerProtocol(store=saga_store)
 

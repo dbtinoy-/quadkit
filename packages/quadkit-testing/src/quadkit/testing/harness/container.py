@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import typing
 from typing import Any, TypeVar
 
 from quadkit.di.container import Container
@@ -103,7 +102,7 @@ class QuadkitContainerHarness(Container):
         """
         is_runtime_checkable = (
             isinstance(protocol, type)
-            and issubclass(protocol, typing.Protocol)  # type: ignore[arg-type]
+            and getattr(protocol, "_is_protocol", False)
             and getattr(protocol, "_is_runtime_protocol", False)
         )
         if is_runtime_checkable and not isinstance(implementation, protocol):

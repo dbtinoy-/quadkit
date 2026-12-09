@@ -168,17 +168,22 @@ class TestCBORSerializer:
 
 class TestTOMLSerializer:
     def test_serialize(self) -> None:
+        # serialize() needs only the tomli_w writer (tomllib is stdlib).
+        s = TOMLSerializer()
+        assert "a = 1" in s.serialize({"a": 1})
+
+    def test_serialize_without_writer_raises(self) -> None:
         import builtins
         original_import = builtins.__import__
 
         def mock_import(name, *args, **kwargs):
-            if name == "tomli":
+            if name == "tomli_w":
                 raise ImportError
             return original_import(name, *args, **kwargs)
 
         with patch("builtins.__import__", side_effect=mock_import):
             s = TOMLSerializer()
-            with pytest.raises(ImportError):
+            with pytest.raises(ImportError, match="tomli_w"):
                 s.serialize({"a": 1})
 
     def test_deserialize_no_tomllib(self) -> None:

@@ -61,7 +61,7 @@ class AgentTracer:
 
         try:
             yield span
-        except Exception as e:  # tracing instrumentation layer re-raises all exceptions
+        except Exception as e:  # tracing instrumentation layer re-raises all exceptions  # noqa: BLE001 — tracing records the exception on the span and re-raises it
             if hasattr(span, "record_exception"):
                 span.record_exception(e)
             if hasattr(span, "set_status"):
@@ -92,7 +92,7 @@ class AgentTracer:
 
         try:
             yield span
-        except Exception as e:  # tracing instrumentation layer re-raises all exceptions
+        except Exception as e:  # tracing instrumentation layer re-raises all exceptions  # noqa: BLE001 — tracing records the exception on the span and re-raises it
             if hasattr(span, "record_exception"):
                 span.record_exception(e)
             raise
@@ -121,7 +121,7 @@ class AgentTracer:
 
         try:
             yield span
-        except Exception as e:  # tracing instrumentation layer re-raises all exceptions
+        except Exception as e:  # tracing instrumentation layer re-raises all exceptions  # noqa: BLE001 — tracing records the exception on the span and re-raises it
             if hasattr(span, "record_exception"):
                 span.record_exception(e)
             raise

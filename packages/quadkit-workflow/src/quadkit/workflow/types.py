@@ -50,7 +50,8 @@ class GraphResult:
         node_results: Ordered list of per-node results.
         iterations: Total graph traversal steps taken.
         duration_ms: Total wall-clock execution time.
-        terminated_at: Name of the terminal node that ended execution.
+        terminated_at: Last result's node, which may be an implicit terminal;
+            a multi-branch run may also finish at other nodes.
     """
 
     final_state: dict[str, Any]

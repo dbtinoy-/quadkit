@@ -10,6 +10,7 @@ from quadkit.contracts.core import HealthCheckResult, HealthStatus
 from quadkit.contracts.mailer import MessageDeliveryReceipt
 from quadkit.contracts.notification.types import PushMessage
 from quadkit.logging import get_logger
+from quadkit.notification._redact import device_token_prefix
 from quadkit.notification.constants import DEFAULT_FCM_TIMEOUT, FCM_SEND_URL
 from quadkit.notification.exceptions import FCMNotificationError
 from quadkit.result import Err, Ok, Result
@@ -55,7 +56,13 @@ class FCMPush:
             aiohttp.ClientError: For network connectivity issues.
             OSError: For low-level socket/infrastructure errors.
         """
-        import aiohttp
+        try:
+            import aiohttp
+        except ImportError as exc:
+            raise ImportError(
+                "aiohttp is required for FCMPush. "
+                "Install with: pip install quadkit-notification[fcm]"
+            ) from exc
 
         headers = {
             "Authorization": f"key={self._server_key}",
@@ -96,7 +103,7 @@ class FCMPush:
                     logger.warning(
                         "fcm_non_json_response",
                         status=resp.status,
-                        error=str(exc),
+                        error_type=type(exc).__name__,
                     )
                     return Err(
                         FCMNotificationError(
@@ -116,7 +123,7 @@ class FCMPush:
                         )
                         logger.info(
                             "fcm_sent",
-                            to=message.to,
+                            to=[device_token_prefix(token) for token in message.to],
                             fcm_msg_id=message_id,
                             success=body.get("success", 0),
                         )
@@ -140,7 +147,7 @@ class FCMPush:
 
                 # Handle non-200 HTTP status
                 error_msg = body.get("error", f"HTTP {resp.status}")
-                logger.warning("fcm_send_failed", status=resp.status, body=body)
+                logger.warning("fcm_send_failed", status=resp.status)
                 return Err(FCMNotificationError(error_msg))
 
     async def send_batch(
@@ -166,9 +173,11 @@ class FCMPush:
         Returns:
             :class:`~quadkit.contracts.core.HealthCheckResult`.
         """
-        import aiohttp
-
+        # Inside the try: a missing optional transport must report
+        # UNHEALTHY, never raise out of a health check.
         try:
+            import aiohttp
+
             async with aiohttp.ClientSession() as session:
                 async with session.head(
                     FCM_SEND_URL,

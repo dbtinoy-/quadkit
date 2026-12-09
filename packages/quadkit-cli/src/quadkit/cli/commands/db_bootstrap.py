@@ -7,6 +7,7 @@ from typing import Any
 
 import typer
 
+from quadkit.cli.lib.redact import scrub_text
 from quadkit.cli.output import OutputManager
 from quadkit.cli.package_names import module_for
 
@@ -120,7 +121,9 @@ async def get_migration_manager() -> Any:
         return db_cli.create_cli_migration_manager(db_url)
     except ImportError as e:
         out = OutputManager()
-        out.error(f"Failed to import the optional database provider: {e}")
+        out.error(
+            f"Failed to import the optional database provider: {scrub_text(str(e))}"
+        )
         raise typer.Exit(1) from None
 
 

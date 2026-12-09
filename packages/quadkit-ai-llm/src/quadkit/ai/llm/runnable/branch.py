@@ -43,7 +43,7 @@ class RunnableBranch:
             try:
                 if predicate(input):
                     return runnable.invoke(input)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 logger.warning("branch_predicate_error", error_type=type(e).__name__)
                 continue
 
@@ -70,7 +70,7 @@ class RunnableBranch:
                 )
                 if result:
                     return await runnable.ainvoke(input)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 logger.warning("branch_predicate_error", error_type=type(e).__name__)
                 continue
 

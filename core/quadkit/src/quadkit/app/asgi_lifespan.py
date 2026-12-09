@@ -24,7 +24,7 @@ async def handle_lifespan(
             if app._state == app.state.__class__.CREATED:
                 await app.start()
             await send({"type": "lifespan.startup.complete"})
-        except BaseException:
+        except BaseException:  # noqa: BLE001 — reports the startup failure to the server, then re-raises it
             await send({"type": "lifespan.startup.failed"})
             raise
     message = await receive()
@@ -32,6 +32,6 @@ async def handle_lifespan(
         try:
             await app.stop()
             await send({"type": "lifespan.shutdown.complete"})
-        except BaseException:
+        except BaseException:  # noqa: BLE001 — reports the shutdown failure to the server, then re-raises it
             await send({"type": "lifespan.shutdown.failed"})
             raise

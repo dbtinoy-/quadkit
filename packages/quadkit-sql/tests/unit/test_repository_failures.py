@@ -1,8 +1,5 @@
 """Repository error-handling paths."""
 
-#!/usr/bin/env python3
-"""Unit tests for RepositoryProtocol"""
-
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
@@ -10,8 +7,6 @@ import pytest
 
 from quadkit.sql.exceptions import DatabaseError, RepositoryError
 from quadkit.sql.repositories.base import SQLRepository
-
-
 
 
 class TestRepository:
@@ -50,13 +45,14 @@ class TestRepository:
 
         return ConcreteRepository(mock_provider, "test_entities", "id")
 
-
     @pytest.mark.asyncio
     async def test_find_all_failure(self, concrete_repository, mock_provider):
         """Test find_many with database failure"""
         mock_provider.execute_query.side_effect = DatabaseError("query failed")
 
-        with pytest.raises(RepositoryError, match="Failed to find entities with criteria"):
+        with pytest.raises(
+            RepositoryError, match="Failed to find entities with criteria"
+        ):
             await concrete_repository.find_many()
 
     @pytest.mark.asyncio
@@ -65,7 +61,8 @@ class TestRepository:
         mock_provider.execute_query.side_effect = DatabaseError("query failed")
 
         with pytest.raises(
-            RepositoryError, match="Failed to find entities with criteria",
+            RepositoryError,
+            match="Failed to find entities with criteria",
         ):
             await concrete_repository.find_many(name="test")
 
@@ -75,7 +72,8 @@ class TestRepository:
         mock_provider.execute_query.side_effect = DatabaseError("query failed")
 
         with pytest.raises(
-            RepositoryError, match="Failed to check existence with criteria",
+            RepositoryError,
+            match="Failed to check existence with criteria",
         ):
             await concrete_repository.exists(name="test")
 
@@ -85,7 +83,8 @@ class TestRepository:
         mock_provider.execute_query.side_effect = DatabaseError("query failed")
 
         with pytest.raises(
-            RepositoryError, match="Failed to count entities with criteria",
+            RepositoryError,
+            match="Failed to count entities with criteria",
         ):
             await concrete_repository.count(name="test")
 
@@ -128,9 +127,8 @@ class TestRepository:
         query_result.rows = []
         mock_provider.execute_query.return_value = query_result
 
-        results = await concrete_repository.find_many()
-
-        assert results == []
+        with pytest.raises(RepositoryError, match="Failed to find entities"):
+            await concrete_repository.find_many()
 
     @pytest.mark.asyncio
     async def test_find_many_query_failure(self, concrete_repository, mock_provider):
@@ -140,9 +138,8 @@ class TestRepository:
         query_result.rows = []
         mock_provider.execute_query.return_value = query_result
 
-        results = await concrete_repository.find_many(name="test")
-
-        assert results == []
+        with pytest.raises(RepositoryError, match="Failed to find entities"):
+            await concrete_repository.find_many(name="test")
 
     @pytest.mark.asyncio
     async def test_exists_no_rows(self, concrete_repository, mock_provider):
@@ -231,12 +228,15 @@ class TestRepository:
             concrete_repository._row_to_entity({"name": "first", "value": 1}),
             concrete_repository._row_to_entity({"name": "second", "value": 2}),
         ]
-        
-        insert_results = [Mock(success=True, inserted_id=1), Mock(success=True, inserted_id=2)]
+
+        insert_results = [
+            Mock(success=True, inserted_id=1),
+            Mock(success=True, inserted_id=2),
+        ]
         mock_provider.execute_insert.side_effect = insert_results
-        
+
         results = await concrete_repository.bulk_create(entities)
-        
+
         assert len(results) == 2
         assert results[0].id == 1
         assert results[1].id == 2
@@ -249,11 +249,11 @@ class TestRepository:
         query_result.rows = [{"id": 1, "name": "first", "value": 1}]
         mock_provider.execute_query.side_effect = [
             query_result,  # for find_many
-            Mock(success=True, rows=[{"count": 5}])  # for count
+            Mock(success=True, rows=[{"count": 5}]),  # for count
         ]
-        
+
         result = await concrete_repository.paginate(page=2, per_page=2, status="active")
-        
+
         assert result["total"] == 5
         assert result["page"] == 2
         assert result["per_page"] == 2

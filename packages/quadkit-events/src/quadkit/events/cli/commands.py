@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-import typer
+try:
+    import typer
+except ImportError as exc:
+    raise ImportError(
+        "typer is required for the events CLI commands "
+        "(pip install quadkit-events[cli])"
+    ) from exc
 
 
 def create_events_app() -> typer.Typer:

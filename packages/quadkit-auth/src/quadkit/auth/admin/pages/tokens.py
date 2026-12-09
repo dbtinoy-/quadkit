@@ -39,7 +39,7 @@ class AuthTokensPage:
         try:
             keys_data = self._token_manager.list_keys()
             current_key_id = self._token_manager.current_key_id
-        except Exception:
+        except Exception:  # noqa: BLE001 — a broken token manager renders a configuration error page
             logger.warning("auth_tokens.config_unavailable")
             return PageContent(
                 title="Token Configuration",

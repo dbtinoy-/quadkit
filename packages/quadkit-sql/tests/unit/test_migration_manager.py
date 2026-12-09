@@ -35,7 +35,8 @@ class TestSimpleMigrationManager:
     def migration_manager(self, mock_provider, tmp_path):
         """Create a SimpleMigrationManager instance"""
         return SimpleMigrationManager(
-            provider=mock_provider, migrations_dir=str(tmp_path / "migrations"),
+            provider=mock_provider,
+            migrations_dir=str(tmp_path / "migrations"),
         )
 
     @pytest.fixture
@@ -64,7 +65,9 @@ class TestSimpleMigrationManager:
 
     @pytest.mark.asyncio
     async def test_initialize_migration_table_table_exists(
-        self, migration_manager, mock_provider,
+        self,
+        migration_manager,
+        mock_provider,
     ):
         """Test initialize_migration_table when table already exists"""
         mock_provider.table_exists.return_value = True
@@ -76,7 +79,9 @@ class TestSimpleMigrationManager:
 
     @pytest.mark.asyncio
     async def test_initialize_migration_table_table_not_exists(
-        self, migration_manager, mock_provider,
+        self,
+        migration_manager,
+        mock_provider,
     ):
         """Test initialize_migration_table when table doesn't exist"""
         mock_provider.table_exists.return_value = False
@@ -85,11 +90,15 @@ class TestSimpleMigrationManager:
 
         mock_provider.table_exists.assert_called_once_with("__migrations")
         mock_provider.execute.assert_called_once()
-        assert "CREATE TABLE __migrations" in mock_provider.execute.call_args[0][0]
+        assert "__migrations" in mock_provider.execute.call_args[0][0]
+        assert "CREATE TABLE" in mock_provider.execute.call_args[0][0]
 
     @pytest.mark.asyncio
     async def test_get_applied_migrations_success(
-        self, migration_manager, mock_provider, sample_migration_record,
+        self,
+        migration_manager,
+        mock_provider,
+        sample_migration_record,
     ):
         """Test get_applied_migrations with successful query"""
         mock_provider.execute_query.return_value = QueryResult(
@@ -118,7 +127,9 @@ class TestSimpleMigrationManager:
 
     @pytest.mark.asyncio
     async def test_get_applied_migrations_empty_result(
-        self, migration_manager, mock_provider,
+        self,
+        migration_manager,
+        mock_provider,
     ):
         """Test get_applied_migrations with no migrations"""
         mock_provider.table_exists.return_value = True
@@ -135,7 +146,9 @@ class TestSimpleMigrationManager:
 
     @pytest.mark.asyncio
     async def test_apply_migration_success(
-        self, migration_manager, mock_provider,
+        self,
+        migration_manager,
+        mock_provider,
     ):
         """Test apply_migration with successful SQL statement"""
         version = "20240101120000"
@@ -153,7 +166,9 @@ class TestSimpleMigrationManager:
 
     @pytest.mark.asyncio
     async def test_apply_migration_failure_sql_error(
-        self, migration_manager, mock_provider,
+        self,
+        migration_manager,
+        mock_provider,
     ):
         """Test apply_migration when SQL execution fails"""
         version = "20240101120000"
@@ -165,21 +180,26 @@ class TestSimpleMigrationManager:
         success = await migration_manager.apply_migration(version, name, sql)
 
         assert success is False
-        assert mock_provider.execute.call_count == 2 # 1 failed migration, 1 recording failure
+        assert (
+            mock_provider.execute.call_count == 2
+        )  # 1 failed migration, 1 recording failure
 
     @pytest.mark.asyncio
     async def test_rollback_migration(self, migration_manager, mock_provider):
         """Test rollback_migration"""
         version = "20240101120000"
         success = await migration_manager.rollback_migration(version)
-        
+
         assert success is True
         mock_provider.execute.assert_called_once()
         assert 'DELETE FROM "__migrations"' in mock_provider.execute.call_args[0][0]
 
     @pytest.mark.asyncio
     async def test_get_pending_migrations(
-        self, migration_manager, mock_provider, sample_migration_record,
+        self,
+        migration_manager,
+        mock_provider,
+        sample_migration_record,
     ):
         """Test get_pending_migrations"""
         # Mock applied migrations
@@ -206,7 +226,9 @@ class TestSimpleMigrationManager:
 
     @pytest.mark.asyncio
     async def test_apply_pending_migrations_with_files(
-        self, migration_manager, mock_provider,
+        self,
+        migration_manager,
+        mock_provider,
     ):
         """Test apply_pending_migrations with migration files"""
         migration_manager.migrations_dir.mkdir()

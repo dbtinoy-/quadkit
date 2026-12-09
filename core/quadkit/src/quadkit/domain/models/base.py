@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import (
     Any,
     ClassVar,
+    cast,
     get_origin,
 )
 
@@ -107,8 +108,9 @@ def _convert_pydantic_fields_for_dataclass(cls: type) -> None:
         # Two patterns are supported:
         #   Field(json_schema_extra={"unique": True})          → merge directly
         #   Field(..., metadata={"unique": True}) (legacy)     → unpack nested
-        if isinstance(getattr(value, "json_schema_extra", None), dict):
-            for _k, _v in value.json_schema_extra.items():  # type: ignore[union-attr]
+        extra = getattr(value, "json_schema_extra", None)
+        if isinstance(extra, dict):
+            for _k, _v in extra.items():
                 if _k == "metadata" and isinstance(_v, dict):
                     meta.update(_v)
                 else:
@@ -122,7 +124,9 @@ def _convert_pydantic_fields_for_dataclass(cls: type) -> None:
             setattr(
                 cls,
                 attr_name,
-                _dc.field(default_factory=value.default_factory, metadata=meta),  # type: ignore[arg-type]
+                _dc.field(
+                    default_factory=cast("Any", value.default_factory), metadata=meta
+                ),
             )
         else:
             setattr(cls, attr_name, _dc.field(default=value.default, metadata=meta))
@@ -264,8 +268,10 @@ def _install_field_guard(cls: type) -> None:
         if existing is not None:
             existing(self)
 
-    __post_init__._quadkit_field_guard = True  # type: ignore[attr-defined]
-    cls.__post_init__ = __post_init__  # type: ignore[attr-defined]
+    post_init_fn: Any = __post_init__
+    post_init_fn._quadkit_field_guard = True
+    cls_any: Any = cls
+    cls_any.__post_init__ = __post_init__
 
 
 class DomainModel:
@@ -355,10 +361,11 @@ class DomainModel:
             return
 
         # Refresh cached hints and validators after dataclass re-processing
-        target_cls._field_validators = collect_field_validators(target_cls)  # type: ignore[attr-defined]
-        target_cls._model_validators = collect_model_validators(target_cls)  # type: ignore[attr-defined]
+        target: Any = target_cls
+        target._field_validators = collect_field_validators(target_cls)
+        target._model_validators = collect_model_validators(target_cls)
         hints = resolve_type_hints(target_cls)
-        target_cls._cached_type_hints = hints if hints else None  # type: ignore[attr-defined]
+        target._cached_type_hints = hints if hints else None
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         # Check if the class is a dataclass.
@@ -691,7 +698,7 @@ class DomainModel:
             return NotImplemented
         return self.model_dump() == other.model_dump()
 
-    __hash__ = None  # type: ignore[assignment]
+    __hash__ = None  # type: ignore[assignment]  # runtime-swappable slot whose static type is fixed
 
     @classmethod
     def field_names(cls) -> frozenset[str]:

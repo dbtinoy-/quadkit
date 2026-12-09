@@ -10,6 +10,7 @@ import pytest
 from quadkit.cache.di import CacheProvider
 from quadkit.cache.service.core import CacheService
 from quadkit.contracts.core import HealthCheckResult, HealthStatus
+from quadkit.result import Ok
 
 
 class TestCacheServiceBasic:
@@ -42,7 +43,7 @@ class TestCacheServiceBasic:
     async def test_get_success(self, cache_service, mock_provider):
         """Test successful get operation."""
         mock_backend = mock_provider.get_backend.return_value
-        mock_backend.get.return_value = "test_value"
+        mock_backend.get.return_value = Ok("test_value")
 
         result = await cache_service.get("test_key")
 
@@ -53,7 +54,7 @@ class TestCacheServiceBasic:
     async def test_get_with_default(self, cache_service, mock_provider):
         """Test get operation with default value."""
         mock_backend = mock_provider.get_backend.return_value
-        mock_backend.get.return_value = None
+        mock_backend.get.return_value = Ok(None)
 
         result = await cache_service.get("test_key", default="default_value")
 
@@ -64,7 +65,7 @@ class TestCacheServiceBasic:
     async def test_set_success(self, cache_service, mock_provider):
         """Test successful set operation."""
         mock_backend = mock_provider.get_backend.return_value
-        mock_backend.set.return_value = True
+        mock_backend.set.return_value = Ok(None)
 
         result = await cache_service.set("test_key", "test_value")
 
@@ -99,7 +100,7 @@ class TestCacheService:
     async def test_get_success(self, cache_service, mock_provider):
         """Test successful get operation."""
         mock_backend = mock_provider.get_backend.return_value
-        mock_backend.get.return_value = "test_value"
+        mock_backend.get.return_value = Ok("test_value")
 
         result = await cache_service.get("test_key")
 
@@ -110,7 +111,7 @@ class TestCacheService:
     async def test_get_with_default(self, cache_service, mock_provider):
         """Test get operation with default value."""
         mock_backend = mock_provider.get_backend.return_value
-        mock_backend.get.return_value = None
+        mock_backend.get.return_value = Ok(None)
 
         result = await cache_service.get("test_key", default="default_value")
 
@@ -121,7 +122,7 @@ class TestCacheService:
     async def test_set_success(self, cache_service, mock_provider):
         """Test successful set operation."""
         mock_backend = mock_provider.get_backend.return_value
-        mock_backend.set.return_value = True
+        mock_backend.set.return_value = Ok(None)
 
         result = await cache_service.set("test_key", "test_value")
 
@@ -132,7 +133,7 @@ class TestCacheService:
     async def test_set_with_ttl_jitter(self, cache_service, mock_provider):
         """Test that TTL jitter is applied to prevent cache stampede."""
         mock_backend = mock_provider.get_backend.return_value
-        mock_backend.set.return_value = True
+        mock_backend.set.return_value = Ok(None)
 
         # Test with a fixed TTL
         result = await cache_service.set("test_key", "test_value", ttl=300)
@@ -150,7 +151,7 @@ class TestCacheService:
     async def test_get_or_set_cache_hit(self, cache_service, mock_provider):
         """Test get_or_set when value is cached."""
         mock_backend = mock_provider.get_backend.return_value
-        mock_backend.get.return_value = "cached_value"
+        mock_backend.get.return_value = Ok("cached_value")
 
         result = await cache_service.get_or_set("test_key", lambda: "computed_value")
 
@@ -162,8 +163,8 @@ class TestCacheService:
     async def test_get_or_set_cache_miss(self, cache_service, mock_provider):
         """Test get_or_set when value needs to be computed."""
         mock_backend = mock_provider.get_backend.return_value
-        mock_backend.get.return_value = None
-        mock_backend.set.return_value = True
+        mock_backend.get.return_value = Ok(None)
+        mock_backend.set.return_value = Ok(None)
 
         result = await cache_service.get_or_set("test_key", lambda: "computed_value")
 

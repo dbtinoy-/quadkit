@@ -10,11 +10,13 @@ message, a result, and an explicit handler that
   inject them), so the handler body stays deterministic and testable,
 * persists the aggregate,
 * optionally appends result events to an injected event store after the save,
-* and optionally invokes injected follow-up job runners.
+* invokes injected follow-up job runners when declared.
 
 These standalone effects are not atomic with the aggregate update. An event
-store is not necessarily an outbox, and absent optional job runners are skipped;
-application composition must supply and verify its own delivery guarantees.
+store is not necessarily an outbox. Required enqueues fail closed if a runner
+is unavailable or the enqueue raises/rejects; optional enqueues may be skipped
+when no runner is bound. Application composition must supply and verify its own
+delivery guarantees.
 The explicit ``inbox_notification``/``atomic_transition`` combination instead
 uses the native same-provider transaction; it requires a trusted channel binding.
 
@@ -43,7 +45,13 @@ from quadkit.codegen import (
 from quadkit.contracts.cli.generators import resolve_options
 from quadkit.events.cli.generators.use_case_counters import compile_counters
 from quadkit.events.cli.generators.use_case_inbox import compile_inbox_notification
-from quadkit.events.cli.generators.use_case_outputs import compile_output_fields
+from quadkit.events.cli.generators.use_case_output_contract import (
+    render_output_contract,
+)
+from quadkit.events.cli.generators.use_case_outputs import (
+    compile_output_contract,
+    compile_output_fields,
+)
 from quadkit.events.cli.generators.use_case_related_reads import compile_related_reads
 from quadkit.events.cli.generators.use_case_related_values import (
     compile_related_write_checks,
@@ -130,6 +138,18 @@ class UseCaseGenerator(GeneratorBase):
         Nullable keys remain present.
         All projections are validated and JSON-checked before persistence.
         The caller still validates external aggregate shape and disclosure policy.
+    ``output_contract``
+        Optional recursive response contract: an unnamed object DTO or top-level
+        array; object fields are named typed values, and arrays map a declared
+        JSON path to typed items. Leaves use a declared ``source`` or a closed
+        ``expression`` (source/path/literal/concat/add/coalesce). No Python,
+        SQL, arbitrary indexing, related reads or user imports are accepted.
+        At most 12 levels, 256 contract/expression nodes, 1000 items per array,
+        and 10 MiB of serialized output. Aggregate sources may be checked with
+        ``output_aggregate_fields`` — a
+        list of ``{name, type, required, write_only}`` records supplied by a
+        graph caller. If omitted, aggregate shape remains the caller's duty.
+        Legacy ``output_fields`` and ``output_contract`` are mutually exclusive.
     ``related_reads``
         Optional list of {name, key, fields}: read-only related snapshots from
         explicit injected ``related_<name>_repository`` dependencies. Keys must
@@ -165,9 +185,11 @@ class UseCaseGenerator(GeneratorBase):
         events appended to an injected event store after the save; the store
         must actually support an outbox to provide outbox behavior.
     ``enqueues``
-        ``[{"task_class", "import", "payload": {<ctor arg>: <source>}}]`` —
-        optional injected runners invoked after the save; absent runners skip
-        their jobs. Neither effect is atomic with the aggregate write.
+        ``[{"task_class", "import", "required", "params", "payload": {<ctor arg>: <source>}}]`` —
+        injected runners invoked after the save. A required enqueue fails closed
+        when its runner is absent or the enqueue raises/rejects; an optional
+        enqueue skips when its runner is absent. Neither effect is atomic with
+        the aggregate write.
     ``guard``
         Require an injected policy and evaluate it against the trusted
         principal and loaded aggregate before applying any changes.
@@ -226,6 +248,8 @@ class UseCaseGenerator(GeneratorBase):
     supports_builder_use_case_v16 = True
     # v17 adds detached native JSON-object output snapshots.
     supports_builder_use_case_v17 = True
+    # v18 adds bounded nested DTOs, top-level arrays and closed computed projections.
+    supports_builder_use_case_v18 = True
     # Standalone opt-in scalar checks for every authored related write.
     # Callers must check this capability rather than trust a version string.
     supports_related_write_checks_v1 = True
@@ -233,10 +257,13 @@ class UseCaseGenerator(GeneratorBase):
     supports_atomic_inbox_v1 = True
     # A required enqueue (``enqueues[].required``) fails closed: an unbound
     # runner returns a failure rather than silently skipping the effect, a
-    # queue rejection is translated into a returned partial-failure outcome
-    # (the aggregate write is already committed), and a payload key outside the
-    # declared ``enqueues[].params`` is refused at parse time.
+    # queue rejection and ordinary runner exceptions are translated into a
+    # returned partial-failure outcome (the aggregate write is already
+    # committed), and a payload key outside the declared ``enqueues[].params``
+    # is refused at parse time. v2 adds the ordinary-exception guarantee;
+    # consumers requiring it must gate on v2, not the older v1 marker.
     supports_use_case_job_effect_v1 = True
+    supports_use_case_job_effect_v2 = True
     name = "use_case"
     description = "Generate a use case (intent message + result + handler)"
     default_output_dir = "src/usecases"
@@ -272,8 +299,69 @@ class UseCaseGenerator(GeneratorBase):
         spec = dict(spec or {})
 
         fields: list[FieldSpec] = parse_fields(fields_str) if fields_str else []
+        use_case_name = self._to_pascal_case(name)
+        use_case_snake = self._to_snake_case(name)
         inbox_notification = compile_inbox_notification(spec, fields)
         output_fields = compile_output_fields(spec.get("output_fields"), fields)
+        output_contract: dict[str, Any] | None = None
+        output_contract_rendered: dict[str, Any] | None = None
+        if spec.get("output_contract") is not None:
+            if output_fields:
+                raise ValueError(
+                    "use_case output_fields and output_contract are mutually exclusive"
+                )
+            raw_aggregate_fields = spec.get("output_aggregate_fields")
+            aggregate_specs: list[FieldSpec] | None = None
+            if raw_aggregate_fields is not None:
+                if not isinstance(raw_aggregate_fields, list):
+                    raise TypeError("use_case output_aggregate_fields must be a list")
+                aggregate_specs = []
+                aggregate_seen: set[str] = set()
+                for entry in raw_aggregate_fields:
+                    if not isinstance(entry, dict) or set(entry) - {
+                        "name",
+                        "type",
+                        "required",
+                        "write_only",
+                    }:
+                        raise ValueError(
+                            "use_case output_aggregate_fields contains an invalid field"
+                        )
+                    field_name, field_type = entry.get("name"), entry.get("type")
+                    required, write_only = (
+                        entry.get("required", True),
+                        entry.get("write_only", False),
+                    )
+                    if (
+                        not isinstance(field_name, str)
+                        or not isinstance(field_type, str)
+                        or type(required) is not bool
+                        or type(write_only) is not bool
+                        or field_name in aggregate_seen
+                    ):
+                        raise ValueError(
+                            "use_case output_aggregate_fields contains an invalid field"
+                        )
+                    aggregate_seen.add(field_name)
+                    aggregate_specs.append(
+                        FieldSpec(
+                            name=field_name,
+                            type=field_type,
+                            required=required,
+                            write_only=write_only,
+                        )
+                    )
+            output_contract = compile_output_contract(
+                spec["output_contract"],
+                fields,
+                aggregate_specs,
+                use_case_name=name,
+            )
+            output_contract_rendered = render_output_contract(
+                output_contract,
+                use_case_name=use_case_name,
+                typed_outcomes=bool(spec.get("typed_outcomes")),
+            )
         related_reads = compile_related_reads(spec, fields)
         related_write_checks = compile_related_write_checks(spec, related_reads)
         related_fields = {read.name: frozenset(read.fields) for read in related_reads}
@@ -336,6 +424,12 @@ class UseCaseGenerator(GeneratorBase):
                 output_json_inputs[input_name] = slot[
                     "required"
                 ] or output_json_inputs.get(input_name, False)
+        if output_contract is not None:
+            input_field_map = {field.name: field for field in fields}
+            for input_name in output_contract["input_dependencies"]:
+                input_field = input_field_map[input_name]
+                if annotation_for(input_field.type) == "dict[str, Any]":
+                    output_json_inputs[input_name] = input_field.required
         json_checks = [
             check
             for check in input_checks
@@ -600,18 +694,15 @@ class UseCaseGenerator(GeneratorBase):
             if len(matching) != 1:
                 raise ValueError("uuid storage target must name exactly one write")
             source = matching[0]["source"]
-            input_field = field_map.get(source.removeprefix("input."))
+            uuid_input_field = field_map.get(source.removeprefix("input."))
             if (
                 not source.startswith("input.")
-                or input_field is None
-                or annotation_for(input_field.type) != "UUID"
+                or uuid_input_field is None
+                or annotation_for(uuid_input_field.type) != "UUID"
             ):
                 raise ValueError("uuid storage target requires a UUID input source")
         for write in writes:
             write["uuid_string"] = write["field"] in uuid_targets
-
-        use_case_name = self._to_pascal_case(name)
-        use_case_snake = self._to_snake_case(name)
 
         extra_imports = sorted(
             {str(line) for key in ("repository_import",) if (line := spec.get(key))}
@@ -648,6 +739,7 @@ class UseCaseGenerator(GeneratorBase):
         needs_datetime_check = any(check["type"] == "date" for check in input_checks)
         uses_aggregate = (
             bool(output_fields)
+            or output_contract is not None
             or bool(spec.get("guard") or spec.get("transition") or writes)
             or any(
                 str(source).startswith("aggregate.")
@@ -677,7 +769,36 @@ class UseCaseGenerator(GeneratorBase):
                     "required"
                 ] or projected_output_inputs.get(key, False)
                 slot["expression"] = f"_output_{kind}_{source_name}"
+        if output_contract is not None:
+            output_kinds = {
+                "UUID": "uuid",
+                "date": "date",
+                "datetime": "datetime",
+                "time": "time",
+                "dict[str, Any]": "json",
+            }
+            for source_name in output_contract["input_dependencies"]:
+                input_field = field_map[source_name]
+                kind = output_kinds.get(annotation_for(input_field.type))
+                if kind is not None:
+                    projected_output_inputs[(kind, source_name)] = input_field.required
 
+        enqueue_contexts = [
+            self._enqueue_context(enqueue, input_names)
+            for enqueue in spec.get("enqueues") or ()
+        ]
+        contract_flags = (
+            output_contract_rendered["type_flags"]
+            if output_contract_rendered is not None
+            else {}
+        )
+        contract_reads_json_input = bool(
+            output_contract is not None
+            and any(
+                annotation_for(field_map[name].type) == "dict[str, Any]"
+                for name in output_contract["input_dependencies"]
+            )
+        )
         context: dict[str, Any] = {
             "use_case_name": use_case_name,
             "use_case_snake": use_case_snake,
@@ -698,10 +819,21 @@ class UseCaseGenerator(GeneratorBase):
                         ["datetime"]
                         if needs_datetime_check
                         or any(slot["datetime"] for slot in output_fields)
+                        or contract_flags.get("datetime", False)
                         else []
                     ),
-                    *(["date"] if any(slot["date"] for slot in output_fields) else []),
-                    *(["time"] if any(slot["time"] for slot in output_fields) else []),
+                    *(
+                        ["date"]
+                        if any(slot["date"] for slot in output_fields)
+                        or contract_flags.get("date", False)
+                        else []
+                    ),
+                    *(
+                        ["time"]
+                        if any(slot["time"] for slot in output_fields)
+                        or contract_flags.get("time", False)
+                        else []
+                    ),
                 ],
             ),
             "extra_imports": extra_imports,
@@ -714,11 +846,33 @@ class UseCaseGenerator(GeneratorBase):
             "input_checks": input_checks,
             "json_checks": json_checks,
             "output_fields": output_fields,
-            "has_uuid_outputs": any(slot["uuid"] for slot in output_fields),
-            "has_date_outputs": any(slot["date"] for slot in output_fields),
-            "has_datetime_outputs": any(slot["datetime"] for slot in output_fields),
-            "has_time_outputs": any(slot["time"] for slot in output_fields),
-            "has_json_outputs": any(slot["json"] for slot in output_fields),
+            "output_contract_enabled": output_contract_rendered is not None,
+            "output_contract_source": (
+                output_contract_rendered["source"]
+                if output_contract_rendered is not None
+                else ""
+            ),
+            "output_contract_build_source": (
+                output_contract_rendered["build_source"]
+                if output_contract_rendered is not None
+                else ""
+            ),
+            "output_type": (
+                output_contract_rendered["root_annotation"]
+                if output_contract_rendered is not None
+                else f"{use_case_name}Output"
+            ),
+            "has_uuid_outputs": any(slot["uuid"] for slot in output_fields)
+            or contract_flags.get("uuid", False),
+            "has_date_outputs": any(slot["date"] for slot in output_fields)
+            or contract_flags.get("date", False),
+            "has_datetime_outputs": any(slot["datetime"] for slot in output_fields)
+            or contract_flags.get("datetime", False),
+            "has_time_outputs": any(slot["time"] for slot in output_fields)
+            or contract_flags.get("time", False),
+            "has_json_outputs": any(slot["json"] for slot in output_fields)
+            or contract_flags.get("json", False)
+            or contract_reads_json_input,
             "projected_output_inputs": [
                 {
                     "kind": kind,
@@ -738,6 +892,7 @@ class UseCaseGenerator(GeneratorBase):
             "length_checks": length_checks,
             "numeric_checks": numeric_checks,
             "needs_math": bool(related_write_checks)
+            or output_contract_rendered is not None
             or any(check["type"] == "float" for check in input_checks),
             "guard": bool(spec.get("guard")),
             "inbox_notification": inbox_notification,
@@ -769,10 +924,13 @@ class UseCaseGenerator(GeneratorBase):
                 }
                 for stage in spec.get("stages") or ()
             ],
-            "enqueues": [
-                self._enqueue_context(enqueue, input_names)
-                for enqueue in spec.get("enqueues") or ()
-            ],
+            "enqueues": enqueue_contexts,
+            "has_required_enqueues": any(
+                enqueue["required"] for enqueue in enqueue_contexts
+            ),
+            "has_optional_enqueues": any(
+                not enqueue["required"] for enqueue in enqueue_contexts
+            ),
         }
         content = self.render_template("use_case.py.jinja2", context)
         file_path = self.output_dir / f"{use_case_snake}_use_case.py"

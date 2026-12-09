@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
+import hashlib
+import math
 import time
 from typing import (
     TYPE_CHECKING,
@@ -12,9 +15,11 @@ from typing import (
 )
 
 from quadkit import serialization as json
+from quadkit.contracts.workflow.content_checkpoint import ContentCheckpointKey
+from quadkit.result import Ok
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
+    from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
 
     from quadkit.contracts.infra.cache import CacheBackendProtocol
     from quadkit.contracts.infra.resilience import CircuitBreakerProtocol
@@ -39,6 +44,39 @@ from quadkit.workflow.bulk.models import (
 
 _CHECKPOINT_KEY_PREFIX = "quadkit:workflow:bulk:checkpoint:"
 _CHECKPOINT_TTL = 86400  # 24 hours
+_CHECKPOINT_FORMAT = "quadkit-bulk-v2"
+
+
+def _checkpoint_text(value: object, field: str) -> str:
+    if type(value) is not str or not value:
+        raise BulkOperationError(f"{field} must be a nonempty string")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeError:
+        raise BulkOperationError(f"{field} must be valid UTF-8") from None
+    if len(encoded) > 512:
+        raise BulkOperationError(f"{field} is too long")
+    return value
+
+
+def _checkpoint_identity(
+    operation_id: str, version: str, items: list[Any], batch_size: int
+) -> dict[str, str]:
+    key = ContentCheckpointKey.compute(
+        stage_id="quadkit.workflow.bulk",
+        tenant_id=None,
+        inputs={"items": items},
+        stage_handler_version=version,
+        config_affecting_output={"batch_size": batch_size},
+    )
+    return {
+        "operation": hashlib.sha256(
+            b"quadkit-bulk-operation-v2\0" + operation_id.encode("utf-8")
+        ).hexdigest(),
+        "inputs": key.input_hash.hex(),
+        "configuration": key.config_hash.hex(),
+    }
+
 
 logger = get_logger(__name__)
 
@@ -63,9 +101,11 @@ class BulkOperation(Generic[T, R]):
 
         self.config = config or _BulkOperationConfig()
         self.processor = processor
+        self._execution_processor = processor
         self._state = BulkOperationState.PENDING
         self._metrics = BulkOperationMetrics()
-        self._semaphore = asyncio.Semaphore(self.config.max_concurrency)
+        self._capture_execution_config()
+        self._checkpoint_lock = asyncio.Lock()
         self._circuit_breaker: CircuitBreakerProtocol | None = circuit_breaker
         self._checkpoint_store: CacheBackendProtocol | None = checkpoint_store
         self._cancelled = False
@@ -77,6 +117,34 @@ class BulkOperation(Generic[T, R]):
         self._on_progress = on_progress
         self._on_complete = on_complete
         self._on_error = on_error
+
+    def _capture_execution_config(self) -> None:
+        """Validate and freeze settings which affect a running operation."""
+        config = self.config
+        for name in ("batch_size", "max_concurrency", "retry_attempts"):
+            value = getattr(config, name)
+            minimum = 0 if name == "retry_attempts" else 1
+            if type(value) is not int or value < minimum:
+                raise BulkOperationError(f"Invalid bulk {name}")
+        numeric: dict[str, float] = {}
+        for name in ("timeout", "retry_delay"):
+            value = getattr(config, name)
+            try:
+                if type(value) not in (int, float):
+                    raise TypeError("invalid type")
+                number = float(value)
+                if not math.isfinite(number) or (
+                    number <= 0 if name == "timeout" else number < 0
+                ):
+                    raise ValueError("invalid value")
+                numeric[name] = number
+            except (TypeError, ValueError, OverflowError):
+                raise BulkOperationError(f"Invalid bulk {name}") from None
+        self._batch_size = config.batch_size
+        self._retry_attempts = config.retry_attempts
+        self._retry_delay = numeric["retry_delay"]
+        self._timeout = numeric["timeout"]
+        self._semaphore = asyncio.Semaphore(config.max_concurrency)
 
     @property
     def state(self) -> BulkOperationState:
@@ -132,8 +200,8 @@ class BulkOperation(Generic[T, R]):
     def _chunk_items(self, items: list[T]) -> list[list[T]]:
         """Chunk items into batches."""
         return [
-            items[i : i + self.config.batch_size]
-            for i in range(0, len(items), self.config.batch_size)
+            items[i : i + self._batch_size]
+            for i in range(0, len(items), self._batch_size)
         ]
 
     def _validate_batch_result_count(self, batch: list[T], results: list[R]) -> None:
@@ -170,117 +238,141 @@ class BulkOperation(Generic[T, R]):
         batch: list[T],
         batch_id: int,
         retry_count: int = 0,
+        *,
+        isolate_input: bool = False,
     ) -> BulkBatchResult[T, R]:
         """Process a single batch with retry logic."""
-        start_time = time.monotonic()
-
-        try:
-            assert self.processor is not None  # noqa: S101  # created in _start_batch before processing
-
-            if self._circuit_breaker:
-                results = await self._circuit_breaker.call(
-                    cast("Callable[..., Any]", self.processor),
-                    batch,
+        # Preserve batch membership even if a processor mutates its input list.
+        batch = list(batch)
+        delay = min(self._retry_delay, self._timeout)
+        if delay and retry_count:
+            try:
+                delay = min(self._timeout, math.ldexp(delay, retry_count))
+            except OverflowError:
+                delay = self._timeout
+        while True:
+            if self._cancelled:
+                raise BulkOperationCancelledError("Bulk operation was cancelled")
+            start_time = time.monotonic()
+            try:
+                assert self._execution_processor is not None  # noqa: S101
+                # A checkpoint identity describes original inputs, not mutations
+                # from earlier failed attempts or other batches.
+                processor_input = deepcopy(batch) if isolate_input else list(batch)
+                if self._circuit_breaker:
+                    results = await self._circuit_breaker.call(
+                        cast("Callable[..., Any]", self._execution_processor),
+                        processor_input,
+                    )
+                else:
+                    results = await self._execution_processor(processor_input)
+                end_time = time.monotonic()
+                self._validate_batch_result_count(batch, results)
+                return BulkBatchResult(
+                    batch_id=batch_id,
+                    items=batch,
+                    results=results,
+                    errors=[],
+                    start_time=start_time,
+                    end_time=end_time,
+                    retry_count=retry_count,
                 )
-            else:
-                results = await self.processor(batch)
-
-            end_time = time.monotonic()
-            self._validate_batch_result_count(batch, results)
-
-            return BulkBatchResult(
-                batch_id=batch_id,
-                items=batch,
-                results=results,
-                errors=[],
-                start_time=start_time,
-                end_time=end_time,
-                retry_count=retry_count,
-            )
-
-        except Exception as e:  # batch operation error boundary; one batch failure must not stop others
-            end_time = time.monotonic()
-            logger.warning(
-                "bulk.batch_failed",
-                error_type=safe_error_type(e),
-            )
-
-            error_info = self._create_batch_error_info(
-                batch_id,
-                e,
-                retry_count,
-                end_time,
-            )
-
-            if self._should_retry_batch(retry_count, self.config.retry_attempts):
-                await asyncio.sleep(
-                    self.config.retry_delay * (2**retry_count),
+            except Exception as error:  # noqa: BLE001 — batch failures become results
+                end_time = time.monotonic()
+                logger.warning("bulk.batch_failed", error_type=safe_error_type(error))
+                error_info = self._create_batch_error_info(
+                    batch_id, error, retry_count, end_time
                 )
-                return await self._process_batch(batch, batch_id, retry_count + 1)
+                if not self._should_retry_batch(retry_count, self._retry_attempts):
+                    return BulkBatchResult(
+                        batch_id=batch_id,
+                        items=batch,
+                        results=[],
+                        errors=[error_info],
+                        start_time=start_time,
+                        end_time=end_time,
+                        retry_count=retry_count,
+                    )
+                if self._cancelled:
+                    raise BulkOperationCancelledError("Bulk operation was cancelled")
+                await asyncio.sleep(delay)
+                retry_count += 1
+                delay = min(self._timeout, delay * 2)
 
-            return BulkBatchResult(
-                batch_id=batch_id,
-                items=batch,
-                results=[],
-                errors=[error_info],
-                start_time=start_time,
-                end_time=end_time,
-                retry_count=retry_count,
-            )
-
-    async def _load_checkpoint(self, operation_id: str) -> set[int]:
-        """Load the set of already-completed batch IDs from the checkpoint store.
-
-        Args:
-            operation_id: Unique identifier for this bulk operation run.
-
-        Returns:
-            Set of completed batch IDs, or empty set if no checkpoint exists.
-        """
-        if not self._checkpoint_store:
-            return set()
-        result = await self._checkpoint_store.get(
-            f"{_CHECKPOINT_KEY_PREFIX}{operation_id}"
-        )
-        if result.is_err():
-            return set()
-        raw = result.unwrap()
-        if raw is None:
+    async def _load_checkpoint(
+        self, operation_id: str, batch_count: int, identity: dict[str, str]
+    ) -> set[int]:
+        """Load validated completed batch IDs; failures never masquerade as misses."""
+        if self._checkpoint_store is None:
             return set()
         try:
-            if isinstance(raw, bytes):
-                raw = raw.decode()
-            return set(json.loads(raw))
-        except Exception:  # noqa: BLE001 — unreadable checkpoint => start fresh
-            return set()
-
-    async def _save_checkpoint(
-        self, operation_id: str, completed_ids: set[int]
-    ) -> None:
-        """Persist the set of completed batch IDs.
-
-        Args:
-            operation_id: Unique identifier for this bulk operation run.
-            completed_ids: Set of batch IDs that have completed successfully.
-        """
-        if not self._checkpoint_store:
-            return
-        await self._checkpoint_store.set(
-            f"{_CHECKPOINT_KEY_PREFIX}{operation_id}",
-            json.dumps(sorted(completed_ids)),
-            ttl=_CHECKPOINT_TTL,
-        )
-
-    async def clear_checkpoint(self, operation_id: str) -> None:
-        """Remove a stored checkpoint, allowing the operation to restart from scratch.
-
-        Args:
-            operation_id: Unique identifier for the bulk operation run to clear.
-        """
-        if self._checkpoint_store:
-            await self._checkpoint_store.delete(
+            response = await self._checkpoint_store.get(
                 f"{_CHECKPOINT_KEY_PREFIX}{operation_id}"
             )
+            if not isinstance(response, Ok):
+                raise TypeError("invalid result")
+            raw = response.unwrap()
+            if raw is None:
+                return set()
+            if not isinstance(raw, (str, bytes)):
+                raise TypeError("invalid encoding")
+            data = json.loads(raw)
+            if (
+                type(data) is not dict
+                or set(data) != {"format", "identity", "completed"}
+                or data["format"] != _CHECKPOINT_FORMAT
+                or data["identity"] != identity
+            ):
+                raise ValueError("invalid checkpoint identity")
+            completed = data["completed"]
+            if type(completed) is not list or any(
+                type(item) is not int or item < 0 or item >= batch_count
+                for item in completed
+            ):
+                raise ValueError("invalid checkpoint data")
+            if len(set(completed)) != len(completed):
+                raise ValueError("duplicate checkpoint data")
+            return set(completed)
+        except Exception:  # noqa: BLE001 — backend replies and corrupt data may be sensitive
+            raise BulkOperationError("Bulk checkpoint load failed") from None
+
+    async def _save_checkpoint(
+        self, operation_id: str, completed_ids: set[int], identity: dict[str, str]
+    ) -> None:
+        """Save completed IDs, validating the backend acknowledgement."""
+        if self._checkpoint_store is None:
+            return
+        try:
+            response = await self._checkpoint_store.set(
+                f"{_CHECKPOINT_KEY_PREFIX}{operation_id}",
+                json.dumps_str(
+                    {
+                        "format": _CHECKPOINT_FORMAT,
+                        "identity": identity,
+                        "completed": sorted(completed_ids),
+                    }
+                ),
+                ttl=_CHECKPOINT_TTL,
+            )
+            if not isinstance(response, Ok) or response.unwrap() is not None:
+                raise ValueError("invalid result")
+        except Exception:  # noqa: BLE001 — backend failures may contain sensitive data
+            raise BulkOperationError("Bulk checkpoint save failed") from None
+
+    async def clear_checkpoint(self, operation_id: str) -> None:
+        """Remove a stored checkpoint, failing on invalid acknowledgements."""
+        _checkpoint_text(operation_id, "operation_id")
+        if self._checkpoint_store is None:
+            return
+        async with self._checkpoint_lock:
+            try:
+                response = await self._checkpoint_store.delete(
+                    f"{_CHECKPOINT_KEY_PREFIX}{operation_id}"
+                )
+                if not isinstance(response, Ok) or type(response.unwrap()) is not bool:
+                    raise ValueError("invalid result")
+            except Exception:  # noqa: BLE001 — backend failures may contain sensitive data
+                raise BulkOperationError("Bulk checkpoint delete failed") from None
 
     async def _process_batch_with_semaphore(
         self,
@@ -288,6 +380,7 @@ class BulkOperation(Generic[T, R]):
         batch_id: int,
         operation_id: str | None = None,
         completed_ids: set[int] | None = None,
+        checkpoint_identity: dict[str, str] | None = None,
     ) -> BulkBatchResult[T, R]:
         """Process a batch with concurrency control and optional checkpointing."""
         async with self._semaphore:
@@ -295,12 +388,22 @@ class BulkOperation(Generic[T, R]):
                 msg = "Bulk operation was cancelled"
                 raise BulkOperationCancelledError(msg)
 
-            result = await self._process_batch(batch, batch_id)
+            result = await self._process_batch(
+                batch, batch_id, isolate_input=checkpoint_identity is not None
+            )
             self._metrics.record_batch_result(result)
 
-            if operation_id and completed_ids is not None and not result.errors:
-                completed_ids.add(batch_id)
-                await self._save_checkpoint(operation_id, completed_ids)
+            if (
+                operation_id is not None
+                and completed_ids is not None
+                and checkpoint_identity is not None
+                and not result.errors
+            ):
+                async with self._checkpoint_lock:
+                    completed_ids.add(batch_id)
+                    await self._save_checkpoint(
+                        operation_id, completed_ids, checkpoint_identity
+                    )
 
             # Fire the appropriate lifecycle hook.
             if result.errors:
@@ -322,7 +425,9 @@ class BulkOperation(Generic[T, R]):
         items: list[T] | AsyncIterable[T],
         processor: Callable[[list[T]], Awaitable[list[R]]] | None = None,
         operation_id: str | None = None,
-    ) -> AsyncIterator[BulkBatchResult[T, R]]:
+        *,
+        checkpoint_version: str | None = None,
+    ) -> AsyncGenerator[BulkBatchResult[T, R], None]:
         """Execute bulk operation on items.
 
         Args:
@@ -331,6 +436,8 @@ class BulkOperation(Generic[T, R]):
             operation_id: Stable identifier used for checkpoint/resume.  If supplied
                 and a ``checkpoint_store`` was provided at construction, completed
                 batches from a previous interrupted run are automatically skipped.
+            checkpoint_version: Required nonempty version of the processor and
+                behavior when using checkpointing. Change on semantic changes.
         """
         if self._state != BulkOperationState.PENDING:
             raise BulkOperationError(
@@ -341,86 +448,148 @@ class BulkOperation(Generic[T, R]):
         if not resolved_processor:
             raise BulkOperationError("No processor function provided")
 
-        if hasattr(items, "__aiter__"):
-            collected_items = []
-            async for item in items:
-                collected_items.append(item)
-        else:
-            collected_items = items
+        if operation_id is not None:
+            operation_id = _checkpoint_text(operation_id, "operation_id")
+            checkpoint_version = _checkpoint_text(
+                checkpoint_version, "checkpoint_version"
+            )
+            if self._checkpoint_store is None:
+                raise BulkOperationError(
+                    "A checkpoint store is required for operation_id"
+                )
+        elif checkpoint_version is not None:
+            raise BulkOperationError("checkpoint_version requires operation_id")
 
-        batches = self._chunk_items(collected_items)
+        # Snapshot mutable configuration before any asynchronous input.
+        self._capture_execution_config()
+        # Reserve the single-use instance before awaiting user-supplied input.
         self.processor = resolved_processor
+        self._execution_processor = resolved_processor
         self._state = BulkOperationState.RUNNING
-        self._metrics.record_start(len(collected_items), len(batches))
-
-        completed_ids: set[int] = (
-            await self._load_checkpoint(operation_id) if operation_id else set()
-        )
-        if completed_ids:
-            logger.info(
-                "tasks.bulk.resuming",
-                skipping=len(completed_ids),
-                total=len(batches),
-            )
-
-        tasks = [
-            self._process_batch_with_semaphore(
-                batch,
-                batch_id,
-                operation_id=operation_id,
-                completed_ids=completed_ids if operation_id else None,
-            )
-            for batch_id, batch in enumerate(batches)
-            if batch_id not in completed_ids
-        ]
-
         try:
-            results = await asyncio.wait_for(
-                asyncio.gather(*tasks, return_exceptions=True),
-                timeout=self.config.timeout,
+            if hasattr(items, "__aiter__"):
+                collected_items = []
+                async for item in items:
+                    if self._cancelled:
+                        raise BulkOperationCancelledError(
+                            "Bulk operation was cancelled"
+                        )
+                    collected_items.append(item)
+            else:
+                collected_items = list(items)
+            if self._cancelled:
+                raise BulkOperationCancelledError("Bulk operation was cancelled")
+
+            identity: dict[str, str] | None = None
+            if operation_id is not None and checkpoint_version is not None:
+                try:
+                    # Validate types before invoking deepcopy on caller-owned objects,
+                    # then hash and execute a detached snapshot of the same data.
+                    _checkpoint_identity(
+                        operation_id,
+                        checkpoint_version,
+                        collected_items,
+                        self._batch_size,
+                    )
+                    collected_items = deepcopy(collected_items)
+                    identity = _checkpoint_identity(
+                        operation_id,
+                        checkpoint_version,
+                        collected_items,
+                        self._batch_size,
+                    )
+                except Exception:  # noqa: BLE001 — invalid input may contain private data
+                    raise BulkOperationError("Invalid bulk checkpoint input") from None
+            batches = self._chunk_items(collected_items)
+            self._metrics.record_start(len(collected_items), len(batches))
+            completed_ids: set[int] = (
+                await self._load_checkpoint(operation_id, len(batches), identity)
+                if operation_id is not None and identity is not None
+                else set()
             )
+            if self._cancelled:
+                raise BulkOperationCancelledError("Bulk operation was cancelled")
+            if completed_ids:
+                logger.info(
+                    "tasks.bulk.resuming",
+                    skipping=len(completed_ids),
+                    total=len(batches),
+                )
+
+            tasks = [
+                self._process_batch_with_semaphore(
+                    batch,
+                    batch_id,
+                    operation_id=operation_id,
+                    completed_ids=completed_ids if operation_id is not None else None,
+                    checkpoint_identity=identity,
+                )
+                for batch_id, batch in enumerate(batches)
+                if batch_id not in completed_ids
+            ]
+            try:
+                results = await asyncio.wait_for(
+                    asyncio.gather(*tasks, return_exceptions=True),
+                    timeout=self._timeout,
+                )
+            except TimeoutError:
+                raise BulkOperationTimeoutError("Bulk operation timed out.") from None
+            if self._cancelled:
+                raise BulkOperationCancelledError("Bulk operation was cancelled")
+            # A task-level failure (for example, a checkpoint write exception)
+            # must not turn into a successful completion with missing results.
+            for result in results:
+                if isinstance(result, BaseException):
+                    if isinstance(result, Exception):
+                        self._metrics.record_error(result)
+                    raise BulkOperationError(
+                        "Bulk operation batch execution failed"
+                    ) from None
 
             for result in results:
-                if isinstance(result, Exception):
-                    self._metrics.record_error(result)
-                else:
-                    yield cast("BulkBatchResult[T, R]", result)
-
+                if self._cancelled:
+                    raise BulkOperationCancelledError("Bulk operation was cancelled")
+                yield cast("BulkBatchResult[T, R]", result)
+            if self._cancelled:
+                raise BulkOperationCancelledError("Bulk operation was cancelled")
             self._state = BulkOperationState.COMPLETED
             await self._fire_hook(
                 self._on_complete,
                 f"Operation completed: {self._metrics.processed_items}/{self._metrics.total_items} items processed",
             )
 
-        except TimeoutError:
+        except BulkOperationTimeoutError:
             self._cancelled = True
             self._state = BulkOperationState.FAILED
             await self._fire_hook(
                 self._on_error,
-                f"Operation timed out after {self.config.timeout}s",
+                f"Operation timed out after {self._timeout}s",
             )
             raise BulkOperationTimeoutError("Bulk operation timed out.") from None
-        except BaseException:
-            self._state = BulkOperationState.FAILED
-            await self._fire_hook(
-                self._on_error,
-                "Bulk operation failed.",
-            )
+        except BulkOperationCancelledError:
+            self._state = BulkOperationState.CANCELLED
+            await self._fire_hook(self._on_error, "Bulk operation cancelled.")
+            raise
+        except BaseException:  # noqa: BLE001 — marks the bulk operation FAILED before propagating
+            if self._state != BulkOperationState.CANCELLED:
+                self._state = BulkOperationState.FAILED
+            await self._fire_hook(self._on_error, "Bulk operation failed.")
             raise
         finally:
             self._metrics.record_end()
             await self._notify_progress()
 
     async def cancel(self) -> None:
-        """Cancel the bulk operation."""
+        """Request cooperative cancellation without interrupting active processors."""
+        if self._state in (BulkOperationState.COMPLETED, BulkOperationState.FAILED):
+            return
         self._cancelled = True
         self._state = BulkOperationState.CANCELLED
 
     async def shutdown(self) -> None:
-        """Shut down the bulk operation, cancelling any in-progress execution.
+        """Request cooperative cancellation of the bulk operation.
 
-        Safe to call even when the operation is not running.  Ensures the
-        operation reaches a terminal state so resources can be reclaimed.
+        This does not wait for or forcibly interrupt active processors.
         """
         if self._state not in (
             BulkOperationState.COMPLETED,

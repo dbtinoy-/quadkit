@@ -217,7 +217,7 @@ async def test_acquire_claims_a_free_key(provider: Any) -> None:
     """A free key is claimed and visible to a reader."""
     lock = _manager(provider)
 
-    assert await lock.acquire("log_cleanup", "worker-a", ttl_seconds=60) is True
+    assert await lock.acquire("log_cleanup", "worker-a", ttl_seconds=60) is not None
 
     snapshot = await lock.snapshot("log_cleanup")
     assert snapshot.holder == "worker-a"
@@ -229,9 +229,9 @@ async def test_acquire_claims_a_free_key(provider: Any) -> None:
 async def test_second_holder_cannot_take_a_live_key(provider: Any) -> None:
     """A live claim wins: the database decides, not a race between readers."""
     lock = _manager(provider)
-    assert await lock.acquire("log_cleanup", "worker-a", ttl_seconds=60) is True
+    assert await lock.acquire("log_cleanup", "worker-a", ttl_seconds=60) is not None
 
-    assert await lock.acquire("log_cleanup", "worker-b", ttl_seconds=60) is False
+    assert await lock.acquire("log_cleanup", "worker-b", ttl_seconds=60) is None
 
     assert (await lock.snapshot("log_cleanup")).holder == "worker-a"
 
@@ -241,29 +241,24 @@ async def test_expired_claim_is_taken_over(provider: Any) -> None:
     """A holder that died releases the key by expiring, not by never letting go."""
     clock = _Clock()
     lock = _manager(provider, clock)
-    assert await lock.acquire("log_cleanup", "worker-a", ttl_seconds=30) is True
+    assert await lock.acquire("log_cleanup", "worker-a", ttl_seconds=30) is not None
 
     clock.advance(31)
 
     assert (await lock.snapshot("log_cleanup")).held is False
-    assert await lock.acquire("log_cleanup", "worker-b", ttl_seconds=30) is True
+    assert await lock.acquire("log_cleanup", "worker-b", ttl_seconds=30) is not None
     assert (await lock.snapshot("log_cleanup")).holder == "worker-b"
 
 
 @pytest.mark.asyncio
-async def test_reacquire_by_same_holder_extends_the_claim(provider: Any) -> None:
-    """A holder may refresh its own claim without waiting for expiry."""
-    clock = _Clock()
-    lock = _manager(provider, clock)
-    assert await lock.acquire("job", "worker-a", ttl_seconds=30) is True
-    first_expiry = (await lock.snapshot("job")).expires_at
-
-    clock.advance(10)
-    assert await lock.acquire("job", "worker-a", ttl_seconds=30) is True
-
-    assert (await lock.snapshot("job")).expires_at == pytest.approx(
-        first_expiry + 10 if first_expiry else 0, abs=1
-    )
+async def test_reacquire_by_same_holder_is_contended(provider: Any) -> None:
+    """A reusable label is not an ownership credential."""
+    lock = _manager(provider)
+    first = await lock.acquire("job", "worker-a", ttl_seconds=30)
+    assert first is not None
+    assert await lock.acquire("job", "worker-a", ttl_seconds=30) is None
+    assert await first.renew() is True
+    assert await first.release() is True
 
 
 @pytest.mark.asyncio
@@ -280,7 +275,10 @@ async def test_extra_column_is_written(provider: Any) -> None:
     """A table that requires more than the lock columns can still be used."""
     lock = _manager(provider, extra_columns=("task_id",))
 
-    assert await lock.acquire("job", "worker-a", ttl_seconds=5, task_id="tsk_1") is True
+    assert (
+        await lock.acquire("job", "worker-a", ttl_seconds=5, task_id="tsk_1")
+        is not None
+    )
 
     rows = await lock._runner.run(
         "SELECT task_id FROM quadkit_task_locks WHERE lock_key = ?", ["job"]
@@ -303,40 +301,33 @@ async def test_non_positive_ttl_is_rejected(provider: Any) -> None:
 
 
 @pytest.mark.asyncio
-async def test_renew_only_works_for_the_owner(provider: Any) -> None:
-    """A non-owner cannot extend somebody else's claim."""
+async def test_expired_handle_cannot_renew_even_before_takeover(provider: Any) -> None:
+    """An expired lease cannot resurrect itself."""
     clock = _Clock()
     lock = _manager(provider, clock)
-    assert await lock.acquire("job", "worker-a", ttl_seconds=30) is True
-
-    assert await lock.renew("job", "worker-b", ttl_seconds=30) is False
-    assert await lock.renew("job", "worker-a", ttl_seconds=30) is True
-    assert (await lock.snapshot("job")).expires_at == pytest.approx(clock.now + 30)
+    first = await lock.acquire("job", "worker-a", ttl_seconds=30)
+    assert first is not None
+    clock.advance(30)
+    assert await first.renew() is False
 
 
 @pytest.mark.asyncio
-async def test_renew_after_takeover_fails(provider: Any) -> None:
-    """The displaced holder is told its hold is gone instead of assuming it is not."""
+async def test_stale_handle_cannot_affect_new_holder_with_same_label(
+    provider: Any,
+) -> None:
+    """A new acquisition has a different token even with the same label."""
     clock = _Clock()
     lock = _manager(provider, clock)
-    await lock.acquire("job", "worker-a", ttl_seconds=30)
+    first = await lock.acquire("job", "worker-a", ttl_seconds=30)
+    assert first is not None
     clock.advance(31)
-    await lock.acquire("job", "worker-b", ttl_seconds=30)
-
-    assert await lock.renew("job", "worker-a", ttl_seconds=30) is False
-
-
-@pytest.mark.asyncio
-async def test_release_only_works_for_the_owner(provider: Any) -> None:
-    """Releasing is scoped to the holder that owns the row."""
-    lock = _manager(provider)
-    await lock.acquire("job", "worker-a", ttl_seconds=30)
-
-    assert await lock.release("job", "worker-b") is False
-    assert (await lock.snapshot("job")).holder == "worker-a"
-
-    assert await lock.release("job", "worker-a") is True
-    assert (await lock.snapshot("job")).held is False
+    second = await lock.acquire("job", "worker-a", ttl_seconds=30)
+    assert second is not None
+    assert await first.renew() is False
+    assert await first.release() is False
+    assert (await lock.snapshot("job")).held
+    assert await second.renew() is True
+    assert await second.release() is True
 
 
 # ---------------------------------------------------------------------------
@@ -412,13 +403,14 @@ async def test_guard_raises_when_asked_to(provider: Any) -> None:
 async def test_acquire_or_wait_succeeds_after_release(provider: Any) -> None:
     """A caller that may wait gets the lock once the holder finishes."""
     lock = _manager(provider)
-    await lock.acquire("job", "worker-a", ttl_seconds=30)
+    first = await lock.acquire("job", "worker-a", ttl_seconds=30)
+    assert first is not None
 
     async def _release_soon() -> None:
         import asyncio
 
         await asyncio.sleep(0.05)
-        await lock.release("job", "worker-a")
+        await first.release()
 
     import asyncio
 
@@ -476,10 +468,11 @@ async def test_every_supported_surface_locks(provider: Any) -> None:
     """All three provider shapes give the same exclusivity."""
     lock = _manager(provider)
 
-    assert await lock.acquire("k", "a", ttl_seconds=10) is True
-    assert await lock.acquire("k", "b", ttl_seconds=10) is False
-    assert await lock.release("k", "a") is True
-    assert await lock.acquire("k", "b", ttl_seconds=10) is True
+    handle = await lock.acquire("k", "a", ttl_seconds=10)
+    assert handle is not None
+    assert await lock.acquire("k", "b", ttl_seconds=10) is None
+    assert await handle.release() is True
+    assert await lock.acquire("k", "b", ttl_seconds=10) is not None
 
 
 @pytest.mark.asyncio
@@ -500,13 +493,14 @@ async def test_postgres_providers_get_numbered_placeholders(tmp_path: Path) -> N
 async def test_app_owned_schema_can_skip_table_creation(provider: Any) -> None:
     """A migration-managed table is used as-is: no DDL is issued for it."""
     creating = _manager(provider)
-    assert await creating.acquire("warmup", "setup", ttl_seconds=5) is True
-    await creating.release("warmup", "setup")
+    warmup = await creating.acquire("warmup", "setup", ttl_seconds=5)
+    assert warmup is not None
+    await warmup.release()
 
     before = len(getattr(provider, "statements", []))
     lock = _manager(provider, ensure_table=False)
 
-    assert await lock.acquire("job", "worker-a", ttl_seconds=5) is True
+    assert await lock.acquire("job", "worker-a", ttl_seconds=5) is not None
     statements = getattr(provider, "statements", [])[before:]
     assert statements, "the lock still talks to the database"
     assert not [s for s in statements if "CREATE TABLE" in s]

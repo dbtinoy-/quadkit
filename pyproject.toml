@@ -7,9 +7,15 @@
 members = [
     "core/quadkit",
     "core/quadkit-contracts",
+    "packages/quadkit-ai",
     "packages/quadkit-ai-agents",
+    "packages/quadkit-ai-evaluation",
+    "packages/quadkit-ai-governance",
+    "packages/quadkit-ai-guard",
     "packages/quadkit-ai-llm",
     "packages/quadkit-ai-mcp",
+    "packages/quadkit-ai-memory",
+    "packages/quadkit-ai-rag",
     "packages/quadkit-auth",
     "packages/quadkit-cache",
     "packages/quadkit-cli",
@@ -21,15 +27,22 @@ members = [
     "packages/quadkit-storage",
     "packages/quadkit-tasks",
     "packages/quadkit-testing",
+    "packages/quadkit-vector",
     "packages/quadkit-web",
     "packages/quadkit-workflow",
 ]
 
 [tool.uv.sources]
 quadkit = { workspace = true }
+quadkit-ai = { workspace = true }
 quadkit-ai-agents = { workspace = true }
+quadkit-ai-evaluation = { workspace = true }
+quadkit-ai-governance = { workspace = true }
+quadkit-ai-guard = { workspace = true }
 quadkit-ai-llm = { workspace = true }
 quadkit-ai-mcp = { workspace = true }
+quadkit-ai-memory = { workspace = true }
+quadkit-ai-rag = { workspace = true }
 quadkit-auth = { workspace = true }
 quadkit-cache = { workspace = true }
 quadkit-cli = { workspace = true }
@@ -42,6 +55,7 @@ quadkit-sql = { workspace = true }
 quadkit-storage = { workspace = true }
 quadkit-tasks = { workspace = true }
 quadkit-testing = { workspace = true }
+quadkit-vector = { workspace = true }
 quadkit-web = { workspace = true }
 quadkit-workflow = { workspace = true }
 
@@ -77,9 +91,15 @@ markers = [
 testpaths = [
     "core/quadkit/tests",
     "core/quadkit-contracts/tests",
+    "packages/quadkit-ai/tests",
     "packages/quadkit-ai-agents/tests",
+    "packages/quadkit-ai-evaluation/tests",
+    "packages/quadkit-ai-governance/tests",
+    "packages/quadkit-ai-guard/tests",
     "packages/quadkit-ai-llm/tests",
     "packages/quadkit-ai-mcp/tests",
+    "packages/quadkit-ai-memory/tests",
+    "packages/quadkit-ai-rag/tests",
     "packages/quadkit-auth/tests",
     "packages/quadkit-cache/tests",
     "packages/quadkit-cli/tests",
@@ -91,15 +111,22 @@ testpaths = [
     "packages/quadkit-storage/tests",
     "packages/quadkit-tasks/tests",
     "packages/quadkit-testing/tests",
+    "packages/quadkit-vector/tests",
     "packages/quadkit-web/tests",
     "packages/quadkit-workflow/tests",
 ]
 pythonpath = [
     "core/quadkit/src",
     "core/quadkit-contracts/src",
+    "packages/quadkit-ai/src",
     "packages/quadkit-ai-agents/src",
+    "packages/quadkit-ai-evaluation/src",
+    "packages/quadkit-ai-governance/src",
+    "packages/quadkit-ai-guard/src",
     "packages/quadkit-ai-llm/src",
     "packages/quadkit-ai-mcp/src",
+    "packages/quadkit-ai-memory/src",
+    "packages/quadkit-ai-rag/src",
     "packages/quadkit-auth/src",
     "packages/quadkit-cache/src",
     "packages/quadkit-cli/src",
@@ -111,6 +138,7 @@ pythonpath = [
     "packages/quadkit-storage/src",
     "packages/quadkit-tasks/src",
     "packages/quadkit-testing/src",
+    "packages/quadkit-vector/src",
     "packages/quadkit-web/src",
     "packages/quadkit-workflow/src",
 ]

@@ -103,17 +103,29 @@ class MigrationEngine:
         script = ScriptDirectory.from_config(self.config)
         return str(script.get_current_head())
 
-    async def create_branch(self, branch_name: str, message: str | None = None) -> str:
+    async def create_branch(
+        self, branch_name: str, message: str | None = None, **kwargs: Any
+    ) -> str:
         """Create a new migration branch."""
         msg = message or f"Create branch {branch_name}"
+        parent_revision = kwargs.get("parent_revision", "head")
 
         def _create_branch() -> None:
-            command.revision(self.config, message=msg)
+            command.revision(self.config, message=msg, head=parent_revision)
 
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(None, _create_branch)
         script = ScriptDirectory.from_config(self.config)
         return str(script.get_current_head())
+
+    async def stamp(self, revision: str) -> None:
+        """Stamp the database with a specific revision without running migrations."""
+
+        def _stamp() -> None:
+            command.stamp(self.config, revision)
+
+        loop = asyncio.get_event_loop()
+        await loop.run_in_executor(None, _stamp)
 
     async def merge_branches(
         self,

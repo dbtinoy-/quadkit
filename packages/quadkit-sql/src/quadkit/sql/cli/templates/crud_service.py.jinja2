@@ -1,0 +1,46 @@
+"""Repository-backed application service for {{ class_name }} CRUD.
+
+This service delegates persistence and preserves repository Result outcomes.
+It does not publish events or promise transactions across multiple operations.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from quadkit.contracts.exceptions import ConflictError{% if exceptions_module == 'quadkit.contracts.exceptions' %}, {{ not_found_error }}{% endif %}{% if has_foreign_keys %}, ValidationError{% endif %}
+from quadkit.result import Result
+
+{% if exceptions_module != 'quadkit.contracts.exceptions' %}from {{ exceptions_module }} import {{ not_found_error }}
+{% endif %}from {{ repository_module }}.{{ snake_name }}_repository import {% if not write_only %}{{ class_name }}Entity, {% endif %}{{ class_name }}Repository
+
+
+class {{ class_name }}CrudService:
+    """The application boundary for {{ class_name }} persistence."""
+
+    def __init__(self, repository: {{ class_name }}Repository) -> None:
+        self._repository = repository
+
+    async def create(
+        self, data: dict[str, Any]
+    ) -> Result[{% if write_only %}dict[str, Any]{% else %}{{ class_name }}Entity{% endif %}, ConflictError | {% if has_foreign_keys %}ValidationError | {% endif %}{{ not_found_error }}]:
+        """Create a row and retain the repository's outcome."""
+        return await self._repository.create(data)
+
+    async def get(self, key: str) -> Result[dict[str, Any], {{ not_found_error }}]:
+        """Return a row or its not-found outcome."""
+        return await self._repository.get(key)
+
+    async def list(self, limit: int = 50) -> Result[list[dict[str, Any]], {{ not_found_error }}]:
+        """Return a page of public rows."""
+        return await self._repository.list(limit=limit)
+
+    async def update(
+        self, key: str, data: dict[str, Any]
+    ) -> Result[dict[str, Any], ConflictError | {% if has_foreign_keys %}ValidationError | {% endif %}{{ not_found_error }}]:
+        """Apply a partial update and retain the repository's outcome."""
+        return await self._repository.update(key, data)
+
+    async def delete(self, key: str) -> Result[bool, ConflictError | {{ not_found_error }}]:
+        """Delete a row or return the repository's expected failure."""
+        return await self._repository.delete(key)

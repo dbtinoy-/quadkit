@@ -6,7 +6,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 
-from quadkit.contracts.data import DatabaseProviderProtocol, QueryResult
+from quadkit.contracts.data import DatabaseProviderProtocol, InsertResult, QueryResult
 from quadkit.workflow.state.persistence import DatabaseStatePersistence
 
 
@@ -35,7 +35,7 @@ async def test_append_transition_persists_and_returns_next_version() -> None:
     provider.transaction = MagicMock(return_value=_NoopTransaction())
     provider.execute = AsyncMock(return_value=_query_result([]))
     provider.execute_query = AsyncMock(return_value=_query_result([{"version": 0}]))
-    provider.execute_insert = AsyncMock()
+    provider.execute_insert = AsyncMock(return_value=InsertResult(None, 1, 0.0, True))
 
     persistence = DatabaseStatePersistence(provider)
 
@@ -68,7 +68,7 @@ async def test_append_transition_raises_on_optimistic_lock_conflict() -> None:
     provider.transaction = MagicMock(return_value=_NoopTransaction())
     provider.execute = AsyncMock(return_value=_query_result([]))
     provider.execute_query = AsyncMock(return_value=_query_result([{"version": 2}]))
-    provider.execute_insert = AsyncMock()
+    provider.execute_insert = AsyncMock(return_value=InsertResult(None, 1, 0.0, True))
 
     persistence = DatabaseStatePersistence(provider)
 
@@ -111,7 +111,7 @@ async def test_load_transitions_maps_rows_to_records() -> None:
             ]
         )
     )
-    provider.execute_insert = AsyncMock()
+    provider.execute_insert = AsyncMock(return_value=InsertResult(None, 1, 0.0, True))
 
     persistence = DatabaseStatePersistence(provider)
 
@@ -139,7 +139,9 @@ class TestConcurrencyRace:
         provider.transaction = MagicMock(return_value=_NoopTransaction())
         provider.execute = AsyncMock(return_value=_query_result([]))
         provider.execute_query = AsyncMock(return_value=_query_result([{"version": 0}]))
-        provider.execute_insert = AsyncMock()
+        provider.execute_insert = AsyncMock(
+            return_value=InsertResult(None, 1, 0.0, True)
+        )
         for key, value in overrides.items():
             setattr(provider, key, value)
         return provider

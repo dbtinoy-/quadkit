@@ -285,7 +285,7 @@ class StorageConfig(BaseConfig):
     name: str = "storage"
     enabled: bool = True
     default_driver: Literal["local", "s3", "gcs", "azure", "memory", "r2"] = Field(
-        default=storage_const.DEFAULT_DRIVER,  # type: ignore[arg-type]
+        default=storage_const.DEFAULT_DRIVER,  # type: ignore[arg-type]  # the runtime accepts this value; the annotation is narrower than reality
         description="Default storage driver to use",
     )
     health_check_timeout: float = Field(

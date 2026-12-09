@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-auth"
-version = "0.0.50"
+version = "0.0.60"
 description = "Authentication and authorization for Quadkit Framework - JWT, OAuth2, SAML, LDAP, RBAC, and multi-tenancy"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -38,25 +38,21 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "quadkit>=0.0.50",
-    "quadkit-contracts>=0.0.50",
-    "quadkit-web>=0.0.50",
+    "quadkit>=0.0.60",
+    "quadkit-contracts>=0.0.60",
+    "quadkit-web>=0.0.60",
     "argon2-cffi>=21.1.0",
-    "orjson>=3.9.0",
-    "passlib[bcrypt]>=1.7.0",
     "pyjwt>=2.0.0",
     "typing-extensions>=4.0.0",
     "cryptography>=46.0.5",
     "starlette>=0.28.0",
-    "typer>=0.9.0",
     "pydantic>=2.0.0",
-    "jinja2>=3.1.0",
 ]
 authors = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 maintainers = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 
 [project.license]
@@ -73,8 +69,13 @@ saml = [
 ldap = [
     "ldap3>=2.9.0",
 ]
+cli = [
+    "typer>=0.9.0",
+    "jinja2>=3.1.0",
+]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
+    "pyotp>=2.9.0",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -90,7 +91,10 @@ all = [
     "pysaml2>=7.0.0",
     "xmlsec>=1.3.0",
     "ldap3>=2.9.0",
-    "quadkit-testing>=0.0.2",
+    "typer>=0.9.0",
+    "jinja2>=3.1.0",
+    "quadkit-testing>=0.0.60",
+    "pyotp>=2.9.0",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -126,7 +130,8 @@ dev = [
     "mypy>=1.0.0",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
+    "pyotp>=2.9.0",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -151,7 +156,7 @@ known-first-party = ["quadkit"]
 force-sort-within-sections = true
 
 [tool.mypy]
-ignore_missing_imports = true
+ignore_missing_imports = false
 python_version = "3.11"
 namespace_packages = true
 explicit_package_bases = true
@@ -172,6 +177,12 @@ show_error_codes = true
 overrides = [
     { module = "tests.*", ignore_errors = true },
     { module = "docs.*", ignore_errors = true },
+    # Optional-extra boundaries: each is try/except-guarded at import with an
+    # explicit HAS_*/AVAILABLE flag + install hint (see oauth2/saml/ldap).
+    # authlib is installed-but-untyped; saml2/xmlsec/ldap3 are extra-only.
+    { module = ["authlib", "authlib.*"], ignore_missing_imports = true },
+    { module = ["saml2", "saml2.*", "xmlsec"], ignore_missing_imports = true },
+    { module = ["ldap3", "ldap3.*"], ignore_missing_imports = true },
 ]
 
 [tool.uv.sources.quadkit]
@@ -192,6 +203,8 @@ markers = [
 ]
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed"]
 packages = [
     "src/quadkit",
 ]

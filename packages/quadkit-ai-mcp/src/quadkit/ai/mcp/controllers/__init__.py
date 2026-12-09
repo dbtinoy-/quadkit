@@ -25,8 +25,6 @@ __all__ = [
     "ModuleResourceProvider",
     "ModuleToolProvider",
     "ServiceToolProvider",
-    "_CombinedResourceProvider",
-    "_CombinedToolProvider",
     "prompt",
     "resource",
     "tool",

@@ -11,7 +11,7 @@ Architecture:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -32,6 +32,30 @@ from quadkit.logging import get_logger
 logger = get_logger(__name__)
 
 
+class AuthenticatedPrincipal(dict):
+    """The authenticated user in request state: dict *and* attributes.
+
+    The middleware has to normalise whatever an authenticator returns into one
+    shape, but the published contract for handlers is attribute access
+    (``request.state.user.user_id``) — that is what the auth guards and the
+    generated controllers are written against, and what ``AuthenticatedUser``
+    protocol callers expect. A plain dict satisfies the guards (they accept
+    both) and breaks every handler, with an AttributeError surfacing as a 500
+    on an *authenticated* request. This mapping keeps JSON-ish access working
+    while exposing the same keys as attributes.
+    """
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self[name]
+        except KeyError as exc:
+            raise AttributeError(name) from exc
+
+    def getattr(self, name: str, default: Any = None) -> Any:
+        """Attribute-style access with a default (for optional fields)."""
+        return self.get(name, default)
+
+
 def _normalise_user(user: object) -> dict | None:
     """Convert supported identity values before deciding authentication succeeded."""
     if user is None or isinstance(user, bool):
@@ -44,18 +68,18 @@ def _normalise_user(user: object) -> dict | None:
         import dataclasses
 
         result = (
-            dataclasses.asdict(user)  # type: ignore[arg-type]
+            dataclasses.asdict(cast("Any", user))
             if dataclasses.is_dataclass(user)
             else dict(vars(user))
         )
     else:
         try:
-            result = dict(user)  # type: ignore[call-overload]
+            result = dict(cast("Any", user))
         except (TypeError, ValueError):
             return None
     # An empty object cannot identify a principal. Do not let it bypass this
     # middleware or suppress later authenticators in the configured chain.
-    return result if isinstance(result, dict) and result else None
+    return AuthenticatedPrincipal(result) if isinstance(result, dict) and result else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,23 +255,7 @@ class AuthenticationMiddleware:
             return
 
         # Normalise user to dict before optional OAuth identity resolution
-        if user is not None and not isinstance(user, dict):
-            if isinstance(user, bool):
-                user = None
-            elif hasattr(user, "model_dump") and callable(user.model_dump):
-                user = user.model_dump()
-            elif hasattr(user, "__dict__"):
-                import dataclasses
-
-                if dataclasses.is_dataclass(user):
-                    user = dataclasses.asdict(user)  # type: ignore[arg-type]
-                else:
-                    user = dict(vars(user))
-            else:
-                try:
-                    user = dict(user)
-                except (TypeError, ValueError):
-                    user = None
+        user = _normalise_user(user)
 
         # Optionally resolve OAuth external IDs to internal UUIDs
         if (

@@ -71,7 +71,7 @@ class PasswordResetService:
         user = await self._store.get_user_by_email(email)
 
         if not user:
-            logger.debug("Password reset requested for non-existent email: %s", email)
+            logger.debug("password_reset_requested_unknown_email")
             return Ok(None)
 
         token, expiry = self.generate_reset_token()
@@ -81,11 +81,11 @@ class PasswordResetService:
         # after update_user, so it was never stored and confirm_reset could
         # never match — the flow was dead on arrival for storage-based
         # consumers.)
-        user.password_reset_token = token  # type: ignore[attr-defined]
-        user.password_reset_expires_at = expiry  # type: ignore[attr-defined]
+        user.password_reset_token = token
+        user.password_reset_expires_at = expiry
         await self._store.update_user(user)
 
-        logger.info("Password reset token generated for user: %s", user.user_id)
+        logger.info("password_reset_token_generated")
         return Ok((token, expiry))
 
     async def confirm_reset(
@@ -160,8 +160,8 @@ class PasswordResetService:
         user = await self._store.get_user_by_id(user_id)
 
         if user:
-            user.password_reset_token = None  # type: ignore[attr-defined]
-            user.password_reset_expires_at = None  # type: ignore[attr-defined]
+            user.password_reset_token = None
+            user.password_reset_expires_at = None
             await self._store.update_user(user)
 
     def __repr__(self) -> str:

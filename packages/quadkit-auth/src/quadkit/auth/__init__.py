@@ -19,7 +19,7 @@ Key APIs
 --------
 - ``AuthenticationService.refresh_token(refresh_token: str) -> Result[AuthToken, TokenError]``
   Refresh an expired access token using a refresh token. Returns new access + refresh tokens.
-- ``AuthenticationService.authenticate(user_id, password) -> Result[AuthToken, AuthenticationFailed]``
+- ``AuthenticationService.authenticate_user(email, password) -> Result[User, InvalidCredentialsError | AccountLockedError]``
   Authenticate a user with credentials.
 - ``AuthorizationService.authorize(user, action, resource) -> Result[bool, AuthorizationError]``
   Evaluate permissions: only an exact True payload grants; is_ok alone does not.
@@ -83,15 +83,9 @@ if TYPE_CHECKING:
     )
     from quadkit.auth.di.bundle_provider import AuthBundleProvider
     from quadkit.auth.events import (
-        AuthenticationFailed,
         PasswordChanged,
-        SessionCreated,
-        SessionRevoked,
-        TokenRevoked,
-        UserAuthenticated,
         UserLockedOut,
         UserLoggedIn,
-        UserLoggedOut,
         UserLoginFailed,
         UserRegistered,
     )
@@ -226,14 +220,8 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "require_permissions": ("quadkit.auth.authz.guards", "require_permissions"),
     "optional_auth": ("quadkit.auth.authz.guards", "optional_auth"),
     # Domain Events
-    "AuthenticationFailed": ("quadkit.auth.events", "AuthenticationFailed"),
     "PasswordChanged": ("quadkit.auth.events", "PasswordChanged"),
-    "SessionCreated": ("quadkit.auth.events", "SessionCreated"),
-    "SessionRevoked": ("quadkit.auth.events", "SessionRevoked"),
-    "TokenRevoked": ("quadkit.auth.events", "TokenRevoked"),
-    "UserAuthenticated": ("quadkit.auth.events", "UserAuthenticated"),
     "UserLoggedIn": ("quadkit.auth.events", "UserLoggedIn"),
-    "UserLoggedOut": ("quadkit.auth.events", "UserLoggedOut"),
     "UserLoginFailed": ("quadkit.auth.events", "UserLoginFailed"),
     "UserLockedOut": ("quadkit.auth.events", "UserLockedOut"),
     "UserRegistered": ("quadkit.auth.events", "UserRegistered"),
@@ -283,7 +271,6 @@ __all__ = [
     "AuthTokenRefreshedHook",
     "AuthTokenRevokedHook",
     "AuthUserAuthenticatedHook",
-    "AuthenticationFailed",
     "AuthenticationProvider",
     "AuthenticationService",
     "AuthorizationError",
@@ -308,8 +295,6 @@ __all__ = [
     "RoleDefinition",
     "SQLAlchemyOAuthIdentityStore",
     "SessionCookieBackend",
-    "SessionCreated",
-    "SessionRevoked",
     "TokenAudienceError",
     "TokenBlacklistedError",
     "TokenError",
@@ -317,13 +302,10 @@ __all__ = [
     "TokenExpiredVerificationError",
     "TokenInvalidError",
     "TokenNotFoundError",
-    "TokenRevoked",
     "TokenValidatorProtocol",
     "User",
-    "UserAuthenticated",
     "UserLockedOut",
     "UserLoggedIn",
-    "UserLoggedOut",
     "UserLoginFailed",
     "UserRegistered",
     "UserService",

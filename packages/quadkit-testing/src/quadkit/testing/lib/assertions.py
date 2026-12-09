@@ -59,7 +59,7 @@ class TestAssertions:
                 raise AssertionError(
                     f"Exception message mismatch: expected '{message}', got '{e!s}'",
                 ) from None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — exception boundary: classify and raise a typed error
             msg = f"Expected {exc_class.__name__} but got {type(e).__name__}: {e}"
             raise AssertionError(msg) from e
 

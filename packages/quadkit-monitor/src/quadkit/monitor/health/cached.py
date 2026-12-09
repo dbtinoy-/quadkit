@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from quadkit.concurrency.task_utils import create_tracked_task
 from quadkit.contracts.core import HealthCheckResult, HealthStatus
@@ -61,7 +61,7 @@ class CachedHealthChecker:
                 )
                 await asyncio.sleep(self._cache_ttl / 2)
             except Exception:  # noqa: BLE001 — the refresh loop must survive any probe error
-                logger.exception("Error in health check refresh")
+                logger.error("Error in health check refresh")
                 await asyncio.sleep(1)
 
     def _is_cache_valid(self, result: HealthCheckResult | None) -> bool:
@@ -73,12 +73,14 @@ class CachedHealthChecker:
     async def get_database_health(self) -> HealthCheckResult:
         if not self._is_cache_valid(self._db_health):
             return await self._check_database_health()
-        return self._db_health  # type: ignore[return-value]
+        assert self._db_health is not None
+        return self._db_health
 
     async def get_redis_health(self) -> HealthCheckResult:
         if not self._is_cache_valid(self._redis_health):
             return await self._check_redis_health()
-        return self._redis_health  # type: ignore[return-value]
+        assert self._redis_health is not None
+        return self._redis_health
 
     async def _check_database_health(self) -> HealthCheckResult:
         if self._db_provider is None:
@@ -95,8 +97,10 @@ class CachedHealthChecker:
         try:
             async with asyncio.timeout(self._check_timeout):
                 if hasattr(self._db_provider, "health_check"):
-                    health_result = await self._db_provider.health_check()
-                    if health_result.get("status") == "healthy":  # type: ignore[attr-defined]
+                    health_result = cast(
+                        "dict[str, Any]", await self._db_provider.health_check()
+                    )
+                    if health_result.get("status") == "healthy":
                         latency_ms = (datetime.now(UTC) - start).total_seconds() * 1000
                         result = HealthCheckResult(
                             component="database",
@@ -111,8 +115,10 @@ class CachedHealthChecker:
                             status=HealthStatus.UNHEALTHY,
                             checked_at=datetime.now(UTC),
                             duration_ms=latency_ms,
-                            message=health_result.get(  # type: ignore[attr-defined]
-                                "message", "Database health check failed"
+                            message=str(
+                                health_result.get(
+                                    "message", "Database health check failed"
+                                )
                             ),
                         )
                 else:
@@ -132,7 +138,7 @@ class CachedHealthChecker:
             logger.warning(
                 "database_health_check_failed",
                 component="database",
-                error=str(e),
+                error_type=type(e).__name__,
             )
             latency_ms = (datetime.now(UTC) - start).total_seconds() * 1000
             result = HealthCheckResult(
@@ -174,7 +180,7 @@ class CachedHealthChecker:
             logger.warning(
                 "redis_health_check_failed",
                 component="redis",
-                error=str(e),
+                error_type=type(e).__name__,
             )
             latency_ms = (datetime.now(UTC) - start).total_seconds() * 1000
             result = HealthCheckResult(

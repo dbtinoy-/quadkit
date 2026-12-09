@@ -32,6 +32,9 @@ class InMemoryInboxStore:
         self._store: dict[str, InboxMessage] = {}
         self._receipts: dict[str, tuple[str, MessageDeliveryReceipt]] = {}
 
+    async def prepare(self) -> None:
+        """No-op: an in-memory store is ready the moment it exists."""
+
     async def save(self, message: InboxMessage) -> None:
         """Persist *message* in memory.
 

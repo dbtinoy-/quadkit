@@ -116,7 +116,7 @@ async def postgres_conn(postgres_pool: object) -> AsyncGenerator[object, None]:
     Yields:
         asyncpg.Connection for the duration of a single test.
     """
-    async with postgres_pool.acquire() as conn:  # type: ignore[attr-defined]
+    async with cast("Any", postgres_pool).acquire() as conn:
         yield conn
 
 
@@ -214,7 +214,7 @@ async def elasticsearch_client(
         pytest.skip("Elasticsearch not available")
 
     try:
-        from elasticsearch import AsyncElasticsearch  # type: ignore[import-not-found]
+        from elasticsearch import AsyncElasticsearch
     except ImportError:
         pytest.skip("elasticsearch[async] not installed")
 
@@ -282,7 +282,7 @@ def mongodb_database(mongodb_client: object) -> object:
         AsyncIOMotorDatabase for the duration of a single test.
     """
     db_name = f"quadkit_test_{uuid.uuid4().hex[:12]}"
-    return mongodb_client[db_name]  # type: ignore[index]
+    return cast("Any", mongodb_client)[db_name]
 
 
 # ---------------------------------------------------------------------------
@@ -379,7 +379,7 @@ async def neo4j_driver(
         pytest.skip("Neo4j not available")
 
     try:
-        import neo4j  # type: ignore[import-not-found]
+        import neo4j
     except ImportError:
         pytest.skip("neo4j not installed")
 
@@ -404,5 +404,5 @@ async def neo4j_session(neo4j_driver: object) -> AsyncGenerator[object, None]:
     Yields:
         neo4j.AsyncSession for the duration of a single test.
     """
-    async with neo4j_driver.session() as session:  # type: ignore[attr-defined]
+    async with cast("Any", neo4j_driver).session() as session:
         yield session

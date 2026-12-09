@@ -98,7 +98,7 @@ class DIScopeMiddleware:
                     elif hasattr(request_container, "scoped"):
                         request_container.scoped(service_type)
             except (RuntimeError, LookupError) as exc:
-                logger.error("di_scope_creation_failed", error=str(exc))
+                logger.error("di_scope_creation_failed", error_type=type(exc).__name__)
                 raise RuntimeError("Failed to create request scope") from exc
 
         try:
@@ -120,7 +120,9 @@ class DIScopeMiddleware:
                 try:
                     await cast("Any", service_scope).dispose()
                 except Exception as exc:  # noqa: BLE001 — best-effort cleanup must never mask the request outcome
-                    logger.warning("scope_dispose_failed", error=str(exc))
+                    logger.warning(
+                        "scope_dispose_failed", error_type=type(exc).__name__
+                    )
             elif request_container is not None and hasattr(
                 request_container,
                 "dispose",
@@ -128,7 +130,9 @@ class DIScopeMiddleware:
                 try:
                     await cast("Any", request_container).dispose()
                 except Exception as exc:  # noqa: BLE001 — best-effort cleanup must never mask the request outcome
-                    logger.warning("container_dispose_failed", error=str(exc))
+                    logger.warning(
+                        "container_dispose_failed", error_type=type(exc).__name__
+                    )
 
 
 __all__ = ["DIScopeMiddleware"]

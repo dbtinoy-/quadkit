@@ -78,15 +78,24 @@ class ToolHandler:
         if arguments is None:
             arguments = {}
 
+        logger.debug(
+            "mcp_tool_call_start",
+            tool="[REDACTED]",
+            arg_keys=sorted(arguments.keys()),
+        )
         try:
             result = await self._provider.call_tool(name, arguments)
         except MCPToolCallError as exc:
             error_type = safe_error_type(exc)
-            logger.error("mcp_tool_call_error", error_type=error_type)
+            logger.error(
+                "mcp_tool_call_error", tool="[REDACTED]", error_type=error_type
+            )
             return Err(MCPToolCallError(message=f"Tool call failed ({error_type})"))
         except (ValueError, TypeError, KeyError) as exc:
             error_type = safe_error_type(exc)
-            logger.error("mcp_tool_call_invalid_args", error_type=error_type)
+            logger.error(
+                "mcp_tool_call_invalid_args", tool="[REDACTED]", error_type=error_type
+            )
             return Err(
                 MCPToolCallError(
                     message=f"Invalid tool arguments ({error_type})",
@@ -94,9 +103,16 @@ class ToolHandler:
             )
         except Exception as exc:  # noqa: BLE001 — tool call failures are logged, never raised
             error_type = safe_error_type(exc)
-            logger.error("mcp_tool_call_error", error_type=error_type)
+            logger.error(
+                "mcp_tool_call_error", tool="[REDACTED]", error_type=error_type
+            )
             return Err(MCPToolCallError(message=f"Tool call failed ({error_type})"))
 
+        logger.info(
+            "mcp_tool_call_ok",
+            tool="[REDACTED]",
+            arg_keys=sorted(arguments.keys()),
+        )
         # Normalise result to MCP wire format
         if isinstance(result, MCPToolResult):
             return Ok(result.to_dict())

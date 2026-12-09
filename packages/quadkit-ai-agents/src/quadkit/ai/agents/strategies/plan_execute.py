@@ -20,6 +20,11 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from quadkit.ai.agents.strategies.base import AbstractStrategy
+from quadkit.ai.agents.strategies.limits import (
+    non_negative_int,
+    positive_int,
+    positive_timeout,
+)
 from quadkit.ai.agents.strategies.plan_execute_executor import (
     call_llm,
     execute_reasoning_step,
@@ -89,17 +94,25 @@ class PlanAndExecuteStrategy(AbstractStrategy):
         """Initialize the Plan and Execute strategy.
 
         Args:
-            max_steps: Maximum number of plan steps.
+            max_steps: Maximum steps executed across the initial plan and any
+                replans.
             max_replans: Maximum replanning attempts on step failure.
             tool_timeout: Per-tool execution timeout in seconds.
             observation_max_chars: Max characters for tool output before truncation.
             llm_timeout: Per-LLM-call timeout in seconds.
+        Raises:
+            ValueError: If any limit is out of range (``max_steps`` >= 1,
+                ``max_replans`` >= 0 with 0 meaning never replan, timeouts
+                finite and > 0).
         """
-        self.max_steps = max_steps
-        self.max_replans = max_replans
-        self.tool_timeout = tool_timeout
-        self.observation_max_chars = observation_max_chars
-        self.llm_timeout = llm_timeout
+
+        self.max_steps = positive_int("max_steps", max_steps)
+        self.max_replans = non_negative_int("max_replans", max_replans)
+        self.tool_timeout = positive_timeout("tool_timeout", tool_timeout)
+        self.observation_max_chars = positive_int(
+            "observation_max_chars", observation_max_chars
+        )
+        self.llm_timeout = positive_timeout("llm_timeout", llm_timeout)
 
     async def execute(
         self,
@@ -133,8 +146,9 @@ class PlanAndExecuteStrategy(AbstractStrategy):
         tool_descriptions = "\n".join(f"- **{t.name}**: {t.description}" for t in tools)
 
         # ---- PHASE 1: PLANNING ----
+        step_limit = max(0, self.max_steps)
         planning_prompt = PLANNING_PROMPT.format(
-            max_steps=self.max_steps,
+            max_steps=step_limit,
             tool_descriptions=tool_descriptions or "(no tools available)",
         )
         plan_text = await self._call_llm(
@@ -147,7 +161,9 @@ class PlanAndExecuteStrategy(AbstractStrategy):
         if plan_text is None:
             return Err(AgentError("LLM returned empty response during planning phase"))
 
-        plan = self._parse_plan(plan_text)
+        # Treat the configured limit as a runtime bound as well as a prompt
+        # hint; a model response must not expand the work budget.
+        plan = self._parse_plan(plan_text)[:step_limit]
         if not plan:
             # No structured plan — fall back to direct synthesis
             return build_direct_response(
@@ -175,13 +191,17 @@ class PlanAndExecuteStrategy(AbstractStrategy):
 
         # ---- PHASE 2: EXECUTION ----
         replan_count = 0
+        executed_step_count = 0
 
-        for plan_step in plan:
+        for plan_index, plan_step in enumerate(plan):
             if plan_step.status == PlanStepStatus.SKIPPED:
                 continue
 
-            if plan_step.tool_name and plan_step.tool_name in tool_map:
-                # Tool execution step
+            tool_record: ToolExecutionRecord | None = None
+            if plan_step.tool_name:
+                # Tool execution step. An unavailable tool still has to run
+                # through the executor so it is recorded as a failure, not
+                # silently downgraded to a reasoning step.
                 step_result, tool_record = await self._execute_tool_step(
                     llm,
                     plan_step,
@@ -196,50 +216,11 @@ class PlanAndExecuteStrategy(AbstractStrategy):
                 if tool_record:
                     tool_calls.append(tool_record)
 
-                steps.append(
-                    ReasoningStep(
-                        step_number=plan_step.number,
-                        thought=f"Executing: {plan_step.description}",
-                        action=plan_step.tool_name,
-                        tool_call=tool_record,
-                        observation=step_result,
-                    )
-                )
-
-                if (
-                    plan_step.status == PlanStepStatus.FAILED
-                    and replan_count < self.max_replans
-                ):
-                    # ---- PHASE 3: REPLAN ----
-                    replan_count += 1
-                    new_plan = await self._replan(
-                        llm,
-                        plan,
-                        plan_step,
-                        step_result,
-                        message,
-                        history,
-                        system_prompt,
-                        usage=usage,
-                    )
-                    if new_plan:
-                        # Replace remaining steps
-                        for old_step in plan:
-                            if old_step.number > plan_step.number:
-                                old_step.status = PlanStepStatus.SKIPPED
-                        plan.extend(new_plan)
-                        steps.append(
-                            ReasoningStep(
-                                step_number=plan_step.number,
-                                thought=f"Replanning after failure (attempt {replan_count})",
-                                action="replan",
-                                observation=f"Created {len(new_plan)} new steps",
-                            )
-                        )
-                    continue
+                action = plan_step.tool_name
+                thought = f"Executing: {plan_step.description}"
+                plan_step.result = step_result
             else:
-                # LLM reasoning step
-                step_result = await self._execute_reasoning_step(
+                reasoning_result = await self._execute_reasoning_step(
                     llm,
                     plan_step,
                     plan,
@@ -249,18 +230,65 @@ class PlanAndExecuteStrategy(AbstractStrategy):
                     usage=usage,
                     guard_pipeline=guard_pipeline,
                 )
+                action = "reason"
+                thought = f"Reasoning: {plan_step.description}"
+                if reasoning_result is None:
+                    step_result = "LLM returned empty response"
+                    plan_step.status = PlanStepStatus.FAILED
+                else:
+                    step_result = reasoning_result
+                    plan_step.status = PlanStepStatus.COMPLETED
+                plan_step.result = step_result
 
+            steps.append(
+                ReasoningStep(
+                    step_number=plan_step.number,
+                    thought=thought,
+                    action=action,
+                    tool_call=tool_record,
+                    observation=step_result,
+                )
+            )
+            executed_step_count += 1
+
+            if plan_step.status != PlanStepStatus.FAILED:
+                continue
+
+            # A failed step invalidates the remaining original work. Give the
+            # replanner a chance to replace it, then skip anything still pending
+            # even when replanning is unavailable or produces no replacement.
+            new_plan: list[PlanStep] = []
+            if replan_count < self.max_replans and executed_step_count < step_limit:
+                # ---- PHASE 3: REPLAN ----
+                replan_count += 1
+                new_plan = await self._replan(
+                    llm,
+                    plan,
+                    plan_step,
+                    step_result,
+                    message,
+                    history,
+                    system_prompt,
+                    usage=usage,
+                )
+                new_plan = new_plan[: step_limit - executed_step_count]
                 steps.append(
                     ReasoningStep(
                         step_number=plan_step.number,
-                        thought=f"Reasoning: {plan_step.description}",
-                        action="reason",
-                        observation=step_result,
+                        thought=f"Replanning after failure (attempt {replan_count})",
+                        action="replan",
+                        observation=(
+                            f"Created {len(new_plan)} replacement steps"
+                            if new_plan
+                            else "No replacement steps were created"
+                        ),
                     )
                 )
 
-            plan_step.result = step_result
-            plan_step.status = PlanStepStatus.COMPLETED
+            for remaining_step in plan[plan_index + 1 :]:
+                if remaining_step.status == PlanStepStatus.PENDING:
+                    remaining_step.status = PlanStepStatus.SKIPPED
+            plan.extend(new_plan)
 
         # ---- PHASE 4: SYNTHESIS ----
         final_answer = await self._synthesize(
@@ -292,7 +320,7 @@ class PlanAndExecuteStrategy(AbstractStrategy):
                 duration_ms=elapsed,
                 metadata={
                     "strategy": "plan_and_execute",
-                    "plan_steps": len(plan),
+                    "plan_steps": executed_step_count,
                     "replans": replan_count,
                 },
             )
@@ -349,7 +377,7 @@ class PlanAndExecuteStrategy(AbstractStrategy):
         system_prompt: str,
         usage: TokenAccumulator | None = None,
         guard_pipeline: Any = None,
-    ) -> str:
+    ) -> str | None:
         """Execute a reasoning-only plan step via LLM."""
         return await execute_reasoning_step(
             llm=llm,

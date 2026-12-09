@@ -19,7 +19,7 @@ RuleResult: TypeAlias = Result[Any, FieldError]
 ValidationResult: TypeAlias = Result[dict[str, Any], ValidationError]
 
 
-class RuleProtocol(Protocol[T_co]):  # type: ignore[misc]
+class RuleProtocol(Protocol[T_co]):  # type: ignore[misc]  # shape mypy cannot express for this construct
     """Protocol for a single validation rule applied to one field."""
 
     def __call__(self, value: Any, field_name: str) -> Result[T_co, FieldError]:
@@ -27,7 +27,7 @@ class RuleProtocol(Protocol[T_co]):  # type: ignore[misc]
         ...
 
 
-class AsyncRuleProtocol(Protocol[T_co]):  # type: ignore[misc]
+class AsyncRuleProtocol(Protocol[T_co]):  # type: ignore[misc]  # shape mypy cannot express for this construct
     """Protocol for a single async validation rule applied to one field."""
 
     async def __call__(self, value: Any, field_name: str) -> Result[T_co, FieldError]:

@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import math
+from typing import TYPE_CHECKING, Any
 
 from quadkit.contracts.notification.delivery import DeliveryRecord
-from quadkit.logging import get_logger
+from quadkit.logging import get_logger, safe_error_type
+from quadkit.notification.delivery._validation import (
+    nonnegative_integer,
+    positive_finite,
+    representable_future,
+)
 from quadkit.primitives import clock
 
 if TYPE_CHECKING:
@@ -15,10 +21,19 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+def _safe_log(level: str, event: str, **fields: Any) -> None:
+    try:
+        getattr(logger, level)(event, **fields)
+    except Exception:  # noqa: BLE001 — observability must not change delivery state
+        pass
+
+
 def _retry_delay(attempt_number: int, base_delay: float, max_delay: float) -> float:
     """Compute capped exponential backoff for a failed attempt."""
-    # ``int ** int`` is ``Any`` in typeshed, so the result is named as a float.
-    return float(min(base_delay * (2 ** max(0, attempt_number - 1)), max_delay))
+    try:
+        return min(math.ldexp(base_delay, max(0, attempt_number - 1)), max_delay)
+    except OverflowError:
+        return float(max_delay)
 
 
 async def _record_failure(
@@ -40,7 +55,8 @@ async def _record_failure(
     )
     if attempt_number >= max_attempts:
         await store.mark_failed(record.delivery_id, reason=reason)
-        logger.error(
+        _safe_log(
+            "error",
             "delivery_dead_lettered",
             delivery_id=record.delivery_id,
             channel=record.message.channel,
@@ -51,7 +67,8 @@ async def _record_failure(
 
     delay = _retry_delay(attempt_number, base_delay, max_delay)
     await store.schedule_retry(record.delivery_id, delay)
-    logger.warning(
+    _safe_log(
+        "warning",
         "delivery_retry_scheduled",
         delivery_id=record.delivery_id,
         channel=record.message.channel,
@@ -73,10 +90,12 @@ async def flush_retries(
 ) -> int:
     """Deliver due messages through the registered framework channel dispatcher.
 
-    A conditional database lease prevents concurrent workers from sending the
-    same row. Transport failures are isolated per message and scheduled with
-    capped exponential backoff; exhausted rows become terminal dead letters.
-    Database/store failures propagate so the scheduler can report a failed run.
+    A conditional lease reduces overlapping claims, but may expire while a
+    send is still running; it does not fence side effects. Transport failures
+    are isolated per message and scheduled with capped exponential backoff;
+    exhausted rows become terminal dead letters. Failure diagnostics contain
+    only the exception/error type, not the provider message. Database/store
+    failures propagate so the scheduler can report a failed run.
 
     Args:
         store: Persistent delivery outbox.
@@ -93,30 +112,39 @@ async def flush_retries(
     Raises:
         ValueError: If a retry/lease setting is outside its valid range.
     """
-    if limit < 0:
-        raise ValueError("limit must not be negative")
-    if max_attempts < 1:
-        raise ValueError("max_attempts must be at least 1")
-    if base_delay <= 0 or max_delay <= 0 or lease_seconds <= 0:
-        raise ValueError("retry delays and lease_seconds must be positive")
+    if not nonnegative_integer(limit):
+        raise ValueError("limit must be a nonnegative integer")
+    if not nonnegative_integer(max_attempts) or max_attempts < 1:
+        raise ValueError("max_attempts must be a positive integer")
+    if not all(positive_finite(v) for v in (base_delay, max_delay, lease_seconds)):
+        raise ValueError("retry delays and lease_seconds must be positive and finite")
+
+    if not all(representable_future(v) for v in (max_delay, lease_seconds)):
+        raise ValueError("retry maximum and lease_seconds must fit a future timestamp")
 
     due = await store.due_deliveries(limit)
     delivered = 0
     for record in due:
-        if not await store.claim_delivery(record.delivery_id, lease_seconds):
+        if not nonnegative_integer(record.attempts):
+            raise ValueError("delivery attempts must be a nonnegative integer")
+        claimed = await store.claim_delivery(record.delivery_id, lease_seconds)
+        if claimed is False:
             continue
+        if claimed is not True:
+            raise RuntimeError("delivery claim returned an invalid decision")
 
         if record.attempts >= max_attempts:
             await store.mark_failed(
                 record.delivery_id,
-                reason=record.last_error or "maximum delivery attempts exhausted",
+                reason="maximum delivery attempts exhausted",
             )
-            logger.error(
+            _safe_log(
+                "error",
                 "delivery_dead_lettered",
                 delivery_id=record.delivery_id,
                 channel=record.message.channel,
                 attempts=record.attempts,
-                error=record.last_error,
+                error="Delivery attempts exhausted",
             )
             continue
 
@@ -134,7 +162,7 @@ async def flush_retries(
                 store,
                 record,
                 attempt_number,
-                f"{type(exc).__name__}: {exc}",
+                safe_error_type(exc),
                 max_attempts=max_attempts,
                 base_delay=base_delay,
                 max_delay=max_delay,
@@ -149,7 +177,8 @@ async def flush_retries(
             )
             await store.mark_delivered(record.delivery_id)
             delivered += 1
-            logger.info(
+            _safe_log(
+                "info",
                 "delivery_accepted",
                 delivery_id=record.delivery_id,
                 channel=record.message.channel,
@@ -158,7 +187,7 @@ async def flush_retries(
             continue
 
         error = result.unwrap_err()
-        reason = str(error)
+        reason = safe_error_type(error)
         await _record_failure(
             store,
             record,
@@ -169,7 +198,8 @@ async def flush_retries(
             max_delay=max_delay,
         )
 
-    logger.debug(
+    _safe_log(
+        "debug",
         "delivery_flush_completed",
         due=len(due),
         delivered=delivered,

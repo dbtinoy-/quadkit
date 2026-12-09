@@ -167,8 +167,9 @@ class LoginAttemptTracker(LoginAttemptTrackerProtocol):
     # ------------------------------------------------------------------
 
     async def _is_locked_cache(self, identifier: str) -> bool:
+        assert self._cache is not None
         key = self._CACHE_KEY_PREFIX + identifier
-        raw: Any = await self._cache.get(key)  # type: ignore[union-attr]
+        raw: Any = await self._cache.get(key)
         if raw is None:
             return False
         data: dict[str, Any] = (
@@ -180,8 +181,9 @@ class LoginAttemptTracker(LoginAttemptTrackerProtocol):
         return len(recent) >= self.max_attempts
 
     async def _record_failure_cache(self, identifier: str) -> None:
+        assert self._cache is not None
         key = self._CACHE_KEY_PREFIX + identifier
-        raw: Any = await self._cache.get(key)  # type: ignore[union-attr]
+        raw: Any = await self._cache.get(key)
         now = ambient_clock.monotonic()
         window_start = now - self.lockout_duration_seconds
         if raw is None:
@@ -192,7 +194,7 @@ class LoginAttemptTracker(LoginAttemptTrackerProtocol):
             )
             timestamps = [t for t in data.get("timestamps", []) if t > window_start]
         timestamps.append(now)
-        await self._cache.set(  # type: ignore[union-attr]
+        await self._cache.set(
             key,
             _json.dumps({"timestamps": timestamps}),
             ttl=self.lockout_duration_seconds,
@@ -233,6 +235,7 @@ class AuthenticationService:
         hooks: HookRegistryProtocol | None = None,
         password_hasher: PasswordHasherProtocol | None = None,
         activity_tracker: AuthActivityTracker | None = None,
+        default_role: str | None = None,
     ) -> None:
         self.password_policy = password_policy
         self.user_store = user_store
@@ -255,8 +258,20 @@ class AuthenticationService:
         # Tracks dashboard auth activity when bound by the DI container;
         # ``None`` disables recording (e.g. tests or bare constructions).
         self._activity_tracker = activity_tracker
+        # ``auth.rbac.default_role`` — the role a self-registered account gets.
+        # It was declared in config and never read, so an app that wired a
+        # ``viewer`` role still handed new users the literal ``"user"``, which
+        # no generated role guard accepts: a brand-new account could not read
+        # the resource it had just been granted. ``None`` keeps the historical
+        # ``"user"`` for applications with no RBAC registry.
+        self.default_role = default_role
         # Background tasks kept alive to prevent GC before completion
         self._background_tasks: set[asyncio.Task[object]] = set()
+
+    @property
+    def registration_role(self) -> str:
+        """The role stamped on a newly registered account."""
+        return self.default_role or "user"
 
     def __repr__(self) -> str:
         """Return a string representation of this service."""
@@ -444,7 +459,7 @@ class AuthenticationService:
                 )
                 await self.user_store.update_credentials(updated_creds)
         except Exception as exc:  # noqa: BLE001 — rehash is best-effort; login must not fail on it
-            logger.warning("password_rehash_failed", reason=str(exc))
+            logger.warning("password_rehash_failed", reason=type(exc).__name__)
 
     async def register_user(
         self, request: RegisterRequest
@@ -481,7 +496,7 @@ class AuthenticationService:
                 name=request.name,
                 email=request.email,
                 hashed_password=hashed_password,
-                roles=["user"],
+                roles=[self.default_role] if self.default_role else ["user"],
                 profile=request.profile,
             )
         except (EmailExistsError, UsernameExistsError) as e:
@@ -509,18 +524,29 @@ class AuthenticationService:
         Args:
             refresh_token: The refresh token string.
 
+        Resolves the verified subject from the current identity store after
+        consuming the refresh token. Missing/inactive identities are refused,
+        and replacements carry current user claims. The identity read is not
+        atomic with token consumption or later account changes.
+
         Returns:
             ``Ok(AuthToken)`` if the refresh succeeds.
-            ``Err(TokenError)`` if the refresh token is invalid or expired.
+            ``Err(TokenError)`` if the token or identity is invalid.
+            Infrastructure failures propagate and may follow token consumption.
         """
+        from quadkit.auth.exceptions import TokenError as _AuthTokenError
         from quadkit.contracts.auth.exceptions import TokenError as _TokenError
         from quadkit.result import Err, Ok
 
         try:
-            token = await self.token_manager.refresh_access_token(refresh_token)
+            token = await self.token_manager.refresh_access_token(
+                refresh_token, resolve_user=self.user_store.get_user_by_id
+            )
             if self._activity_tracker is not None:
                 self._activity_tracker.record_refresh()
             return Ok(token)
+        except _AuthTokenError:
+            return Err(_TokenError("Refresh denied"))
         except _TokenError as e:
             return Err(e)
 

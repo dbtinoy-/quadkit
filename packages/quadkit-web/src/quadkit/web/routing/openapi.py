@@ -8,12 +8,12 @@ from quadkit.logging import get_logger
 from quadkit.web.transport.responses import HTMLResponse, JSONResponse
 
 if TYPE_CHECKING:
-    from quadkit.web.di.provider import WebProvider
+    from quadkit.web.protocols import WebProviderProtocol
 
 logger = get_logger(__name__)
 
 
-def register_openapi_routes(provider: WebProvider) -> None:
+def register_openapi_routes(provider: WebProviderProtocol) -> None:
     """Register OpenAPI documentation routes when the app serves them.
 
     ``/openapi.json``, ``/docs`` and ``/redoc`` follow

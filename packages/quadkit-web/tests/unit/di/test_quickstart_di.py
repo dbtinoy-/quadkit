@@ -47,9 +47,25 @@ async def _boot(app: _QuickstartApp) -> AsyncClient:
 # ---------------------------------------------------------------------------
 
 
-def test_singleton_and_injectable_importable_from_quadkit_web() -> None:
-    """Both decorators can be imported directly from ``quadkit.web``."""
-    from quadkit.web import injectable, singleton  # noqa: F401
+def test_di_markers_are_not_reexported_from_quadkit_web() -> None:
+    """DI lifecycle has one entrypoint, and it is not ``quadkit.web``.
+
+    `quadkit.web` used to re-export quickstart-specific `singleton` and
+    `injectable` -- which behave differently from `quadkit.di`'s of the same
+    name -- plus a plain `transient` re-export. Three names, two owners, no way
+    to tell from the import which semantics you got.
+    """
+    import quadkit.web
+
+    for name in ("singleton", "injectable", "transient"):
+        assert not hasattr(quadkit.web, name), (
+            f"quadkit.web.{name} must come from quadkit.di, not the web package"
+        )
+
+
+def test_quickstart_markers_remain_importable_from_their_own_module() -> None:
+    """Removing the re-export must not remove the capability."""
+    from quadkit.web.quickstart import injectable, singleton
 
     assert callable(singleton)
     assert callable(injectable)

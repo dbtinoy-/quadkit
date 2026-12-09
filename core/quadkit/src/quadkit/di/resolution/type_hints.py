@@ -160,7 +160,9 @@ class TypeHintResolverImpl:
     def _compute(self, cls: type) -> dict[str, InjectableParam]:
         """Compute injectable parameters for a class."""
         try:
-            sig = inspect.signature(cls.__init__)  # type: ignore[misc]
+            # Signature of the class *is* its constructor signature; avoids
+            # the unsound instance-__init__ access mypy flags on `type`.
+            sig = inspect.signature(cls)
         except (ValueError, TypeError):
             return {}
 
@@ -207,7 +209,13 @@ class TypeHintResolverImpl:
 
     def _resolve_hints(self, cls: type) -> dict[str, Any]:
         """Resolve type hints for cls.__init__ with namespace handling."""
-        init = cls.__init__  # type: ignore[misc]
+        # MRO walk finds the same underlying function `cls.__init__` would
+        # bind, without the unsound instance-__init__ access on `type`.
+        init: Any = None
+        for klass in cls.__mro__:
+            if "__init__" in klass.__dict__:
+                init = klass.__dict__["__init__"]
+                break
         # Merge the defining function's globals with the class module's
         # namespace. When __init__ is inherited from a base/mixin defined in
         # another module (e.g. composable controllers), string annotations

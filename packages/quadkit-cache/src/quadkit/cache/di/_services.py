@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 if TYPE_CHECKING:
     from quadkit.cache.service.core import CacheService
@@ -73,8 +73,12 @@ class _CacheServicesMixin:
                     backend_config.name,
                     resolve_backend_type(backend_config),
                 )
-            except Exception as e:
-                logger.exception("Failed to initialize backend %s", backend_config.name)
+            except Exception as e:  # noqa: BLE001 — exception boundary: classify and raise a typed error
+                logger.error(
+                    "Failed to initialize backend %s",
+                    backend_config.name,
+                    error_type=type(e).__name__,
+                )
                 if backend_config.default:
                     raise RuntimeError(
                         f"Failed to initialize default backend: {backend_config.name}",
@@ -114,7 +118,7 @@ class _CacheServicesMixin:
                 self._services[backend_name] = service
                 logger.info("Initialized cache service for backend: %s", backend_name)
             except Exception:  # noqa: BLE001 — one failing service must not stop initialization of the rest
-                logger.exception(
+                logger.error(
                     "Failed to initialize service for backend %s", backend_name
                 )
 
@@ -130,7 +134,7 @@ class _CacheServicesMixin:
         from quadkit.cache.service.core import CacheService
 
         return CacheService(
-            provider=self,  # type: ignore[arg-type]
+            provider=cast("Any", self),
             protection=self._protection,
         )
 

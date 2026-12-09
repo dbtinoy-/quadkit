@@ -22,6 +22,7 @@ Example:
 from __future__ import annotations
 
 from collections import OrderedDict
+from copy import deepcopy
 from dataclasses import dataclass, field
 import time
 from typing import Any
@@ -52,20 +53,29 @@ class FailureRecord:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the failure record to a plain dictionary."""
-        return {
-            "job_id": self.job.id,
-            "job_name": self.job.name,
-            "job_args": list(self.job.args),
-            "job_kwargs": self.job.kwargs,
-            "job_priority": self.job.priority,
-            "job_max_retries": self.job.max_retries,
-            "job_timeout": self.job.timeout,
-            "error": safe_failure_message(self.error),
-            "traceback": None,
-            "failed_at": self.failed_at,
-            "attempt_count": self.attempt_count,
-            "metadata": self.metadata,
-        }
+        return deepcopy(
+            {
+                "job_id": self.job.id,
+                "job_name": self.job.name,
+                "job_args": list(self.job.args),
+                "job_kwargs": self.job.kwargs,
+                "job_priority": self.job.priority,
+                "job_max_retries": self.job.max_retries,
+                "job_timeout": self.job.timeout,
+                "job_depends_on": list(self.job.depends_on),
+                "job_idempotency_key": self.job.idempotency_key,
+                "job_correlation_id": self.job.correlation_id,
+                "job_causation_id": self.job.causation_id,
+                "job_created_at": self.job.created_at,
+                "job_scheduled_at": self.job.scheduled_at,
+                "job_cron_expression": self.job.cron_expression,
+                "error": safe_failure_message(self.error),
+                "traceback": None,
+                "failed_at": self.failed_at,
+                "attempt_count": self.attempt_count,
+                "metadata": self.metadata,
+            }
+        )
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FailureRecord:
@@ -77,6 +87,7 @@ class FailureRecord:
         Returns:
             Reconstructed :class:`FailureRecord`.
         """
+        data = deepcopy(data)
         job = JobProtocol(
             id=data["job_id"],
             name=data["job_name"],
@@ -85,6 +96,13 @@ class FailureRecord:
             priority=data.get("job_priority", 0),
             max_retries=data.get("job_max_retries", 3),
             timeout=data.get("job_timeout"),
+            depends_on=list(data.get("job_depends_on", [])),
+            idempotency_key=data.get("job_idempotency_key"),
+            correlation_id=data.get("job_correlation_id"),
+            causation_id=data.get("job_causation_id"),
+            created_at=data.get("job_created_at", time.time()),
+            scheduled_at=data.get("job_scheduled_at"),
+            cron_expression=data.get("job_cron_expression"),
             status=JobStatus.FAILED,
         )
         return cls(
@@ -106,6 +124,8 @@ class DeadLetterQueue:
         max_size: int = 10000,
         retention_hours: float = 168,  # 7 days
     ) -> None:
+        if type(max_size) is not int or max_size < 1:
+            raise ValueError("max_size must be a positive integer")
         self._failures: OrderedDict[str, FailureRecord] = OrderedDict()
         self._max_size = max_size
         self._retention_hours = retention_hours
@@ -128,24 +148,28 @@ class DeadLetterQueue:
             traceback: Full traceback string.
             **metadata: Additional metadata.
         """
-        # Evict oldest if at capacity
-        while len(self._failures) >= self._max_size:
+        # Snapshot first: a copy failure must not evict or replace an existing job.
+        record = deepcopy(
+            FailureRecord(
+                job=job,
+                error=error,
+                traceback=traceback,
+                attempt_count=job.retry_count,
+                metadata=metadata,
+            )
+        )
+        while job.id not in self._failures and len(self._failures) >= self._max_size:
             self._failures.popitem(last=False)
             logger.debug("dlq.oldest_record_evicted")
 
-        self._failures[job.id] = FailureRecord(
-            job=job,
-            error=error,
-            traceback=traceback,
-            attempt_count=job.retry_count,
-            metadata=metadata,
-        )
+        self._failures[job.id] = record
+        self._failures.move_to_end(job.id)
         self._total_added += 1
         logger.info("dlq.job_added")
 
     def get(self, job_id: str) -> FailureRecord | None:
         """Get a specific failure record."""
-        return self._failures.get(job_id)
+        return deepcopy(self._failures.get(job_id))
 
     def list_failed(
         self,
@@ -165,7 +189,7 @@ class DeadLetterQueue:
         records = list(reversed(self._failures.values()))
         if job_name:
             records = [r for r in records if r.job.name == job_name]
-        return records[:limit]
+        return deepcopy(records[:limit])
 
     def retry(self, job_id: str) -> JobProtocol | None:
         """Remove a job from DLQ and prepare it for retry.
@@ -173,17 +197,18 @@ class DeadLetterQueue:
         Returns the job with status reset to PENDING, or None
         if not found.
         """
-        record = self._failures.pop(job_id, None)
+        record = self._failures.get(job_id)
         if record is None:
             return None
 
-        job = record.job
+        job = deepcopy(record.job)
         job.status = JobStatus.PENDING
         job.retry_count = 0
         job.last_error = None
         job.started_at = None
         job.completed_at = None
         job.result = None
+        del self._failures[job_id]
         self._total_retried += 1
         logger.info("dlq.job_retry_requested")
         return job
@@ -212,7 +237,9 @@ class DeadLetterQueue:
         Returns:
             Number of records purged.
         """
-        cutoff_hours = older_than_hours or self._retention_hours
+        cutoff_hours = (
+            self._retention_hours if older_than_hours is None else older_than_hours
+        )
         cutoff = time.time() - (cutoff_hours * 3600)
         to_remove = [
             job_id

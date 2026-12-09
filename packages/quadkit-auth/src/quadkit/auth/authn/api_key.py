@@ -122,10 +122,10 @@ class APIKeyAuthenticator:
 
         lookup = self._config.lookup
 
-        if self._config._lookup_is_dict:
-            return lookup.get(raw_key)  # type: ignore[union-attr]
+        if isinstance(lookup, dict):
+            return lookup.get(raw_key)
 
-        result = lookup(raw_key)  # type: ignore[operator]
+        result = lookup(raw_key)
         if inspect.isawaitable(result):
             return await result
         return result

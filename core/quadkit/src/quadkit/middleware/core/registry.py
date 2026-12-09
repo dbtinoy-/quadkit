@@ -56,32 +56,33 @@ class MiddlewareRegistry(Registry[str, tuple[int, Any]]):
             priority_key=lambda entry: entry[0],
         )
 
-    def register(  # type: ignore[override]
+    def register(  # type: ignore[override]  # stores (priority, value) tuples but exposes plain values (intentional divergence from Registry.register, like get below)
         self,
-        name: str,
-        middleware: Any,
+        key: str,
+        value: Any,
         *,
+        allow_overwrite: bool | None = None,
         priority: int = 50,
-    ) -> None:
+    ) -> Any:
         """Register a named middleware.
 
         Args:
-            name: Unique name for this middleware.
-            middleware: The middleware instance.
+            key: Unique name for this middleware.
+            value: The middleware instance.
+            allow_overwrite: Override existing registration when True.
             priority: Execution order - lower values run first. Default 50.
 
         Raises:
             ValueError: If a middleware with the same name is already registered.
         """
         # Store as tuple (priority, middleware) for priority-based ordering
-        entry = (priority, middleware)
-        # Use the base register method
+        entry = (priority, value)
         try:
-            super().register(name, entry)
+            super().register(key, entry, allow_overwrite=allow_overwrite)
         except RegistryAlreadyExistsError as e:
-            # Convert base registry errors to ValueError for backward compatibility
-            msg = f"Middleware '{name}' is already registered"
+            msg = f"Middleware '{key}' is already registered"
             raise ValueError(msg) from e
+        return value
 
     def unregister(self, name: str) -> Any:
         """Remove and return a named middleware.
@@ -101,7 +102,7 @@ class MiddlewareRegistry(Registry[str, tuple[int, Any]]):
             raise KeyError(msg)
         return entry[1]  # Return just the middleware, not the tuple
 
-    def get(self, name: str) -> Any:  # type: ignore[override]
+    def get(self, name: str) -> Any:  # type: ignore[override]  # raises KeyError on miss (intentional divergence from Registry.get)
         """Retrieve a named middleware.
 
         Args:

@@ -85,9 +85,9 @@ class TestPolicyOutcome:
         assert approved is False
 
     @pytest.mark.asyncio
-    async def test_empty_chain_is_vacuously_approved(self) -> None:
+    async def test_empty_chain_is_not_approved(self) -> None:
         approved, results = await ApprovalChain().execute()
-        assert approved is True
+        assert approved is False
         assert results == {}
 
 
@@ -103,11 +103,11 @@ class TestStepSkips:
         assert approved is False
 
     @pytest.mark.asyncio
-    async def test_all_steps_skipped_is_vacuously_approved(self) -> None:
+    async def test_all_steps_skipped_is_not_approved(self) -> None:
         chain = ApprovalChain(policy=ApprovalPolicy.ANY)
         chain.add_step(_step("a", condition=False))
         approved, results = await chain.execute()
-        assert approved is True
+        assert approved is False
         assert results == {"a": ApprovalStatus.SKIPPED}
 
 

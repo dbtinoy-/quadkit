@@ -54,6 +54,38 @@ class TestContentType:
             result = get_content_type_from_data(b"some data")
             assert result == "application/octet-stream"
 
+    @pytest.mark.parametrize(
+        ("exc", "why"),
+        [
+            (NameError("name 'MAGIC_NONE' is not defined"), "python-magic imported, libmagic missing"),
+            (OSError("libmagic.so.1: cannot open shared object file"), "libmagic present but unloadable"),
+        ],
+    )
+    def test_get_content_type_from_data_degrades_on_broken_libmagic(
+        self, monkeypatch, exc, why
+    ):
+        """Detection degrades instead of raising, whatever way libmagic is broken.
+
+        ``python-magic`` has three failure shapes and only ``ImportError`` was
+        caught. The third is the nastiest: the package imports fine, then
+        ``Magic.__init__`` references an undefined ``MAGIC_NONE`` and raises
+        ``NameError`` from inside the third-party module. That surfaced as a
+        generic "Upload failed" on *every* upload in any environment without a
+        working libmagic.
+        """
+        import sys
+
+        class _BrokenMagic:
+            @staticmethod
+            def from_buffer(buf, mime=True):
+                del buf, mime  # signature must match python-magic's
+                raise exc
+
+        monkeypatch.setitem(sys.modules, "magic", _BrokenMagic)
+        with pytest.warns(ImportWarning):
+            result = get_content_type_from_data(b"some data")
+        assert result == "application/octet-stream", why
+
 
 class TestHashing:
     """Test hashing utilities"""

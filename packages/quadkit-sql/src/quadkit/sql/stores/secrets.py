@@ -1,38 +1,21 @@
-"""Database-backed async secret store.
-
-Persists secrets in a SQL table using the application's shared connection
-pool.  For rotation, versioning, or HSM-backed encryption, use
-:class:`~quadkit.contracts.security.secrets.SecretStoreProtocol` backed by
-a dedicated secret manager (Vault, AWS Secrets Manager, etc.).
-
-Schema (apply via migrations)::
-
-    CREATE TABLE IF NOT EXISTS <table_name> (
-        name       TEXT PRIMARY KEY,
-        value      TEXT NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-"""
+"""PostgreSQL-backed async secret store; values are stored in plaintext."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
+
+from quadkit.sql.stores._identifiers import validate_table_name
+from quadkit.sql.stores._provider_results import rows_from, validate_keys
 
 if TYPE_CHECKING:
     from quadkit.contracts import DatabaseProviderProtocol
 
 
 class DatabaseSecretStore:
-    """Async secret store backed by the application database.
+    """Store named secrets using the provider contract, without encryption.
 
-    Implements :class:`~quadkit.contracts.stores.AsyncSecretStoreProtocol`
-    using a SQL table via the shared connection pool from
-    :class:`~quadkit.contracts.DatabaseProviderProtocol`.
-
-    Args:
-        db_provider: Database provider injected from the DI container.
-        table_name: SQL table name used for secret storage.
-        auto_create_tables: Reserved — apply DDL via migrations in production.
+    Use a dedicated secret manager for encryption, rotation and access control.
     """
 
     def __init__(
@@ -42,93 +25,77 @@ class DatabaseSecretStore:
         auto_create_tables: bool = True,
     ) -> None:
         self._db = db_provider
-        self._table_name = table_name
+        self._table_name = validate_table_name(table_name)
         self._auto_create = auto_create_tables
         self._table_ensured = False
+        self._schema_lock = asyncio.Lock()
 
     async def _ensure_table(self) -> None:
-        """Create the store's table on first use when auto-create is enabled."""
         if not self._auto_create or self._table_ensured:
             return
-        conn = await self._db.acquire()
-        try:
-            await conn.execute(
-                f"""
-                CREATE TABLE IF NOT EXISTS {self._table_name} (
-                    name       TEXT PRIMARY KEY,
-                    value      TEXT NOT NULL,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-                """
+        async with self._schema_lock:
+            # Re-read under the lock: another coroutine may have created the
+            # table while we awaited it. The bool-typed local defeats mypy's
+            # narrowing (which cannot see cross-coroutine mutation).
+            ensured: bool = self._table_ensured
+            if ensured:
+                return
+            result = await self._db.execute_query(
+                f"CREATE TABLE IF NOT EXISTS {self._table_name} ("  # noqa: S608 — validated identifier
+                "name TEXT PRIMARY KEY, value TEXT NOT NULL, "
+                "updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)"
             )
-        finally:
-            await self._db.release(conn)
-        self._table_ensured = True
+            if rows_from(result):
+                raise RuntimeError("Invalid SQL store table initialization response")
+            self._table_ensured = True
 
     async def get(self, name: str) -> str | None:
-        """Return the secret value for *name*, or ``None`` if absent."""
-        await self._ensure_table()
-        conn = await self._db.acquire()
-        try:
-            row = await conn.fetchrow(
-                f"SELECT value FROM {self._table_name} WHERE name = $1",  # noqa: S608 -- self._table_name set at init, values parameterized
-                name,
-            )
-            return row["value"] if row else None
-        finally:
-            await self._db.release(conn)
+        return (await self.get_bulk(name)).get(name)
 
     async def get_bulk(self, *names: str) -> dict[str, str]:
-        """Return a mapping of name → value for all requested secrets.
-
-        Args:
-            names: One or more secret names.
-
-        Returns:
-            Dict containing only the names that were found.
-        """
         if not names:
             return {}
-
         await self._ensure_table()
-        conn = await self._db.acquire()
-        try:
-            rows = await conn.fetch(
-                f"SELECT name, value FROM {self._table_name} WHERE name = ANY($1)",  # noqa: S608 -- self._table_name set at init, values parameterized
-                list(names),
-            )
-            return {row["name"]: row["value"] for row in rows}
-        finally:
-            await self._db.release(conn)
+        placeholders = ", ".join(f"${i}" for i in range(1, len(names) + 1))
+        result = await self._db.execute_query(
+            f"SELECT name, value FROM {self._table_name} WHERE name IN ({placeholders})",  # noqa: S608 — validated identifier and generated placeholders
+            list(names),
+        )
+        rows = rows_from(result)
+        validate_keys(rows, "name", set(names))
+        values: dict[str, str] = {}
+        for row in rows:
+            value = row.get("value")
+            if not isinstance(value, str):
+                raise RuntimeError("Invalid SQL secret value")  # noqa: TRY004 — malformed provider response
+            values[row["name"]] = value
+        return values
 
     async def set(self, name: str, value: str) -> None:
-        """Write or overwrite a secret value."""
+        if not isinstance(value, str):
+            raise TypeError("secret value must be a string")
         await self._ensure_table()
-        conn = await self._db.acquire()
-        try:
-            await conn.execute(
-                f"""
-                INSERT INTO {self._table_name} (name, value)
-                VALUES ($1, $2)
-                ON CONFLICT (name) DO UPDATE SET value = $2, updated_at = NOW()
-                """,  # noqa: S608 -- self._table_name set at init, values parameterized
-                name,
-                value,
+        result = await self._db.execute_query(
+            f"INSERT INTO {self._table_name} AS current_secret (name, value) VALUES ($1, $2) "  # noqa: S608 — validated identifier
+            "ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value, updated_at = clock_timestamp() RETURNING name, value = $2 AS value_matches",
+            [name, value],
+        )
+        rows = rows_from(result)
+        if (
+            validate_keys(rows, "name", {name}) != {name}
+            or rows[0].get("value_matches") is not True
+        ):
+            raise RuntimeError(
+                "SQL secret write not acknowledged; outcome may be unknown"
             )
-        finally:
-            await self._db.release(conn)
 
     async def delete(self, name: str) -> None:
-        """Remove a secret.  No-op if absent."""
         await self._ensure_table()
-        conn = await self._db.acquire()
-        try:
-            await conn.execute(
-                f"DELETE FROM {self._table_name} WHERE name = $1",  # noqa: S608 -- self._table_name set at init, values parameterized
-                name,
-            )
-        finally:
-            await self._db.release(conn)
+        result = await self._db.execute_query(
+            f"DELETE FROM {self._table_name} WHERE name = $1 RETURNING name",  # noqa: S608 — validated identifier
+            [name],
+        )
+        validate_keys(rows_from(result), "name", {name})
 
 
 __all__ = ["DatabaseSecretStore"]

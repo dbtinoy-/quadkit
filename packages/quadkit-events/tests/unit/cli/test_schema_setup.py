@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from quadkit.contracts.cli.contributions import SchemaSetupResult
+from quadkit.contracts.data.sql.database import QueryResult
 from quadkit.events.cli.schema_setup import ensure_saga_records
 
 
@@ -13,7 +14,16 @@ async def test_ensure_saga_records_reports_created_when_absent():
     """Absent table yields CREATED."""
     db = AsyncMock()
     db.table_exists.return_value = False
-    db.execute_query.return_value = None
+    db.database_type = "sqlite"
+    db.execute_query.return_value = QueryResult(
+        rows=[{"name": "runner_kind"}, {"name": "definition_version"}],
+        row_count=2,
+        execution_time=0,
+        success=True,
+    )
+    db.execute.return_value = QueryResult(
+        rows=[], row_count=0, execution_time=0, success=True
+    )
 
     outcome = await ensure_saga_records(db)
 

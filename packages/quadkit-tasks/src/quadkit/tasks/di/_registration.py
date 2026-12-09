@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.admin.protocols import AdminContributorProtocol
 from quadkit.contracts.infra.tasks import (
@@ -211,7 +211,7 @@ class _TaskRegistrationMixin(_TaskAttrsMixin):
         # Register contributor in admin registry
         container.singleton(
             AdminContributorProtocol,
-            lambda: container.resolve(TasksAdminContributor),  # type: ignore[attr-defined]
+            lambda: cast("Any", container).resolve(TasksAdminContributor),
             name="tasks",
         )
 

@@ -33,7 +33,6 @@ if TYPE_CHECKING:
         CacheConfig,
         CacheOperationConfig,
         CacheServiceConfig,
-        EnvironmentConfigLoader,
         MemcachedBackendConfig,
         MemoryBackendConfig,
         RedisBackendConfig,
@@ -52,16 +51,8 @@ if TYPE_CHECKING:
         CacheStampedeError,
         CacheTimeoutError,
     )
-    from quadkit.cache.repository.mixin import (
-        CachedRepositoryMixin,
-        InvalidatingCacheMixin,
-    )
     from quadkit.cache.serialization.compression import CompressingSerializer
     from quadkit.cache.serialization.json import JSONSerializer
-    from quadkit.cache.serialization.type_registry import (
-        DEFAULT_REGISTRY,
-        TypeRegistry,
-    )
     from quadkit.cache.service.core import CacheService
     from quadkit.cache.service.decorators import (
         CacheDecorator,
@@ -101,7 +92,6 @@ if TYPE_CHECKING:
     )
 
 _LAZY_IMPORTS = {
-    "AutoRenewingLock": "quadkit.cache.locks.auto_renewing",
     "BackendType": "quadkit.cache.types",
     "cache_evict": "quadkit.cache.decorators",
     "cacheable": "quadkit.cache.decorators",
@@ -130,8 +120,6 @@ _LAZY_IMPORTS = {
     "CacheOperationConfig": "quadkit.cache.config",
     "CacheProtectionStrategyProtocol": "quadkit.contracts.infra.cache",
     "CacheProvider": "quadkit.cache.di.provider",
-    "CachedRepositoryMixin": "quadkit.cache.repository.mixin",
-    "InvalidatingCacheMixin": "quadkit.cache.repository.mixin",
     "CacheResult": "quadkit.cache.types",
     "CacheSerializationError": "quadkit.cache.exceptions",
     "CacheService": "quadkit.cache.service.core",
@@ -143,10 +131,6 @@ _LAZY_IMPORTS = {
     "CacheTimeoutError": "quadkit.cache.exceptions",
     "DistributedLockInfo": "quadkit.cache.types",
     "CompressingSerializer": "quadkit.cache.serialization.compression",
-    "CostAwareCacheDecision": "quadkit.cache.semantic.cost_decision",
-    "DEFAULT_REGISTRY": "quadkit.cache.serialization.type_registry",
-    "EnvironmentConfigLoader": "quadkit.cache.config",
-    "FaissVectorIndex": "quadkit.cache.semantic.vector_index",
     "HealthStatus": "quadkit.contracts.core",
     "JSONSerializer": "quadkit.cache.serialization.json",
     "MemcachedBackendConfig": "quadkit.cache.config",
@@ -156,17 +140,11 @@ _LAZY_IMPORTS = {
     "RedisBackendConfig": "quadkit.cache.config",
     "RedisCacheBackend": "quadkit.cache.backends.redis.backend",
     "AsyncStringSerializerProtocol": "quadkit.contracts.infra.cache",
-    "SemanticCacheStore": "quadkit.cache.semantic.store",
     "TaggedCacheKey": "quadkit.cache.types",
-    "TypeRegistry": "quadkit.cache.serialization.type_registry",
     "cache": "quadkit.cache.service.decorators",
     "conditional_cache": "quadkit.cache.service.decorators",
     "invalidate_cache": "quadkit.cache.service.decorators",
     "remember": "quadkit.cache.service.decorators",
-    "RedisDriver": "quadkit.cache.stores.redis_state",
-    "RedisLockStore": "quadkit.cache.stores.redis_lock",
-    "RedisSecretStore": "quadkit.cache.stores.redis_secrets",
-    "RedisStateStore": "quadkit.cache.stores.redis_state",
     # Hooks
     "CacheConnectedHook": "quadkit.cache.hooks",
     "CacheDisconnectedHook": "quadkit.cache.hooks",

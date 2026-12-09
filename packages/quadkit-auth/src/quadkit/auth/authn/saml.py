@@ -223,7 +223,7 @@ class SAMLManager:
     ) -> None:
         if not HAS_SAML:
             raise ImportError(
-                "SAML libraries (pysaml2, xmlsec) are required for SAML functionality",
+                "SAML libraries (pysaml2, xmlsec) are required for SAML functionality. Install them with: pip install quadkit-auth[saml]",
             )
 
         self.providers = providers

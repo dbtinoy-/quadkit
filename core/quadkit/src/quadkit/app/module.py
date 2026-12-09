@@ -55,7 +55,7 @@ Extend with additional providers::
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from quadkit.config.di.provider import ConfigProvider
 from quadkit.contracts.core.clock import ClockProtocol
@@ -261,7 +261,9 @@ class CoreModule(Module):
 
         return DynamicModule(
             module=cls,
-            providers=providers,  # type: ignore[arg-type]
+            # DynamicModule.providers accepts classes-or-instances
+            # (list[type | Any]); this list holds instances only.
+            providers=cast("list[Any]", providers),
             exports=exports,
             is_global=True,
         )

@@ -16,7 +16,7 @@ def _make_app(directory: str, **kwargs):
 
 
 def _dummy_asset(td: str) -> None:
-    with open(os.path.join(td, "asset.txt"), "w") as fh:
+    with open(os.path.join(td, "asset.txt"), "w", encoding="utf-8") as fh:
         fh.write("ok")
 
 

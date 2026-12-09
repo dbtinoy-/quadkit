@@ -19,14 +19,20 @@ uv sync --locked
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
+python scripts/check_public_links.py .
 ```
 
-The published distributions are `quadkit`, `quadkit-contracts`,
-`quadkit-web`, `quadkit-testing`, `quadkit-cli`, `quadkit-sql`,
-`quadkit-auth`, `quadkit-cache`, `quadkit-storage`, `quadkit-events`,
-`quadkit-tasks`, `quadkit-http` and `quadkit-monitor`. Changes should use
-their published public APIs and should not rely on unpublished
-implementation packages.
+Use the public APIs of packages included in this repository and do not rely on
+unpublished implementation packages. Source manifests do not by themselves
+prove that a particular version is available from a package index.
+
+The link check uses regular expressions for simple local inline Markdown links
+and images, including approximate Markdown heading anchors; targets must stay
+inside this repository. It ignores fenced and inline code and common dependency
+and Git directories. It does **not** validate external URLs, reference-style
+links, HTML attributes, complex/nested Markdown syntax, generated routes or
+renderer-specific anchor behavior. Review those separately; a passing check is
+not proof that all documentation links work.
 
 ## Pull requests
 

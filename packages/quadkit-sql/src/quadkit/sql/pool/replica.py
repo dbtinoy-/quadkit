@@ -194,7 +194,7 @@ class ReplicaPool:
                 RuntimeError,
                 TimeoutError,
             ):
-                logger.exception("Error in replica health monitor")
+                logger.error("Error in replica health monitor")
 
     async def _check_replica_health(self) -> None:
         """Check all replicas and update healthy/unhealthy lists."""
@@ -221,7 +221,7 @@ class ReplicaPool:
                 TimeoutError,
             ):
                 newly_unhealthy.append(pool)
-                logger.exception("Replica health check failed")
+                logger.error("Replica health check failed")
 
         self._healthy_replicas = newly_healthy
         self._unhealthy_replicas = newly_unhealthy

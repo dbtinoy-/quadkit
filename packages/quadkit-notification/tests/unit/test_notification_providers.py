@@ -175,6 +175,10 @@ class TestInboxProvider:
         provider = InboxProvider()
         await provider.register(mock_container)
         mock_store = MagicMock()
+        # `boot` prepares the store so its storage exists before the first
+        # write (see `InboxStoreProtocol.prepare`); a plain MagicMock attribute
+        # is not awaitable.
+        mock_store.prepare = AsyncMock()
         mock_store.health_check = AsyncMock(
             return_value=MagicMock(
                 status=HealthStatus.HEALTHY,

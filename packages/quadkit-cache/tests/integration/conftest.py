@@ -18,11 +18,18 @@ from quadkit.testing.integration.config import IntegrationTestConfig
 from quadkit.testing.integration.probes import ServiceProbe
 
 
-@pytest_asyncio.fixture(scope="session")
+@pytest_asyncio.fixture
 async def redis_client(
     integration_config: IntegrationTestConfig,
 ) -> AsyncGenerator[object, None]:
     """Yield a live Redis client, or an in-process fake when Redis is down.
+
+    Function-scoped, not session-scoped. pytest-asyncio gives each test its own
+    event loop by default, so a session-scoped async fixture connects on the
+    loop of whichever test ran first and is then torn down on a loop that has
+    already closed: ``aclose()`` raises ``RuntimeError: Event loop is closed``
+    and takes the test with it. Connecting per test is a local socket to a
+    container in the same machine, so the cost is not worth the failure mode.
 
     Args:
         integration_config: Service connection settings from the environment.
@@ -42,6 +49,6 @@ async def redis_client(
         try:
             yield client
         finally:
-            await client.close()
+            await client.aclose()
         return
     yield FakeRedisClient()

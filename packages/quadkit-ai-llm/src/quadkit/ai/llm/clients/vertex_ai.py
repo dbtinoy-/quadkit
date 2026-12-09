@@ -97,7 +97,7 @@ class VertexAIClient(AbstractLLMClient):
         except ImportError as exc:
             raise ImportError(
                 "VertexAIClient requires 'google-auth'. "
-                "Install with: pip install google-cloud-aiplatform"
+                "Install with: pip install quadkit-ai-llm[vertex]"
             ) from exc
 
         extra: dict[str, Any] = config.extra or {}
@@ -150,7 +150,7 @@ class VertexAIClient(AbstractLLMClient):
             if not creds.valid:
                 creds.refresh(req)
             return cast("str", creds.token)
-        except Exception:
+        except Exception:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
             raise AIError("vertex: failed to acquire access token") from None
 
     # ──────────────────────────────────────────────────────────────────

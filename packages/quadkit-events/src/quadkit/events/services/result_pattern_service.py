@@ -146,7 +146,7 @@ class EventBusWithResultPattern:
                         "handler_failed",
                         event_type=event_type.__name__,
                         handler=type(handler).__name__,
-                        error=str(error),
+                        error_type=type(error).__name__,
                     )
                     return Err(
                         EventError(f"Handler {type(handler).__name__} failed: {error}")

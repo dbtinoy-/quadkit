@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from quadkit.contracts.data.identifiers import Column
 from quadkit.logging import get_logger
@@ -15,7 +15,19 @@ from quadkit.sql.repositories.filters import FilterOperatorRegistry
 logger = get_logger(__name__)
 
 
-class _FilterMixin:
+if TYPE_CHECKING:
+
+    class _FilterMixinBase:
+        _db_ctx: Any
+        _filter_registry: ClassVar[Any]
+        multi_tenant: Any
+        soft_delete_enabled: Any
+        table_name: Any
+else:
+    _FilterMixinBase = object
+
+
+class _FilterMixin(_FilterMixinBase):
     """Provides ``_apply_filters_to_query`` for SQL repositories."""
 
     _filter_registry: ClassVar[FilterOperatorRegistry] = (
@@ -36,7 +48,7 @@ class _FilterMixin:
 
         where_parts = []
 
-        if self.soft_delete_enabled and not include_deleted:  # type: ignore[attr-defined]
+        if self.soft_delete_enabled and not include_deleted:
             where_parts.append("deleted_at IS NULL")
 
         for typed_filter in normalize_filters(filter_expressions):
@@ -110,14 +122,14 @@ class _FilterMixin:
                 clause=search_clause,
             )
 
-        if self.multi_tenant:  # type: ignore[attr-defined]
-            tenant_id = self._db_ctx.tenant_id if self._db_ctx is not None else None  # type: ignore[attr-defined]
+        if self.multi_tenant:
+            tenant_id = self._db_ctx.tenant_id if self._db_ctx is not None else None
             if tenant_id:
                 where_parts.append("tenant_id = ?")
                 params.append(tenant_id)
             else:
                 raise TenantScopingError(
-                    table=self.table_name,  # type: ignore[attr-defined]
+                    table=self.table_name,
                     operation="SELECT",
                 )
 

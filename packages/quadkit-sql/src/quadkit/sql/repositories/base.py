@@ -32,7 +32,7 @@ TEntity = TypeVar("TEntity")
 TKey = TypeVar("TKey")
 
 
-class SQLRepository(  # type: ignore[misc]
+class SQLRepository(  # type: ignore[misc]  # mixin composition: cooperative mixins + generic AbstractRepository trigger mypy misc
     _RLSMixin,
     _FilterMixin,
     _ReadMixin,
@@ -207,6 +207,10 @@ class SQLRepository(  # type: ignore[misc]
 
     async def _count(self, *, filters: dict[str, Any]) -> int:
         """Count matching entities via direct SQL (avoids recursion with count()).
+
+        This internal primitive does not apply the RLS policy. The public
+        ``SQLRepository.count`` mixin path is separate; invoking the abstract
+        base's count implementation can reach this unscoped primitive.
 
         Args:
             filters: Attribute equality filters.

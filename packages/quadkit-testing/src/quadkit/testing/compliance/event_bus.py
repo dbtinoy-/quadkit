@@ -87,6 +87,40 @@ class EventBusCompliance:
         assert received == []
 
     @pytest.mark.asyncio
+    async def test_unsubscribe_reports_whether_it_removed_something(self) -> None:
+        """``unsubscribe`` reports removal instead of staying silent.
+
+        The protocol returns ``bool`` because the two cases are not the same
+        fact: a caller that acts on the result -- a teardown deciding whether
+        to drain, a test asserting idempotence -- otherwise cannot tell a real
+        removal from a subscription that never existed. An implementation that
+        returns ``None`` here is not conforming, which is why this is a
+        compliance test rather than a package-local one.
+        """
+        bus = await self.create_bus()
+        event = self.create_event()
+        event_type = type(event)
+
+        async def handler(e: Any) -> None:
+            return None
+
+        bus.subscribe(event_type, handler)
+        assert bus.unsubscribe(event_type, handler) is True
+        # Idempotence: the second call has nothing left to remove.
+        assert bus.unsubscribe(event_type, handler) is False
+
+    @pytest.mark.asyncio
+    async def test_unsubscribe_of_unknown_handler_reports_false(self) -> None:
+        """Removing something never subscribed is a no-op, reported as False."""
+        bus = await self.create_bus()
+        event = self.create_event()
+
+        async def never_subscribed(e: Any) -> None:
+            return None
+
+        assert bus.unsubscribe(type(event), never_subscribed) is False
+
+    @pytest.mark.asyncio
     async def test_multiple_handlers_all_called(self) -> None:
         """All subscribers for an event type are invoked."""
         bus = await self.create_bus()

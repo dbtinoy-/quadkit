@@ -120,6 +120,12 @@ class SlackNotifier:
                 "SlackNotifier requires either webhook_url (webhook mode) "
                 "or bot_token (bot mode)."
             )
+        if webhook_url is not None:
+            from urllib.parse import urlsplit
+
+            parts = urlsplit(webhook_url)
+            if parts.scheme not in ("https", "http") or not parts.netloc:
+                raise ValueError("webhook_url must be an absolute http(s) URL")
         self._webhook_url = webhook_url
         self._bot_token = bot_token
         self._default_channel = default_channel
@@ -196,6 +202,8 @@ class SlackNotifier:
         self, message: SlackMessage
     ) -> Result[MessageDeliveryReceipt, NotificationError]:
         """Post to a Slack Incoming Webhook URL via httpx."""
+        if not self._webhook_url:
+            raise RuntimeError("SlackNotifier._send_webhook requires webhook mode")
         try:
             import httpx
         except ImportError as exc:
@@ -210,7 +218,7 @@ class SlackNotifier:
 
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             resp = await client.post(
-                self._webhook_url,  # type: ignore[arg-type]
+                self._webhook_url,
                 json=payload,
             )
 
@@ -221,7 +229,7 @@ class SlackNotifier:
                 backend="slack_webhook",
                 channel="slack",
             )
-            logger.info("slack.webhook_sent", text_preview=message.text[:50])
+            logger.info("slack.webhook_sent", message_id=receipt.message_id)
             return Ok(receipt)
 
         error_text = resp.text.strip() or f"HTTP {resp.status_code}"
@@ -270,7 +278,7 @@ class SlackNotifier:
     ) -> Result[MessageDeliveryReceipt, NotificationError]:
         """Send via slack-sdk AsyncWebClient."""
         try:
-            from slack_sdk.web.async_client import (  # type: ignore[import-not-found]
+            from slack_sdk.web.async_client import (  # type: ignore[import-not-found]  # optional dependency, absent at runtime unless the extra is installed
                 AsyncWebClient,
             )
         except ImportError as exc:
@@ -311,7 +319,7 @@ class SlackNotifier:
                 "slack.bot_sent",
                 channel=channel,
                 ts=resp.get("ts"),
-                text_preview=message.text[:50],
+                message_id=receipt.message_id,
             )
             return Ok(receipt)
 

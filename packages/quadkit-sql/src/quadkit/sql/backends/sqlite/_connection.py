@@ -53,7 +53,9 @@ class SQLiteConnection(DatabaseConnection):
                     else:
                         cursor = await self._conn.execute(query)
                 except sqlite3.Error as e:
-                    logger.exception("SQLite query execution failed")
+                    logger.error(
+                        "SQLite query execution failed", error_type=type(e).__name__
+                    )
                     raise QueryError(
                         f"Query execution failed: {e}",
                         details={"query": query, "error": str(e)},
@@ -64,7 +66,7 @@ class SQLiteConnection(DatabaseConnection):
                     DatabaseConnectionError,
                     DatabaseTimeoutError,
                 ) as e:
-                    logger.exception("SQLite query execution failed (unexpected)")
+                    logger.error("SQLite query execution failed (unexpected)")
                     raise DatabaseError(f"Unexpected SQLite error: {e}") from e
                 else:
                     # For SELECT queries, return cursor for fetching
@@ -84,7 +86,9 @@ class SQLiteConnection(DatabaseConnection):
                 else:
                     cursor = await self._conn.execute(query)
             except sqlite3.Error as e:
-                logger.exception("SQLite query execution failed")
+                logger.error(
+                    "SQLite query execution failed", error_type=type(e).__name__
+                )
                 raise QueryError(
                     f"Query execution failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -95,7 +99,7 @@ class SQLiteConnection(DatabaseConnection):
                 DatabaseConnectionError,
                 DatabaseTimeoutError,
             ) as e:
-                logger.exception("SQLite query execution failed (unexpected)")
+                logger.error("SQLite query execution failed (unexpected)")
                 raise DatabaseError(f"Unexpected SQLite error: {e}") from e
             else:
                 # For SELECT queries, return cursor for fetching
@@ -115,7 +119,7 @@ class SQLiteConnection(DatabaseConnection):
             await self._conn.executemany(query, params_list)
             await self._conn.commit()
         except sqlite3.Error as e:
-            logger.exception("SQLite batch execution failed")
+            logger.error("SQLite batch execution failed", error_type=type(e).__name__)
             raise QueryError(
                 f"Batch execution failed: {e}",
                 details={"query": query, "error": str(e)},
@@ -127,7 +131,7 @@ class SQLiteConnection(DatabaseConnection):
             DatabaseTimeoutError,
             Exception,
         ) as e:
-            logger.exception("Unexpected error in SQLite batch operation")
+            logger.error("Unexpected error in SQLite batch operation")
             raise DatabaseError(f"Unexpected SQLite error: {e}") from e
 
     async def fetch_one(
@@ -149,7 +153,9 @@ class SQLiteConnection(DatabaseConnection):
                         cursor = await self._conn.execute(query)
                     row = await cursor.fetchone()
                 except sqlite3.Error as e:
-                    logger.exception("SQLite query fetch failed")
+                    logger.error(
+                        "SQLite query fetch failed", error_type=type(e).__name__
+                    )
                     raise QueryError(
                         f"Query fetch failed: {e}",
                         details={"query": query, "error": str(e)},
@@ -161,7 +167,7 @@ class SQLiteConnection(DatabaseConnection):
                     DatabaseTimeoutError,
                     Exception,
                 ) as e:
-                    logger.exception("Unexpected error in SQLite fetch operation")
+                    logger.error("Unexpected error in SQLite fetch operation")
                     raise DatabaseError(f"Unexpected SQLite error: {e}") from e
                 else:
                     if row:
@@ -192,7 +198,7 @@ class SQLiteConnection(DatabaseConnection):
                     )
                 return None
             except sqlite3.Error as e:
-                logger.exception("SQLite query fetch failed")
+                logger.error("SQLite query fetch failed", error_type=type(e).__name__)
                 raise QueryError(
                     f"Query fetch failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -203,7 +209,7 @@ class SQLiteConnection(DatabaseConnection):
                 DatabaseConnectionError,
                 DatabaseTimeoutError,
             ) as e:
-                logger.exception("Unexpected error in SQLite fetch operation")
+                logger.error("Unexpected error in SQLite fetch operation")
                 raise DatabaseError(f"Unexpected SQLite error: {e}") from e
 
     async def fetch_all(
@@ -225,7 +231,9 @@ class SQLiteConnection(DatabaseConnection):
                         cursor = await self._conn.execute(query)
                     rows = await cursor.fetchall()
                 except sqlite3.Error as e:
-                    logger.exception("SQLite query fetch all failed")
+                    logger.error(
+                        "SQLite query fetch all failed", error_type=type(e).__name__
+                    )
                     raise QueryError(
                         f"Query fetch all failed: {e}",
                         details={"query": query, "error": str(e)},
@@ -236,7 +244,7 @@ class SQLiteConnection(DatabaseConnection):
                     DatabaseConnectionError,
                     DatabaseTimeoutError,
                 ) as e:
-                    logger.exception("Unexpected error in SQLite fetch all operation")
+                    logger.error("Unexpected error in SQLite fetch all operation")
                     raise DatabaseError(f"Unexpected SQLite error: {e}") from e
                 else:
                     if cursor.description:
@@ -255,7 +263,9 @@ class SQLiteConnection(DatabaseConnection):
                     return [dict(zip(columns, row, strict=True)) for row in rows]
                 return []
             except sqlite3.Error as e:
-                logger.exception("SQLite query fetch all failed")
+                logger.error(
+                    "SQLite query fetch all failed", error_type=type(e).__name__
+                )
                 raise QueryError(
                     f"Query fetch all failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -266,7 +276,7 @@ class SQLiteConnection(DatabaseConnection):
                 DatabaseConnectionError,
                 DatabaseTimeoutError,
             ) as e:
-                logger.exception("Unexpected error in SQLite fetch all operation")
+                logger.error("Unexpected error in SQLite fetch all operation")
                 raise DatabaseError(f"Unexpected SQLite error: {e}") from e
 
     async def close(self) -> None:
@@ -283,7 +293,7 @@ class SQLiteConnection(DatabaseConnection):
             ConnectionError,
             RuntimeError,
         ):  # pragma: no cover - best-effort close
-            logger.exception("Failed to close SQLite connection")
+            logger.error("Failed to close SQLite connection")
 
     @asynccontextmanager
     async def transaction(self) -> AsyncGenerator[SQLiteConnection, None]:

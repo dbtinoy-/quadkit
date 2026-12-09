@@ -305,3 +305,36 @@ class TestDumpsStrAndLoadsStr:
         serialized = json.dumps_str(original)
         deserialized = json.loads_str(serialized)
         assert deserialized == original
+
+
+class TestDumpsIndentContract:
+    """``indent`` is honoured, and both backends agree byte for byte.
+
+    Before this existed, ``dumps(..., indent=2)`` returned compact JSON on the
+    orjson backend while the stdlib fallback indented it. The same call then
+    produced different bytes depending on which backend was installed, so a
+    caller in a dev tool got a reviewable manifest in one environment and a
+    single collapsed line in another.
+    """
+
+    def test_indent_two_produces_multiple_lines(self) -> None:
+        result = json.dumps({"a": 1, "b": {"c": 2}}, indent=2)
+        assert result.count(b"\n") > 1
+        assert b'\n  "a": 1' in result
+
+    def test_compact_output_is_unchanged(self) -> None:
+        assert json.dumps({"a": 1, "b": 2}) == b'{"a":1,"b":2}'
+
+    def test_none_and_false_mean_compact(self) -> None:
+        assert json.dumps({"a": 1}, indent=None) == b'{"a":1}'
+        assert json.dumps({"a": 1}, indent=False) == b'{"a":1}'
+
+    @pytest.mark.parametrize("width", [3, 4, 8, -1, "2", 2.5])
+    def test_unsupported_widths_are_rejected(self, width: object) -> None:
+        # Rejected rather than ignored: orjson cannot emit them, so accepting
+        # them would silently diverge from the stdlib backend.
+        with pytest.raises(ValueError, match="not supported"):
+            json.dumps({"a": 1}, indent=width)
+
+    def test_indent_does_not_leak_into_compact_callers(self) -> None:
+        assert json.dumps({"a": 1}, indent=2) != json.dumps({"a": 1})

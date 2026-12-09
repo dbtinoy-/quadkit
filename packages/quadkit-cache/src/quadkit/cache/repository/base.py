@@ -224,7 +224,7 @@ class EntityRepository(CacheRepository[T, K]):
             True if successful
         """
         entity_key = self._make_entity_key(entity)
-        return await self.set(entity_key, entity, ttl)  # type: ignore[arg-type]
+        return await self.set(cast("Any", entity_key), entity, ttl)
 
     async def delete_by_id(self, entity_id: K) -> bool:
         """Delete entity by ID."""
@@ -291,8 +291,8 @@ class EntityRepository(CacheRepository[T, K]):
         repository_id = id(repository)
         if repository_id in self._observed_repository_ids:
             return
-        repository.register_post_save_hook(self.invalidate_by_entity)  # type: ignore[attr-defined]
-        repository.register_post_delete_hook(self.invalidate)  # type: ignore[attr-defined]
+        cast("Any", repository).register_post_save_hook(self.invalidate_by_entity)
+        cast("Any", repository).register_post_delete_hook(self.invalidate)
         self._observed_repository_ids.add(repository_id)
 
     async def get_multiple(self, entity_ids: list[K]) -> dict[K, T]:
@@ -333,7 +333,7 @@ class EntityRepository(CacheRepository[T, K]):
         items = {}
         for entity in entities:
             entity_key = self._make_entity_key(entity)
-            cache_key = self._make_key(entity_key)  # type: ignore[arg-type]
+            cache_key = self._make_key(cast("Any", entity_key))
             items[cache_key] = entity
 
         effective_ttl = ttl or self.default_ttl

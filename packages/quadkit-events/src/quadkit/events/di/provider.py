@@ -221,7 +221,7 @@ class EventsProvider(Provider):
             query_bus=buses.query_bus,
             event_bus=buses.event_bus,
         )
-        await handlers.setup(container)  # type: ignore[arg-type]
+        await handlers.setup(cast("Any", container))
 
         self._managers = ManagerSubProvider(
             config=cfg,
@@ -268,7 +268,9 @@ class EventsProvider(Provider):
             if hasattr(contributor, "on_admin_boot"):
                 await contributor.on_admin_boot(container)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("events_admin_contributor_boot_failed", error=str(exc))
+            logger.warning(
+                "events_admin_contributor_boot_failed", error_type=type(exc).__name__
+            )
 
     async def _wire_adapters(self, container: ContainerResolverProtocol) -> None:
         """Connect registered adapters to the EventBusProtocol when configured."""

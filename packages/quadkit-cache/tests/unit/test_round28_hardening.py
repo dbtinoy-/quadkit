@@ -41,7 +41,8 @@ class TestRedisBackendResultContract:
         result = await backend.get("k")  # must not raise
 
         assert result.is_err()
-        assert "backend exploded" in str(result.unwrap_err())
+        assert "_DriverError" in str(result.unwrap_err())
+        assert "backend exploded" not in str(result.unwrap_err())
 
     @pytest.mark.asyncio
     async def test_set_driver_error_returns_err(self) -> None:
@@ -50,7 +51,8 @@ class TestRedisBackendResultContract:
         result = await backend.set("k", "v")  # must not raise
 
         assert result.is_err()
-        assert "backend exploded" in str(result.unwrap_err())
+        assert "_DriverError" in str(result.unwrap_err())
+        assert "backend exploded" not in str(result.unwrap_err())
 
     @pytest.mark.asyncio
     async def test_delete_driver_error_returns_err(self) -> None:

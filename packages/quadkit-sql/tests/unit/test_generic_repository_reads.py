@@ -32,7 +32,6 @@ class SampleEntityRegular:
         self.value = value
 
 
-
 class TestGenericRepository:
     """Test GenericRepository functionality"""
 
@@ -76,7 +75,6 @@ class TestGenericRepository:
             key_field="key",
         )
 
-
     @pytest.mark.asyncio
     async def test_find_by_id_success(self, pydantic_repository, mock_provider):
         """Test finding entity by ID successfully"""
@@ -93,7 +91,8 @@ class TestGenericRepository:
         assert result.value == 42
 
         mock_provider.execute_query.assert_called_once_with(
-            'SELECT * FROM "test_entities" WHERE "id" = ?', [1],
+            'SELECT * FROM "test_entities" WHERE "id" = ?',
+            [1],
         )
 
     @pytest.mark.asyncio
@@ -175,7 +174,8 @@ class TestGenericRepository:
         assert results[1].name == "test"
 
         mock_provider.execute_query.assert_called_once_with(
-            'SELECT * FROM "test_entities" WHERE "name" = ?', ["test"],
+            'SELECT * FROM "test_entities" WHERE "name" = ?',
+            ["test"],
         )
 
     @pytest.mark.asyncio
@@ -190,7 +190,8 @@ class TestGenericRepository:
 
         assert len(results) == 1
         mock_provider.execute_query.assert_called_once_with(
-            'SELECT * FROM "test_entities" WHERE 1=1', None,
+            'SELECT * FROM "test_entities" WHERE 1=1',
+            None,
         )
 
     @pytest.mark.asyncio
@@ -199,7 +200,8 @@ class TestGenericRepository:
         mock_provider.execute_query.side_effect = DatabaseError("database error")
 
         with pytest.raises(
-            RepositoryError, match="Failed to find entities with criteria",
+            RepositoryError,
+            match="Failed to find entities with criteria",
         ):
             await pydantic_repository.find_many(name="test")
 
@@ -222,7 +224,8 @@ class TestGenericRepository:
         assert results[1].id == 2
 
         mock_provider.execute_query.assert_called_once_with(
-            'SELECT * FROM "test_entities" WHERE 1=1', None,
+            'SELECT * FROM "test_entities" WHERE 1=1',
+            None,
         )
 
     @pytest.mark.asyncio
@@ -237,7 +240,8 @@ class TestGenericRepository:
 
         assert len(results) == 1
         mock_provider.execute_query.assert_called_once_with(
-            'SELECT * FROM "test_entities" WHERE 1=1 LIMIT ?', [1],
+            'SELECT * FROM "test_entities" WHERE 1=1 LIMIT ?',
+            [1],
         )
 
     @pytest.mark.asyncio
@@ -252,12 +256,15 @@ class TestGenericRepository:
 
         assert len(results) == 1
         mock_provider.execute_query.assert_called_once_with(
-            'SELECT * FROM "test_entities" WHERE 1=1 OFFSET ?', [1],
+            'SELECT * FROM "test_entities" WHERE 1=1 OFFSET ?',
+            [1],
         )
 
     @pytest.mark.asyncio
     async def test_find_all_with_limit_and_offset(
-        self, pydantic_repository, mock_provider,
+        self,
+        pydantic_repository,
+        mock_provider,
     ):
         """Test finding all entities with both limit and offset"""
         query_result = Mock()
@@ -269,7 +276,8 @@ class TestGenericRepository:
 
         assert len(results) == 1
         mock_provider.execute_query.assert_called_once_with(
-            'SELECT * FROM "test_entities" WHERE 1=1 LIMIT ? OFFSET ?', [1, 1],
+            'SELECT * FROM "test_entities" WHERE 1=1 LIMIT ? OFFSET ?',
+            [1, 1],
         )
 
     @pytest.mark.asyncio
@@ -280,9 +288,8 @@ class TestGenericRepository:
         query_result.rows = []
         mock_provider.execute_query.return_value = query_result
 
-        results = await pydantic_repository.find_many(name="test")
-
-        assert results == []
+        with pytest.raises(RepositoryError, match="Failed to find entities"):
+            await pydantic_repository.find_many(name="test")
 
     @pytest.mark.asyncio
     async def test_find_all_query_failure(self, pydantic_repository, mock_provider):
@@ -292,9 +299,8 @@ class TestGenericRepository:
         query_result.rows = []
         mock_provider.execute_query.return_value = query_result
 
-        results = await pydantic_repository.find_many()
-
-        assert results == []
+        with pytest.raises(RepositoryError, match="Failed to find entities"):
+            await pydantic_repository.find_many()
 
     @pytest.mark.asyncio
     async def test_find_all_exception(self, pydantic_repository, mock_provider):

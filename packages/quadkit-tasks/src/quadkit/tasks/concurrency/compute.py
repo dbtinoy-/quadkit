@@ -20,7 +20,7 @@ logger = get_logger(__name__)
 # Optional import for system monitoring
 
 try:
-    import psutil  # type: ignore[import-untyped]
+    import psutil  # type: ignore[import-untyped]  # optional untyped dependency
 
     HAS_PSUTIL = True
 except ImportError:

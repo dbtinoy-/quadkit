@@ -85,7 +85,9 @@ class PostgresConnection(DatabaseConnection):
                         result = await self._conn.execute(query)
                     return result
                 except PostgresError as e:
-                    logger.exception("Postgres query execution failed")
+                    logger.error(
+                        "Postgres query execution failed", error_type=type(e).__name__
+                    )
                     raise QueryError(
                         f"Query execution failed: {e}",
                         details={"query": query, "error": str(e)},
@@ -97,7 +99,7 @@ class PostgresConnection(DatabaseConnection):
                     DatabaseTimeoutError,
                     Exception,
                 ) as e:
-                    logger.exception("Postgres query execution failed (unexpected)")
+                    logger.error("Postgres query execution failed (unexpected)")
                     raise DatabaseConnectionError(
                         f"Connection error during execute: {e}",
                         details={"query": query, "error": str(e)},
@@ -110,7 +112,9 @@ class PostgresConnection(DatabaseConnection):
                     result = await self._conn.execute(query)
                 return result
             except PostgresError as e:
-                logger.exception("Postgres query execution failed")
+                logger.error(
+                    "Postgres query execution failed", error_type=type(e).__name__
+                )
                 raise QueryError(
                     f"Query execution failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -122,7 +126,7 @@ class PostgresConnection(DatabaseConnection):
                 DatabaseTimeoutError,
                 Exception,
             ) as e:
-                logger.exception("Postgres query execution failed (unexpected)")
+                logger.error("Postgres query execution failed (unexpected)")
                 raise DatabaseConnectionError(
                     f"Connection error during execute: {e}",
                     details={"query": query, "error": str(e)},
@@ -139,7 +143,7 @@ class PostgresConnection(DatabaseConnection):
                 for params in params_list:
                     await self._conn.execute(query, *params)
         except PostgresError as e:
-            logger.exception("Postgres batch execution failed")
+            logger.error("Postgres batch execution failed", error_type=type(e).__name__)
             raise QueryError(
                 f"Batch execution failed: {e}",
                 details={"query": query, "error": str(e)},
@@ -151,7 +155,7 @@ class PostgresConnection(DatabaseConnection):
             DatabaseTimeoutError,
             Exception,
         ) as e:
-            logger.exception("Unexpected error in Postgres batch operation")
+            logger.error("Unexpected error in Postgres batch operation")
             raise QueryError(
                 f"Batch execution failed: {e}",
                 details={"query": query, "error": str(e)},
@@ -180,7 +184,9 @@ class PostgresConnection(DatabaseConnection):
                         return dict(row)
                     return None
                 except PostgresError as e:
-                    logger.exception("Postgres query fetch failed")
+                    logger.error(
+                        "Postgres query fetch failed", error_type=type(e).__name__
+                    )
                     raise QueryError(
                         f"Query fetch failed: {e}",
                     ) from e
@@ -191,7 +197,7 @@ class PostgresConnection(DatabaseConnection):
                     DatabaseTimeoutError,
                     Exception,
                 ) as e:
-                    logger.exception("Postgres query fetch failed (unexpected)")
+                    logger.error("Postgres query fetch failed (unexpected)")
                     raise QueryError(f"Unexpected Postgres error: {e}") from e
         else:
             try:
@@ -205,7 +211,7 @@ class PostgresConnection(DatabaseConnection):
                     return dict(row)
                 return None
             except PostgresError as e:
-                logger.exception("Postgres query fetch failed")
+                logger.error("Postgres query fetch failed", error_type=type(e).__name__)
                 raise QueryError(
                     f"Query fetch failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -217,7 +223,7 @@ class PostgresConnection(DatabaseConnection):
                 DatabaseTimeoutError,
                 Exception,
             ) as e:
-                logger.exception("Postgres query fetch failed (unexpected)")
+                logger.error("Postgres query fetch failed (unexpected)")
                 raise QueryError(f"Unexpected Postgres error: {e}") from e
 
     async def fetch_all(
@@ -241,7 +247,9 @@ class PostgresConnection(DatabaseConnection):
                     # Convert Records to dicts
                     return list(map(dict, rows))
                 except PostgresError as e:
-                    logger.exception("Postgres query fetch all failed")
+                    logger.error(
+                        "Postgres query fetch all failed", error_type=type(e).__name__
+                    )
                     raise QueryError(
                         f"Query fetch all failed: {e}",
                     ) from e
@@ -252,7 +260,7 @@ class PostgresConnection(DatabaseConnection):
                     DatabaseTimeoutError,
                     Exception,
                 ) as e:
-                    logger.exception("Unexpected error in Postgres fetch all operation")
+                    logger.error("Unexpected error in Postgres fetch all operation")
                     raise QueryError(
                         f"Query fetch all failed: {e}",
                         details={"query": query, "error": str(e)},
@@ -267,7 +275,9 @@ class PostgresConnection(DatabaseConnection):
                 # Convert Records to dicts
                 return list(map(dict, rows))
             except PostgresError as e:
-                logger.exception("Postgres query fetch all failed")
+                logger.error(
+                    "Postgres query fetch all failed", error_type=type(e).__name__
+                )
                 raise QueryError(
                     f"Query fetch all failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -279,7 +289,7 @@ class PostgresConnection(DatabaseConnection):
                 DatabaseTimeoutError,
                 Exception,
             ) as e:
-                logger.exception("Unexpected error in Postgres fetch all operation")
+                logger.error("Unexpected error in Postgres fetch all operation")
                 raise QueryError(
                     f"Query fetch all failed: {e}",
                     details={"query": query, "error": str(e)},
@@ -299,7 +309,7 @@ class PostgresConnection(DatabaseConnection):
             ConnectionError,
             RuntimeError,
         ):  # pragma: no cover - best-effort close
-            logger.exception("Failed to close Postgres connection")
+            logger.error("Failed to close Postgres connection")
 
     @asynccontextmanager
     async def transaction(self) -> AsyncGenerator[PostgresConnection, None]:

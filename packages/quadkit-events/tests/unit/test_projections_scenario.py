@@ -276,12 +276,12 @@ async def test_pause_error_and_reset_lifecycle() -> None:
     position = shipped.sequence_number or 0
     # reset positions first so the event is not idempotently skipped
     await manager.reset_all()
-    with pytest.raises(ProjectionBuildError, match="exploded"):
+    with pytest.raises(ProjectionBuildError, match="Projection processing failed"):
         await manager.process(shipped, position)
     status = manager.get_status("exploding")
     assert status is not None
     assert status["status"] == ProjectionStatus.ERROR.value
-    assert "exploded" in (status["error"] or "")
+    assert status["error"] == "Projection failed (RuntimeError)"
     # the errored projection no longer processes events
     assert "exploding" not in await manager.process(shipped, position)
 

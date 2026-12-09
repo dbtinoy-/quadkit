@@ -30,7 +30,7 @@ class IdempotencyStoreError(IdempotencyError):
 
 
 class IdempotencyConflictError(IdempotencyError):
-    """Raised when an idempotency key is already claimed (PENDING)."""
+    """Raised for an unresolved claim or a request that differs from its record."""
 
     _code: str = "QK_ERR_IDEM_004"
 

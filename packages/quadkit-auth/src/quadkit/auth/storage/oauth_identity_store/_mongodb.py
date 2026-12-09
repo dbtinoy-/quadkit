@@ -33,12 +33,19 @@ class MongoDBOAuthIdentityStore(OAuthIdentityStore):
         self.collection_name = collection_name
         self._initialized = False
 
+    def _collection(self, name: str | None = None) -> Any:
+        """Return a Mongo collection handle from the db provider."""
+        db = getattr(self.db_provider, "db", None)
+        if db is None:
+            raise RuntimeError("Database provider does not expose a Mongo db handle")
+        return db[name or self.collection_name]
+
     async def _ensure_collection(self) -> None:
         """Ensure collection exists with indexes"""
         if self._initialized:
             return
 
-        collection = self.db_provider.db[self.collection_name]  # type: ignore[attr-defined]
+        collection = self._collection()
 
         # Create indexes
         await collection.create_index([("user_id", 1)])
@@ -87,7 +94,7 @@ class MongoDBOAuthIdentityStore(OAuthIdentityStore):
         )
 
         doc = await self._doc_from_identity(identity)
-        collection = self.db_provider.db[self.collection_name]  # type: ignore[attr-defined]
+        collection = self._collection()
         await collection.insert_one(doc)
 
         logger.info("Created OAuth identity: user=%s, provider=%s", user_id, provider)
@@ -101,7 +108,7 @@ class MongoDBOAuthIdentityStore(OAuthIdentityStore):
         """Get OAuth identity by provider and provider user ID"""
         await self._ensure_collection()
 
-        collection = self.db_provider.db[self.collection_name]  # type: ignore[attr-defined]
+        collection = self._collection()
         doc = await collection.find_one(
             {"provider": provider, "provider_user_id": provider_user_id},
         )
@@ -115,7 +122,7 @@ class MongoDBOAuthIdentityStore(OAuthIdentityStore):
         """Get all OAuth identities for a user"""
         await self._ensure_collection()
 
-        collection = self.db_provider.db[self.collection_name]  # type: ignore[attr-defined]
+        collection = self._collection()
         cursor = collection.find({"user_id": user_id})
 
         identities = []
@@ -133,7 +140,7 @@ class MongoDBOAuthIdentityStore(OAuthIdentityStore):
         """Delete OAuth identity"""
         await self._ensure_collection()
 
-        collection = self.db_provider.db[self.collection_name]  # type: ignore[attr-defined]
+        collection = self._collection()
         result = await collection.delete_one(
             {"provider": provider, "provider_user_id": provider_user_id},
         )
@@ -152,7 +159,7 @@ class MongoDBOAuthIdentityStore(OAuthIdentityStore):
         """Delete all OAuth identities for a user"""
         await self._ensure_collection()
 
-        collection = self.db_provider.db[self.collection_name]  # type: ignore[attr-defined]
+        collection = self._collection()
         result = await collection.delete_many({"user_id": user_id})
 
         deleted_count = int(result.deleted_count)
@@ -173,7 +180,7 @@ class MongoDBOAuthIdentityStore(OAuthIdentityStore):
         """Get local user_id by OAuth provider and external user ID."""
         await self._ensure_collection()
 
-        collection = self.db_provider.db[self.collection_name]  # type: ignore[attr-defined]
+        collection = self._collection()
         doc = await collection.find_one(
             {"provider": provider, "provider_user_id": provider_user_id},
             {"user_id": 1},
@@ -205,10 +212,10 @@ class MongoDBOAuthIdentityStore(OAuthIdentityStore):
         if is_uuid:
             # It's a UUID - check if user exists in users collection
             await self._ensure_collection()
-            self.db_provider.db[self.collection_name]  # type: ignore[attr-defined]
+            self._collection()
 
             # We need to check the users collection - assume it's named "users"
-            users_collection = self.db_provider.db["users"]  # type: ignore[attr-defined]
+            users_collection = self._collection("users")
             user_doc = await users_collection.find_one(
                 {"_id": user_id_or_oauth_id},
                 {"_id": 1},

@@ -30,7 +30,8 @@ class TestPostgresRepositoryCompliance:
         await postgres_provider.execute_query("DROP TABLE IF EXISTS entities")
         await postgres_provider.execute_query(
             "CREATE TABLE entities ("
-            "id TEXT PRIMARY KEY, name TEXT, created_at TEXT, updated_at TEXT)",
+            "id TEXT PRIMARY KEY, name TEXT, "
+            "created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ)",
         )
 
     def _repository(self, postgres_provider: Provider) -> GenericRepository[Entity, str]:

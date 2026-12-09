@@ -42,6 +42,16 @@ class InboxProvider(Provider):
 
     name = "inbox"
     priority = ProviderPriority.INFRASTRUCTURE
+    #: The database-backed store creates its tables during boot
+    #: (``prepare``), and the SQLite backend establishes its connection
+    #: (the WAL switch) during its own boot. Without this edge both ran in
+    #: the same parallel wave and raced on the file's first touch:
+    #: intermittently ``database is locked`` — which also stranded the
+    #: half-open connection and hung interpreter shutdown. Order after
+    #: ``database`` when a database module is registered; with the memory
+    #: backend (no database module) the optional edge simply does not
+    #: apply.
+    optional_dependencies: tuple[str, ...] = ("database",)
 
     def __init__(self, config: InboxConfig | None = None) -> None:
         super().__init__()
@@ -102,6 +112,12 @@ class InboxProvider(Provider):
 
         self._store = await container.resolve(InboxStoreProtocol)
         await container.resolve(InboxService)
+        # Create the store's tables now, not on the first write. The health
+        # probe reads them, so a store that only creates them lazily reports a
+        # fresh deployment as unhealthy — `/health/ready` answered 503 for a
+        # process that was serving fine, naming a table nothing had needed yet.
+        if self._store is not None:
+            await self._store.prepare()
         logger.info("inbox_booted", backend=self._config.store_backend)
 
     async def shutdown(self) -> None:

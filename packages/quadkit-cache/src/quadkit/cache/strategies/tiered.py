@@ -109,19 +109,19 @@ class TieredCache(Generic[T]):
         """
         logger.debug("TieredCache.shutdown(): closing L1 backend '%s'", self.l1_backend)
         try:
-            l1 = self.cache_service.get_backend(self.l1_backend)  # type: ignore[attr-defined]
+            l1 = cast("Any", self.cache_service).get_backend(self.l1_backend)
             if hasattr(l1, "close"):
                 await l1.close()
         except Exception:  # noqa: BLE001 — every tier must be closed, even if one fails
-            logger.warning("TieredCache.shutdown(): L1 close failed", exc_info=True)
+            logger.warning("TieredCache.shutdown(): L1 close failed")
 
         logger.debug("TieredCache.shutdown(): closing L2 backend '%s'", self.l2_backend)
         try:
-            l2 = self.cache_service.get_backend(self.l2_backend)  # type: ignore[attr-defined]
+            l2 = cast("Any", self.cache_service).get_backend(self.l2_backend)
             if hasattr(l2, "close"):
                 await l2.close()
         except Exception:  # noqa: BLE001 — every tier must be closed, even if one fails
-            logger.warning("TieredCache.shutdown(): L2 close failed", exc_info=True)
+            logger.warning("TieredCache.shutdown(): L2 close failed")
 
     async def get_or_set(
         self,

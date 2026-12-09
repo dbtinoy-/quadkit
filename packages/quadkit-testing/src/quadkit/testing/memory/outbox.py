@@ -286,12 +286,16 @@ class OutboxRelay:
             try:
                 await self._publish_entry(entry)
                 published += 1
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
                 failed += 1
                 await self.outbox.mark_failed(entry.entry_id, str(exc))
                 if self.on_publish_error:
                     await self.on_publish_error(entry, exc)
-                logger.exception("outbox_publish_failed", entry_id=entry.entry_id)
+                logger.error(
+                    "outbox_publish_failed",
+                    entry_id=entry.entry_id,
+                    error_type=type(exc).__name__,
+                )
 
         logger.debug("outbox_batch_processed", published=published, failed=failed)
         return published, failed
@@ -342,8 +346,8 @@ class OutboxRelay:
                     await asyncio.sleep(poll_interval * 5)
                     consecutive_errors = 0
 
-            except Exception as e:
-                logger.exception("outbox_relay_error", error=str(e))
+            except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
+                logger.error("outbox_relay_error", error_type=type(e).__name__)
                 consecutive_errors += 1
                 await asyncio.sleep(poll_interval * min(consecutive_errors, 10))
 

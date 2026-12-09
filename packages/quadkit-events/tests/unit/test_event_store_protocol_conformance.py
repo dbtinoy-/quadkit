@@ -23,7 +23,9 @@ from quadkit.events.stores.memory import InMemoryEventStore
 from quadkit.events.stores.mongodb.event_store import MongoDBEventStore
 from quadkit.events.stores.outbox import OutboxEventStore
 from quadkit.events.stores.postgres.event_store import PostgresEventStore
+from quadkit.events.stores.postgres.published_store import PostgresPublishedEventStore
 from quadkit.events.stores.redis import RedisEventStore
+from quadkit.events.stores.redis_atomic import AtomicRedisEventStore
 from quadkit.events.stores.sqlite.event_store import SqliteEventStore
 from quadkit.events.stores.streaming import StreamingEventStore
 
@@ -33,7 +35,9 @@ STORES: tuple[tuple[str, type[Any]], ...] = (
     ("MongoDBEventStore", MongoDBEventStore),
     ("OutboxEventStore", OutboxEventStore),
     ("PostgresEventStore", PostgresEventStore),
+    ("PostgresPublishedEventStore", PostgresPublishedEventStore),
     ("RedisEventStore", RedisEventStore),
+    ("AtomicRedisEventStore", AtomicRedisEventStore),
     ("SqliteEventStore", SqliteEventStore),
     ("StreamingEventStore", StreamingEventStore),
 )

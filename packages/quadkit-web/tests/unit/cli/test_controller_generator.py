@@ -517,9 +517,15 @@ def test_write_schema_uses_the_same_dto_as_payload_validation(
     assert body["content"]["application/json"]["schema"] == {
         "$ref": f"#/components/schemas/{expected.__name__}"
     }
-    assert (
-        spec["components"]["schemas"][expected.__name__] == expected.model_json_schema()
+    from quadkit.web.docs.openapi_nullable import (
+        convert_pydantic_null_branches,
+        convert_pydantic_scalar_literal_consts,
     )
+
+    expected_schema = convert_pydantic_scalar_literal_consts(
+        convert_pydantic_null_branches(expected.model_json_schema())
+    )
+    assert spec["components"]["schemas"][expected.__name__] == expected_schema
 
 
 def test_list_declares_native_query_binding_and_default(

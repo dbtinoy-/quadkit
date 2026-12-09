@@ -431,15 +431,15 @@ class _FakeResourceHandler:
         self.fail = fail
 
     async def list_resources(self) -> dict[str, Any]:
-        return {"resources": []}
+        return Ok({"resources": []})
 
     async def list_templates(self) -> dict[str, Any]:
-        return {"templates": []}
+        return Ok({"templates": []})
 
     async def read_resource(self, uri: str) -> dict[str, Any]:
         if self.fail:
-            raise ValueError("read exploded")
-        return {"uri": uri, "content": []}
+            return Err(ValueError("read exploded"))
+        return Ok({"uri": uri, "content": []})
 
 
 @pytest.mark.asyncio
@@ -467,11 +467,11 @@ async def test_observable_tool_handler_success_and_error() -> None:
 async def test_observable_resource_handler_scheme_and_errors() -> None:
     metrics = _FakeMetrics()
     wrapper = ObservableResourceHandler(_FakeResourceHandler(), metrics)
-    assert await wrapper.list_resources() == {"resources": []}
-    assert await wrapper.list_templates() == {"templates": []}
+    assert (await wrapper.list_resources()).unwrap() == {"resources": []}
+    assert (await wrapper.list_templates()).unwrap() == {"templates": []}
 
     got = await wrapper.read_resource("file://etc/hosts")
-    assert got["uri"] == "file://etc/hosts"
+    assert got.unwrap()["uri"] == "file://etc/hosts"
     reads = metrics._collector.counters["mcp_resource_reads_total"].increments
     assert reads == [{"scheme": "file", "status": "success"}]
 
@@ -482,10 +482,10 @@ async def test_observable_resource_handler_scheme_and_errors() -> None:
         "status": "success",
     }
 
-    # errors are counted AND re-raised
+    # errors are counted and returned as Err
     failing = ObservableResourceHandler(_FakeResourceHandler(fail=True), metrics)
-    with pytest.raises(ValueError, match="read exploded"):
-        await failing.read_resource("mem://x")
+    err_result = await failing.read_resource("mem://x")
+    assert err_result.is_err()
     reads = metrics._collector.counters["mcp_resource_reads_total"].increments
     assert reads[-1] == {"scheme": "mem", "status": "error"}
     errors = metrics._collector.counters["mcp_errors_total"].increments

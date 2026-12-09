@@ -1,5 +1,6 @@
 {
   "measured_version": "0.0.3",
+  "stale_accepted": "measured at 0.0.3 and never refreshed since; the numbers are 2-4x faster than any machine this repository is checked on, so refreshing it from a developer or CI sandbox would record a slower machine as the budget. Re-measure on the release runner with --require-installed --require-cli before the next release, then delete this key.",
   "app_boot_ms": 9.7,
   "first_request_ms": 11.8,
   "request_p50_ms": 1.74,

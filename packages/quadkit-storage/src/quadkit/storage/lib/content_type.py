@@ -45,13 +45,86 @@ def get_content_type_from_data(data: bytes) -> str:
     try:
         import magic
 
-        return magic.from_buffer(data, mime=True)
-    except ImportError:
+        return str(magic.from_buffer(data, mime=True))
+    except (ImportError, NameError, OSError) as exc:
+        # Three distinct ways this degrades, all of which must land here:
+        #   * ImportError  -- python-magic is not installed at all;
+        #   * OSError      -- the package is installed but libmagic.so is not;
+        #   * NameError    -- python-magic imported but libmagic failed to load,
+        #                     so ``Magic.__init__`` references an undefined
+        #                     ``MAGIC_NONE`` and raises NameError.
+        # Only ImportError was caught, so the third case crashed with a
+        # NameError from inside a third-party module -- which then surfaced as
+        # a generic "Upload failed" on every upload. The function's whole point
+        # is to degrade, so it degrades.
         warnings.warn(
-            "python-magic is not installed; falling back to "
-            "'application/octet-stream' for byte-level MIME detection.  "
-            "Install it with: pip install python-magic",
+            "Byte-level MIME detection is unavailable "
+            f"({type(exc).__name__}: {exc}); falling back to "
+            "'application/octet-stream'. Install python-magic and libmagic "
+            "for accurate detection.",
             ImportWarning,
             stacklevel=2,
         )
         return "application/octet-stream"
+
+
+def content_type_matches(sniffed: str, declared: str) -> bool:
+    """Return ``True`` when a sniffed MIME type is consistent with a declared one.
+
+    Browsers and clients routinely mislabel uploads, and a mismatch between
+    what a caller *says* a file is and what its bytes *are* is the mechanism
+    behind content-type confusion: a ``text/html`` payload declared as
+    ``image/png`` gets stored, served back with an image content type, and
+    interpreted as HTML by a browser that sniffs.
+
+    The comparison ignores parameters (``text/plain; charset=utf-8``) and
+    treats the two wildcards the storage config already understands:
+
+    * ``*/*`` matches anything, on either side.
+    * ``image/*`` matches ``image/png``, on either side.
+
+    It is deliberately *not* strict about the top-level type being
+    interchangeable: ``image/png`` and ``application/octet-stream`` are treated
+    as compatible only when one side is a wildcard, because
+    ``application/octet-stream`` is what the sniffer returns when it cannot
+    identify the bytes at all -- refusing that would reject legitimate uploads
+    of formats libmagic does not know.
+
+    Args:
+        sniffed: MIME type detected from the bytes.
+        declared: MIME type the caller supplied or that was guessed from the
+            filename.
+
+    Returns:
+        ``True`` when the two are consistent.
+    """
+    left = sniffed.split(";", 1)[0].strip().lower()
+    right = declared.split(";", 1)[0].strip().lower()
+    if not left or not right:
+        return False
+    if left == right or left in {"*/*", right} or right == "*/*":
+        return True
+    # ``application/octet-stream`` means "unidentified", not "different".
+    if left == "application/octet-stream" or right == "application/octet-stream":
+        return True
+    left_type, _, _ = left.partition("/")
+    right_type, _, _ = right.partition("/")
+    return left_type == right_type
+
+
+def matches_any(mime: str, allowed: list[str] | tuple[str, ...]) -> bool:
+    """Return ``True`` when *mime* is permitted by the *allowed* list.
+
+    An empty ``allowed`` list permits nothing -- the storage config documents
+    ``[]`` as "blocks ALL uploads", and a permissive reading of "no rules means
+    no restrictions" would silently invert a deliberately closed default.
+
+    Args:
+        mime: MIME type to test.
+        allowed: Permitted MIME types; entries may be exact, ``type/*`` or
+            ``*/*``.
+
+    Returns:
+        ``True`` when the type is allowed.
+    """
+    return any(content_type_matches(mime, entry) for entry in allowed)

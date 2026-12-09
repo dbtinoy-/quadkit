@@ -27,7 +27,6 @@ Example:
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -40,23 +39,18 @@ from quadkit.contracts.data.identifiers import Table
 from quadkit.logging import get_logger
 from quadkit.primitives import clock as ambient_clock
 from quadkit.sql.exceptions import DatabaseError, QueryError
-from quadkit.sql.migrations.engine import MigrationEngine
-from quadkit.sql.migrations.introspector import SchemaIntrospector
-from quadkit.sql.migrations.orchestrator import MigrationOrchestrator
-from quadkit.sql.migrations.types import MigrationInfo, MigrationStatus
 
 logger = get_logger(__name__)
 
-Config: Any = None
 ScriptDirectory: Any = None
 MigrationContext: Any = None
-ALEMBIC_AVAILABLE = False
 try:
-    from alembic.config import Config
+    import alembic.config  # noqa: F401
 
     ALEMBIC_AVAILABLE = True
 except ImportError:  # pragma: no cover - availability checked at runtime
     ALEMBIC_AVAILABLE = False
+
 
 class SimpleMigrationManager(MigrationManagerProtocol):
     """Simple migration manager for community edition.
@@ -126,8 +120,9 @@ class SimpleMigrationManager(MigrationManagerProtocol):
         }
 
         if not await self.provider.table_exists(self.migration_table):
+            migration_table = Table(self.migration_table)
             await self.provider.execute(
-                f"CREATE TABLE {self.migration_table} ({', '.join(f'{k} {v}' for k, v in columns.items())})",
+                f"CREATE TABLE {migration_table} ({', '.join(f'{k} {v}' for k, v in columns.items())})",
             )
 
     async def get_applied_migrations(self) -> list[MigrationRecord]:
@@ -177,7 +172,7 @@ class SimpleMigrationManager(MigrationManagerProtocol):
                 f"INSERT INTO {migration_table} (version, name, applied_at, success, error_message) VALUES (?, ?, ?, ?, ?)",
                 (version, name, applied_at, False, str(e)),
             )
-            logger.exception("Failed to apply migration %s", version)
+            logger.error("Failed to apply migration %s", version)
             return False
 
     async def rollback_migration(self, version: str) -> bool:

@@ -59,7 +59,7 @@ class NullErrorTracker:
 
     def capture_exception(self, exc: BaseException) -> None:
         """Log the exception locally instead of reporting it externally."""
-        logger.debug("error_tracking_noop", error=str(exc))
+        logger.debug("error_tracking_noop", error_type=type(exc).__name__)
 
     def flush(self, timeout: float = 2.0) -> None:
         """Nothing to flush."""

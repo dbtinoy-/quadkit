@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+import math
+from typing import TYPE_CHECKING, Any
 
 from quadkit.contracts.mailer.errors import MailerError
 from quadkit.contracts.mailer.types import EmailMessage, MessageDeliveryReceipt
-from quadkit.logging import get_logger
+from quadkit.logging import get_logger, safe_error_type
+from quadkit.notification.delivery._email_snapshot import snapshot_retry_email
+from quadkit.notification.delivery._validation import (
+    nonnegative_finite,
+    nonnegative_integer,
+    representable_future,
+)
 from quadkit.result import Err
 
 if TYPE_CHECKING:
@@ -16,6 +23,33 @@ if TYPE_CHECKING:
     from quadkit.contracts.notification.delivery import DeliveryStoreProtocol
 
 logger = get_logger(__name__)
+_MAX_INLINE_ATTEMPTS = 1024
+
+
+def _lease_for_policy(max_attempts: int, base_delay: float) -> float:
+    """Validate inline settings and compute the planned backoff in constant time."""
+    if (
+        not nonnegative_integer(max_attempts)
+        or not 1 <= max_attempts <= _MAX_INLINE_ATTEMPTS
+    ):
+        raise ValueError("max_attempts must be an integer from 1 to 1024")
+    if not nonnegative_finite(base_delay):
+        raise ValueError("base_delay must be a finite nonnegative number")
+    try:
+        total = math.ldexp(float(base_delay), max_attempts - 1) - float(base_delay)
+        lease = max(300.0, total + 30.0)
+        if not math.isfinite(lease) or not representable_future(lease):
+            raise ValueError("inline retry lease must fit a future timestamp")
+    except OverflowError:
+        raise ValueError("inline retry lease must fit a future timestamp") from None
+    return lease
+
+
+def _safe_log(level: str, event: str, **fields: Any) -> None:
+    try:
+        getattr(logger, level)(event, **fields)
+    except Exception:  # noqa: BLE001 — observability must not change delivery results
+        pass
 
 
 class RetryingMailer:
@@ -53,6 +87,7 @@ class RetryingMailer:
         max_attempts: int = 3,
         base_delay: float = 1.0,
     ) -> None:
+        _lease_for_policy(max_attempts, base_delay)
         self._inner = inner
         self._delivery_store = delivery_store
         self._max_attempts = max_attempts
@@ -74,23 +109,23 @@ class RetryingMailer:
             ``Err(MailerError)`` when all attempts are exhausted or the inner
             mailer returns a terminal delivery failure.
         """
-        # Persist the pending delivery so the later mark_delivered /
-        # mark_failed / record_attempt calls have a row to update.
-        delivery_id = await self._delivery_store.create_pending(message)
-        lease_seconds = max(
-            300.0,
-            sum(
-                self._base_delay * (2 ** (attempt - 1))
-                for attempt in range(1, self._max_attempts)
-            )
-            + 30.0,
+        # Snapshot and validate the policy before any store or transport call.
+        max_attempts = self._max_attempts
+        base_delay = self._base_delay
+        lease_seconds = _lease_for_policy(max_attempts, base_delay)
+        message = snapshot_retry_email(message)
+        delivery_id = await self._delivery_store.create_pending(
+            snapshot_retry_email(message)
         )
-        if not await self._delivery_store.claim_delivery(delivery_id, lease_seconds):
+        if (
+            await self._delivery_store.claim_delivery(delivery_id, lease_seconds)
+            is not True
+        ):
             raise RuntimeError("newly created mail delivery could not be claimed")
         recipient = ", ".join(message.to)
         last_exc: Exception | None = None
 
-        for attempt in range(1, self._max_attempts + 1):
+        for attempt in range(1, max_attempts + 1):
             await self._delivery_store.record_attempt(
                 delivery_id=delivery_id,
                 recipient=recipient,
@@ -100,22 +135,22 @@ class RetryingMailer:
             try:
                 result: Result[
                     MessageDeliveryReceipt, MailerError
-                ] = await self._inner.send(message)
-            except Exception as exc:
+                ] = await self._inner.send(snapshot_retry_email(message))
+            except Exception as exc:  # noqa: BLE001 — exception boundary: maps the driver error to a typed error
                 last_exc = exc
                 await self._delivery_store.complete_attempt(
-                    delivery_id, attempt, outcome="failed", error=str(exc)
+                    delivery_id, attempt, outcome="failed", error=safe_error_type(exc)
                 )
-                logger.warning(
+                _safe_log(
+                    "warning",
                     "mail_attempt_failed",
                     delivery_id=delivery_id,
-                    recipient=recipient,
                     attempt=attempt,
-                    max_attempts=self._max_attempts,
-                    error=str(exc),
+                    max_attempts=max_attempts,
+                    error_type=safe_error_type(exc),
                 )
-                if attempt < self._max_attempts:
-                    delay = self._base_delay * (2 ** (attempt - 1))
+                if attempt < max_attempts:
+                    delay = math.ldexp(float(base_delay), attempt - 1)
                     await asyncio.sleep(delay)
                 continue
 
@@ -124,10 +159,10 @@ class RetryingMailer:
                     delivery_id, attempt, outcome="delivered"
                 )
                 await self._delivery_store.mark_delivered(delivery_id)
-                logger.info(
+                _safe_log(
+                    "info",
                     "mail_delivered",
                     delivery_id=delivery_id,
-                    recipient=recipient,
                     attempt=attempt,
                 )
                 return result
@@ -138,38 +173,44 @@ class RetryingMailer:
                 delivery_id,
                 attempt,
                 outcome="failed",
-                error=str(mailer_err),
+                error=safe_error_type(mailer_err),
             )
             await self._delivery_store.mark_failed(
                 delivery_id=delivery_id,
-                reason=str(mailer_err),
+                reason=safe_error_type(mailer_err),
                 final=True,
             )
-            logger.warning(
+            _safe_log(
+                "warning",
                 "mail_delivery_rejected",
                 delivery_id=delivery_id,
-                recipient=recipient,
                 attempt=attempt,
-                reason=str(mailer_err),
+                error_type=safe_error_type(mailer_err),
             )
-            return result
+            return Err(
+                MailerError(
+                    "Mail delivery rejected",
+                    backend="retrying",
+                    details={"error_type": safe_error_type(mailer_err)},
+                )
+            )
 
-        reason = str(last_exc) if last_exc else "unknown"
+        reason = safe_error_type(last_exc) if last_exc is not None else "UnknownError"
         await self._delivery_store.mark_failed(
             delivery_id=delivery_id,
             reason=reason,
             final=True,
         )
-        logger.error(
+        _safe_log(
+            "error",
             "mail_delivery_failed",
             delivery_id=delivery_id,
-            recipient=recipient,
-            total_attempts=self._max_attempts,
-            reason=reason,
+            total_attempts=max_attempts,
+            error_type=reason,
         )
         return Err(
             MailerError(
-                f"Delivery failed after {self._max_attempts} attempt(s): {reason}",
+                f"Delivery failed after {max_attempts} attempt(s)",
                 backend="retrying",
             )
         )

@@ -12,7 +12,7 @@ services directly based on their specific needs.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.ai.llm.exceptions import sanitize_llm_error
 from quadkit.contracts.ai.rag import RAGContext
@@ -47,8 +47,8 @@ class TokenOptimizedPipeline:
     Requires all relevant services to be registered in the container:
     - TokenCounterProtocol (from quadkit-ai-llm)
     - SemanticCacheProtocol (from quadkit-cache, optional)
-    - ContextPrunerProtocol (from the optional provider, optional)
-    - PromptCompressorProtocol (from the optional provider, optional)
+    - ContextPrunerProtocol (from quadkit-ai-memory, optional)
+    - PromptCompressorProtocol (from quadkit-ai-rag, optional)
     - PromptAssemblerProtocol (from the AI prompt layer)
     - LLMClientProtocol (from quadkit-ai-llm)
     """
@@ -152,10 +152,13 @@ class TokenOptimizedPipeline:
                     "token_pipeline_stage_3_context_pruning",
                     history_length=len(history),
                 )
-                pruned_history = await self.context_pruner.prune(  # type: ignore[assignment]
-                    history=history,
-                    current_query=query,
-                    max_turns=10,  # Configurable
+                pruned_history = cast(
+                    "Any",
+                    await self.context_pruner.prune(
+                        history=history,
+                        current_query=query,
+                        max_turns=10,  # Configurable
+                    ),
                 )
                 logger.info(
                     "token_pipeline_pruned_history",
@@ -216,7 +219,7 @@ class TokenOptimizedPipeline:
                 system=compressed_system,
                 tools=tools,
                 reference_docs=compressed_docs,
-                few_shot=few_shot,  # type: ignore[arg-type]
+                few_shot=cast("Any", few_shot),
                 history=list(pruned_history or []),
                 query=query,
                 provider=provider,
@@ -267,7 +270,7 @@ class TokenOptimizedPipeline:
             logger.info("token_pipeline_success")
             return Ok(response_text)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 — exception boundary: log error_type, then map to a typed error
             logger.error(
                 "token_pipeline_fatal_error",
                 error_type=type(e).__name__,

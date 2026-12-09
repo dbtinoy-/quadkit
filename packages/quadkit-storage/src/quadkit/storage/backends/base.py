@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import asyncio
 from collections.abc import AsyncGenerator
 from datetime import timedelta
 import mimetypes
@@ -10,9 +11,29 @@ from typing import TYPE_CHECKING, Any
 
 from quadkit.contracts import BlobStoreProtocol
 from quadkit.contracts.infra.storage import FileInfo, Uploadable, UploadOptions
+from quadkit.storage.exceptions import StorageError
+from quadkit.storage.lib.content_type import (
+    content_type_matches,
+    get_content_type_from_data,
+    matches_any,
+)
 
 if TYPE_CHECKING:
     from quadkit.contracts.core import HealthCheckResult
+
+
+_SNIFF_BYTES = 4096
+
+
+def _read_head(path: Any, limit: int = _SNIFF_BYTES) -> bytes:
+    """Read the first *limit* bytes of *path*.
+
+    ``libmagic`` only inspects a signature; reading the whole file to identify
+    it would make a 2 GB upload pay for a 4 KB decision. Kept module-level so it
+    can run under ``asyncio.to_thread`` without binding a driver.
+    """
+    with open(path, "rb") as handle:  # noqa: PTH123 — explicit binary read, path is validated by the caller
+        return handle.read(limit)
 
 
 class AbstractDriver(ABC, BlobStoreProtocol):
@@ -23,6 +44,122 @@ class AbstractDriver(ABC, BlobStoreProtocol):
     protocol so any :class:`AbstractDriver` subclass satisfies the DI-registered
     contract type.
     """
+
+    @staticmethod
+    def _validate_chunk_size(chunk_size: int) -> None:
+        """Reject sizes that can silently truncate or trigger unbounded reads."""
+        if type(chunk_size) is not int or chunk_size <= 0:
+            raise ValueError("chunk_size must be a positive integer")
+
+    def _enforce_upload_policy(
+        self,
+        *,
+        size_bytes: int | None,
+        content_type: str,
+        sniffed: str | None = None,
+    ) -> None:
+        """Apply the configured size and MIME policy before an upload proceeds.
+
+        ``StorageConfig.service`` documents ``max_file_size_mb`` and
+        ``allowed_mime_types`` as upload validation, and the published
+        troubleshooting guide tells operators to raise the size limit when an
+        upload is rejected. Nothing enforced either field: they were declared on
+        the config model and never read, so a deployment that configured
+        ``allowed_mime_types: ["image/png"]`` still accepted ``text/html``.
+
+        The policy lives on the driver because the driver is the only
+        component every upload path goes through. Drivers that do not carry a
+        ``service`` config (constructed directly in a test or script) skip the
+        check rather than silently applying a default the caller never chose --
+        but any driver built by the DI provider is configured and therefore
+        enforced.
+
+        Args:
+            size_bytes: Size of the payload, or ``None`` when the size is not
+                known before streaming (chunked / streaming uploads).
+            content_type: The MIME type the caller declared, or the one guessed
+                from the filename.
+            sniffed: MIME type detected from the bytes, when the driver could
+                inspect them.
+
+        Raises:
+            StorageError: When the upload violates the configured policy.
+        """
+        policy = getattr(self, "service_config", None)
+        if policy is None:
+            return
+
+        if size_bytes is not None:
+            limit_bytes = policy.max_file_size_mb * 1024 * 1024
+            if size_bytes > limit_bytes:
+                raise StorageError(
+                    f"File exceeds the {policy.max_file_size_mb} MB limit",
+                    details={
+                        "size_bytes": size_bytes,
+                        "max_file_size_mb": policy.max_file_size_mb,
+                        "content_type": content_type,
+                    },
+                    hint=(
+                        "Raise StorageConfig.service.max_file_size_mb if this size "
+                        "is legitimate, or reject the upload at the edge."
+                    ),
+                )
+
+        allowed = policy.allowed_mime_types
+        declared_ok = matches_any(content_type, allowed)
+        sniffed_ok = sniffed is None or matches_any(sniffed, allowed)
+        if not declared_ok or not sniffed_ok:
+            raise StorageError(
+                f"Content type {content_type!r} is not allowed",
+                details={
+                    "content_type": content_type,
+                    "sniffed_content_type": sniffed,
+                    "allowed_mime_types": list(allowed),
+                },
+                hint=(
+                    "Add the MIME type to StorageConfig.service.allowed_mime_types, "
+                    "or use ['*/*'] to allow any type (not recommended in production)."
+                ),
+            )
+
+        # A payload whose bytes contradict what the caller declared is the
+        # content-type confusion case: it is stored and later served back under
+        # the declared type.
+        if sniffed is not None and not content_type_matches(sniffed, content_type):
+            raise StorageError(
+                f"Declared content type {content_type!r} does not match the "
+                f"detected type {sniffed!r}",
+                details={"content_type": content_type, "sniffed_content_type": sniffed},
+                hint=(
+                    "Pass the content type the bytes actually are. Storing a "
+                    "payload under a type it does not have is how uploads become "
+                    "a browser-side injection vector."
+                ),
+            )
+
+    async def _check_upload_policy_async(
+        self,
+        *,
+        temp_path: Any,
+        size_bytes: int,
+        content_type: str,
+    ) -> None:
+        """Sniff the head of an on-disk payload, then enforce the upload policy.
+
+        Sniffing happens off the event loop and only reads the first few
+        kilobytes, which is all ``libmagic`` needs. When the sniffer is
+        unavailable it returns ``application/octet-stream``, and
+        :func:`content_type_matches` treats that as "unidentified" rather than
+        "contradictory", so a deployment without ``python-magic`` still gets
+        the size and declared-type checks instead of failing every upload.
+        """
+        head_bytes = await asyncio.to_thread(_read_head, temp_path)
+        sniffed = await asyncio.to_thread(get_content_type_from_data, head_bytes)
+        self._enforce_upload_policy(
+            size_bytes=size_bytes,
+            content_type=content_type,
+            sniffed=sniffed,
+        )
 
     @staticmethod
     def _resolve_content_type(path: str, options: UploadOptions | None) -> str:

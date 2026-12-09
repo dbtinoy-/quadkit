@@ -1,14 +1,11 @@
-"""Feature tour: health — strict deep checks, humane probes.
+"""Feature tour: health — probe and optional-dependency semantics.
 
-Two complementary contracts ship out of the box. The probe trio
-(`/health/live`, `/health/ready`, `/health/startup`) answers the
-questions orchestrators ask: a running application always reports its
-own truthful baseline ("application running") even with zero providers,
-so a stock app passes Kubernetes liveness and readiness out of the
-box. The deep `/health` endpoint is deliberately strict: every missing
-optional dependency (database, cache) shows up as an unhealthy
-component and drives a 503, `DEGRADED` maps to 207, so alerting sees
-exactly the wiring gaps instead of a green veneer.
+The probe trio answers lifecycle questions. Deep ``/health`` reports
+unconfigured database and cache components as unknown, without making the
+application unhealthy. A configured degraded component maps to 207 and a
+configured unhealthy component maps to 503. An overall 200 does not prove a
+required external dependency was configured; deployments must check that
+separately.
 """
 
 import pytest
@@ -41,18 +38,17 @@ async def test_probe_trio_answers_truly_out_of_the_box() -> None:
 
 
 @pytest.mark.asyncio
-async def test_deep_health_is_strict_about_missing_dependencies() -> None:
+async def test_deep_health_reports_unconfigured_dependencies_as_unknown() -> None:
     async with WebTestBed(make_app()) as bed:
         response = bed.get("/health")
-        assert response.status_code == 503
+        assert response.status_code == 200
         body = response.json
-        assert body["status"] == "unhealthy"
+        assert body["status"] == "healthy"
         components = body["components"]
-        # Missing optional dependencies are named, with the reason attached.
-        assert components["database"]["status"] == "unhealthy"
-        assert "not configured" in components["database"]["message"]
-        assert components["redis"]["status"] == "unhealthy"
-        assert "not configured" in components["redis"]["message"]
+        assert components["database"]["status"] == "unknown"
+        assert components["database"]["message"] == "No database provider is registered"
+        assert components["redis"]["status"] == "unknown"
+        assert components["redis"]["message"] == "No cache backend is registered"
 
 
 class FakeDatabase:
@@ -166,4 +162,26 @@ async def test_degraded_dependency_maps_to_207() -> None:
         assert body["status"] == "degraded"
         assert body["components"]["database"]["status"] == "healthy"
         assert body["components"]["redis"]["status"] == "degraded"
-        assert body["components"]["redis"]["message"] == "evictions above threshold"
+        # Public health messages are sanitized; backend detail is not exposed.
+        assert body["components"]["redis"]["message"] == "Cache degraded"
+
+
+@pytest.mark.asyncio
+async def test_unhealthy_configured_dependency_maps_to_503() -> None:
+    class BrokenDatabase(FakeDatabase):
+        async def health_check(self) -> HealthCheckResult:
+            return HealthCheckResult(
+                component="database", status=HealthStatus.UNHEALTHY, message="private"
+            )
+
+    class BrokenProvider(Provider):
+        async def register(self, container: ContainerRegistrarProtocol) -> None:
+            container.singleton(DatabaseProviderProtocol, BrokenDatabase())  # type: ignore[type-abstract]
+
+    app = make_app()
+    app.add_provider(BrokenProvider())
+    async with WebTestBed(app) as bed:
+        response = bed.get("/health")
+        assert response.status_code == 503
+        assert response.json["status"] == "unhealthy"
+        assert response.json["components"]["database"]["message"] == "Database unhealthy"

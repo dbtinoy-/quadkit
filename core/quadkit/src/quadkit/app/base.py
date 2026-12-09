@@ -72,6 +72,11 @@ class Application(SecretsMixin, HealthProbeMixin):
     ) -> None:
         self.name = name
         self._state = AppState.CREATED
+        # Declared here, not discovered by ``getattr``: the web provider
+        # assigns this from a container resolution, and an undeclared
+        # attribute is invisible to type checkers and to anyone reading the
+        # class. ``None`` until a provider registers the ASGI callable.
+        self._asgi_handler: Any | None = None
         self._container = Container()
         self._container.singleton(type(self), self)
         self._orchestrator: ProviderOrchestrator = ProviderOrchestrator(self._container)
@@ -169,7 +174,7 @@ class Application(SecretsMixin, HealthProbeMixin):
         # the old instance (held by the container singleton and the Invoker)
         # must be rebound to keep middleware resolution consistent.
         self._middleware = self._middleware.add(middleware)
-        self._container.bind(MiddlewarePipelineProtocol, self._middleware)  # type: ignore[type-abstract]
+        self._container.bind(cast("Any", MiddlewarePipelineProtocol), self._middleware)
         self._invoker._middleware = self._middleware
 
     # -- Provider registration ---------------------------------------------
@@ -278,8 +283,7 @@ class Application(SecretsMixin, HealthProbeMixin):
         discovered = discover_modules_from_entry_points(entry_point_group)
 
         if directories:
-            dir_paths = [Path(d) for d in directories]
-            for name, cls in discover_modules_from_directories(dir_paths).items():  # type: ignore[arg-type]
+            for name, cls in discover_modules_from_directories(directories).items():
                 if name not in discovered:
                     discovered[name] = cls
 
@@ -331,7 +335,9 @@ class Application(SecretsMixin, HealthProbeMixin):
                     cfg = self._config.discovery
                     self.discover_modules(
                         entry_point_group=cfg.entry_point_group,
-                        directories=cfg.directories or None,  # type: ignore[arg-type]
+                        directories=cast(
+                            "list[str | Path] | None", cfg.directories or None
+                        ),
                         enabled=cfg.enabled_modules or None,
                         disabled=cfg.disabled_modules or None,
                     )
@@ -359,14 +365,18 @@ class Application(SecretsMixin, HealthProbeMixin):
                         )
                         self._orchestrator.add(p)
 
-            def _validate_secrets() -> None:
+            # Named distinctly from the SecretsMixin method it calls. Shadowing
+            # it read as "validate secrets here" at the call site while actually
+            # dispatching to the mixin, in the one code path that decides
+            # whether a boot proceeds with unvalidated secrets.
+            def _run_secrets_validation() -> None:
                 if self._registered_secrets or self._secrets_from_stores:
                     self._validate_secrets()
 
             await self._lifecycle.boot(
                 auto_discover=self._config.discovery.auto_discover,
                 discover_callback=_auto_discover_and_compile,
-                validate_secrets_callback=_validate_secrets,
+                validate_secrets_callback=_run_secrets_validation,
             )
 
             self._state = AppState.RUNNING
@@ -376,18 +386,27 @@ class Application(SecretsMixin, HealthProbeMixin):
             )
         except BaseException:
             self._logger.exception("application.start_failed", name=self.name)
-            import traceback
+            # The banner and traceback are a developer affordance, not a logging
+            # strategy. Writing them to stderr unconditionally duplicated the
+            # structured log in every environment, and a boot traceback is
+            # precisely where a DSN, token or connection string appears: config
+            # values are routinely bound into the frames that raise. Gated on
+            # `app.debug`, which the environment validator already refuses to
+            # allow in production, so a production boot failure stays in the
+            # logger with its redaction applied.
+            if self._debug_enabled():
+                import traceback
 
-            sys.stderr.write("\n=== APPLICATION BOOT FAILED ===\n")
-            traceback.print_exc()
-            sys.stderr.write("================================\n")
-            sys.stderr.flush()
+                sys.stderr.write("\n=== APPLICATION BOOT FAILED ===\n")
+                traceback.print_exc()
+                sys.stderr.write("================================\n")
+                sys.stderr.flush()
             try:
                 await self._lifecycle.shutdown()
             except Exception as cleanup_err:  # noqa: BLE001 — preserve the original startup failure
                 self._logger.exception(
                     "application.cleanup_failed",
-                    error=str(cleanup_err),
+                    error_type=type(cleanup_err).__name__,
                 )
             self._state = AppState.STOPPED
             raise
@@ -433,12 +452,28 @@ class Application(SecretsMixin, HealthProbeMixin):
         except Exception as err:  # noqa: BLE001 — any shutdown failure becomes AppShutdownError
             self._logger.exception(
                 "application.shutdown_error",
-                error=str(err),
+                error_type=type(err).__name__,
                 name=self.name,
             )
             raise AppShutdownError(f"Application shutdown failed: {self.name}") from err
         finally:
             self._state = AppState.STOPPED
+
+    def _debug_enabled(self) -> bool:
+        """Whether the app runs with development conveniences enabled.
+
+        Reads ``app.debug`` through the same section accessor the rest of the
+        class uses. A config that cannot be read counts as *not* debug: for a
+        diagnostics feature, failing closed means keeping the traceback off
+        stderr, which is the safe direction.
+        """
+        try:
+            # `is_debug` is the config's own accessor. Reading the `app` section
+            # instead is wrong: `QuadkitConfig(debug=True)` binds `debug` at the
+            # top level, so the section reports False even when debugging is on.
+            return bool(self._config.is_debug)
+        except Exception:  # noqa: BLE001 — diagnostics must never mask the boot failure
+            return False
 
     def _validate_config(self) -> None:
         """Validate configuration against the active environment.
@@ -498,10 +533,10 @@ class Application(SecretsMixin, HealthProbeMixin):
         if scope["type"] == "lifespan":
             await self._handle_lifespan(receive, send)
             return
-        handler = getattr(self, "_asgi_handler", None)
+        handler = self._asgi_handler
         if handler is None and self._state == AppState.CREATED:
             await self.start()
-            handler = getattr(self, "_asgi_handler", None)
+            handler = self._asgi_handler
         if handler is None:
             raise RuntimeError("Application has no ASGI handler registered.")
         await handler(scope, receive, send)

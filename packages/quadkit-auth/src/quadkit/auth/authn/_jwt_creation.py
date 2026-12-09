@@ -85,6 +85,13 @@ class _JWTCreationMixin:
             if self._ids
             else secrets.token_urlsafe(16),
             "iat": int(now.timestamp()),
+            # ``iat`` is a whole-second NumericDate, which cannot order a
+            # token against a revocation that happened in the same second --
+            # exactly the case of a login issued right after a password
+            # change. The private claim carries the precise instant; it is
+            # underscore-prefixed, so verification keeps it out of
+            # ``extra_claims`` and no consumer sees it.
+            "_iatf": now.timestamp(),
             "exp": int(expires_at.timestamp()),
         }
 
@@ -100,11 +107,13 @@ class _JWTCreationMixin:
         headers = {"kid": self.current_key_id}
 
         signing_key = self._get_signing_key()
-        return jwt.encode(
-            payload,
-            signing_key,
-            algorithm=self.algorithm,
-            headers=headers,
+        return str(
+            jwt.encode(
+                payload,
+                signing_key,
+                algorithm=self.algorithm,
+                headers=headers,
+            )
         )
 
     def create_refresh_token(
@@ -126,6 +135,9 @@ class _JWTCreationMixin:
             if self._ids
             else secrets.token_urlsafe(16),
             "iat": int(now.timestamp()),
+            # See ``create_access_token``: precise issue instant for
+            # revocation watermarking.
+            "_iatf": now.timestamp(),
             "exp": int(expires_at.timestamp()),
         }
 
@@ -138,11 +150,13 @@ class _JWTCreationMixin:
         headers = {"kid": self.current_key_id}
 
         signing_key = self._get_signing_key()
-        return jwt.encode(
-            payload,
-            signing_key,
-            algorithm=self.algorithm,
-            headers=headers,
+        return str(
+            jwt.encode(
+                payload,
+                signing_key,
+                algorithm=self.algorithm,
+                headers=headers,
+            )
         )
 
     def create_token_pair(

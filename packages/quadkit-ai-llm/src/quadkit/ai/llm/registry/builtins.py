@@ -345,4 +345,27 @@ def builtin_provider_entries() -> tuple[dict[str, Any], ...]:
         }
     )
 
+    # Any OpenAI-compatible chat endpoint. This is the graph schema's
+    # default provider (plan 03 §provider table) and what generated
+    # models.py binds — the client exists, but the catalogue never had
+    # its row, so every generated app's boot died in create_llm_client
+    # with "Unsupported LLM provider" (A1 S2). No default base_url: the
+    # endpoint comes from the config's api_base at call time.
+    from quadkit.ai.llm.clients.openai_compatible import OpenAICompatibleClient
+
+    entries.append(
+        {
+            "name": "openai_compatible",
+            "client_class": OpenAICompatibleClient,
+            "default_models": [],
+            "supports_streaming": True,
+            "supports_tools": True,
+            "supports_vision": True,
+            "base_url": None,
+            "docs_url": None,
+            "pricing_url": None,
+            "description": "Any OpenAI-compatible chat API (base URL via api_base)",
+        }
+    )
+
     return tuple(entries)

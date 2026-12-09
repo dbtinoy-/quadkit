@@ -5,7 +5,7 @@ Provides message validation before handler execution.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.contracts.exceptions.domain import ValidationError
 from quadkit.events.exceptions import ValidationError as CQRSValidationError
@@ -94,9 +94,9 @@ class ValidationMiddleware(AbstractMiddleware[Message, Any]):
         if self._validate_pydantic:
             try:
                 # Re-validate the model
-                message.model_validate(message.model_dump())  # type: ignore[attr-defined]
+                cast("Any", message).model_validate(cast("Any", message).model_dump())
             except ValidationError as e:
-                errors.extend([str(err) for err in e.errors()])  # type: ignore[operator]
+                errors.extend([str(err) for err in cast("Any", e).errors()])
 
         # Run global validators
         for validator in self._global_validators:
@@ -123,7 +123,7 @@ class ValidationMiddleware(AbstractMiddleware[Message, Any]):
         if errors and (self._strict_mode or len(errors) > 0):
             raise CQRSValidationError(
                 message=f"Validation failed for {message_type.__name__}",
-                errors=errors,  # type: ignore[arg-type]
+                errors=cast("Any", errors),
             )
 
         return await next_handler(message)

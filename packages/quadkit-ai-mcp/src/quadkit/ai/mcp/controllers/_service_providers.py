@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from typing import Any
+from typing import Any, cast
 
 from quadkit.ai.mcp.controllers._internal import _build_input_schema
 
@@ -200,7 +200,7 @@ class _CombinedResourceProvider:
                     "{" in uri_pattern
                     and _match_uri_pattern(uri_pattern, uri) is not None
                 ):
-                    return await p.read_resource(uri)
+                    return cast("dict[str, Any]", await p.read_resource(uri))
         raise MCPResourceError(
             message=f"Unknown resource URI: {uri!r}",
             uri=uri,

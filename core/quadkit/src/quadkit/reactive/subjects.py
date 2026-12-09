@@ -70,7 +70,7 @@ class Subscription(Generic[T_subject]):
         except ChannelClosedError:
             self._detach()
             raise StopAsyncIteration from None
-        except BaseException:
+        except BaseException:  # noqa: BLE001 — drops the subscriber mid-receive, then lets the exception propagate
             # Cancelled or closed mid-receive: stop counting this
             # subscriber immediately, then let the exception propagate.
             self._detach()

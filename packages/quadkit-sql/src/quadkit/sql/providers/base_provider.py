@@ -49,11 +49,6 @@ class DatabaseDriver(DatabaseProviderProtocol, ABC):
 
     name = "database"
 
-    @property
-    def database_type(self) -> str:
-        """Return the type of database (e.g., 'postgres', 'sqlite')."""
-        return self.name
-
     def __init__(
         self,
         connection_string: str,
@@ -206,7 +201,7 @@ class DatabaseDriver(DatabaseProviderProtocol, ABC):
 
     def _create_schema_manager(self) -> SchemaManager:
         """Create the schema manager"""
-        return SchemaManager(self.crud_operations)  # type: ignore[arg-type]
+        return SchemaManager(cast("Any", self.crud_operations))
 
     def _create_query_builder_manager(self) -> QueryBuilderManager:
         """Create the query builder manager"""
@@ -214,16 +209,14 @@ class DatabaseDriver(DatabaseProviderProtocol, ABC):
 
     def _create_health_monitor(self) -> HealthMonitor:
         """Create the health monitor"""
-        monitor = HealthMonitor(self.connection_manager)
-        monitor.crud_operations = getattr(self, "crud_operations", None)  # type: ignore[attr-defined]
-        return monitor
+        return HealthMonitor(self.connection_manager)
 
     @property
     def priority(self) -> ProviderPriority:
         """Provider priority for startup/shutdown"""
         return ProviderPriority.INFRASTRUCTURE
 
-    @property  # type: ignore[no-redef]
+    @property
     def database_type(self) -> str:
         """Get the database type from connection manager"""
         return self.connection_manager.database_type
@@ -351,10 +344,6 @@ class DatabaseDriver(DatabaseProviderProtocol, ABC):
     async def execute(self, sql: str, params: Any = None) -> QueryResult:
         """Generic execute method that dispatches to query or modify based on content."""
         return await self.crud_operations.execute(sql, params)
-
-    @abstractmethod  # type: ignore[no-redef]
-    async def _get_last_insert_id(self, connection: Any, table: str) -> Any | None:
-        """Get the last inserted ID (implementation-specific)"""
 
     def transaction(
         self, isolation_level: Any | None = None
@@ -528,3 +517,58 @@ class DatabaseDriver(DatabaseProviderProtocol, ABC):
             and getattr(self.query_executor, "query_logger", None) is not None
         )
         return stats
+
+    async def get_primary_pool(self) -> ConnectionPoolProtocol:
+        """Return the primary connection pool."""
+        pool = self.connection_pool
+        if pool is None:
+            msg = "No connection pool available"
+            raise RuntimeError(msg)
+        return pool
+
+    def scoped_context(self) -> AbstractAsyncContextManager[Any]:
+        """Return an async context manager that establishes a scoped session."""
+        return self._scoped_context()
+
+    @asynccontextmanager
+    async def _scoped_context(self) -> AsyncGenerator[Any, None]:
+        """Default scoped context using the connection pool."""
+        pool = await self.get_primary_pool()
+        conn_cm = pool.get_connection()
+        if not hasattr(conn_cm, "__aenter__"):
+            conn_cm = await cast("Any", conn_cm)
+        async with conn_cm as conn:
+            yield conn
+
+    async def get_scoped_connection(self) -> Any:
+        """Return the connection bound to the current scoped context.
+
+        DatabaseDriver does not track scoped connections by default; callers
+        should use the connection yielded by :meth:`scoped_context`.
+        """
+        msg = (
+            "get_scoped_connection is not supported on DatabaseDriver; "
+            "use scoped_context() and the yielded connection"
+        )
+        raise NotImplementedError(msg)
+
+    async def acquire(self) -> Any:
+        """Acquire a connection from the pool for manual management."""
+        pool = await self.get_primary_pool()
+        if not getattr(pool, "_initialized", False) and hasattr(pool, "initialize"):
+            await pool.initialize()
+        conn_cm = pool.get_connection()
+        if not hasattr(conn_cm, "__aenter__"):
+            conn_cm = await cast("Any", conn_cm)
+        conn = await conn_cm.__aenter__()
+        if not hasattr(self, "_manual_connections"):
+            self._manual_connections: dict[int, Any] = {}
+        self._manual_connections[id(conn)] = conn_cm
+        return conn
+
+    async def release(self, connection: Any) -> None:
+        """Release a connection back to the pool."""
+        manual = getattr(self, "_manual_connections", None)
+        conn_cm = manual.pop(id(connection), None) if manual else None
+        if conn_cm is not None:
+            await conn_cm.__aexit__(None, None, None)

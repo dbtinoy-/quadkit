@@ -50,7 +50,9 @@ class WorkflowRunner:
 
         Args:
             input: Workflow input string.
-            state: Optional pre-populated WorkflowState.
+            state: Optional public state or WorkflowState. Internal fields on
+                a WorkflowState are discarded for the fresh run; a dictionary
+                containing internal keys is rejected by the engine.
 
         Returns:
             Ok(GraphResult) on success or Err(GraphExecutionError) on
@@ -71,7 +73,13 @@ class WorkflowRunner:
                 await asyncio.sleep(self._retry_delay)
 
             initial_state = (
-                state.as_dict() if isinstance(state, WorkflowState) else state
+                {
+                    key: value
+                    for key, value in state.as_dict().items()
+                    if type(key) is str and not key.startswith("_")
+                }
+                if isinstance(state, WorkflowState)
+                else state
             )
             result = await self._engine.execute(input, state=initial_state)
 

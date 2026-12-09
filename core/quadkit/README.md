@@ -134,6 +134,21 @@ response automatically — see the
 
 ## Public API entry points
 
+Two tiers, and they mean different things:
+
+- **The `quadkit` root is curated convenience (109 names).** It re-exports
+  the everyday surface — `Application`, `Result`/`Ok`/`Err`, DI decorators,
+  config/logging/domain building blocks — through a lazy table so
+  `import quadkit` stays cheap (~50ms) and application code has one
+  obvious import style. The mapping is snapshotted by
+  `dev/checks/public_api_surface.py`: a name cannot be added, removed, or
+  repointed at another module without appearing in a reviewed diff.
+- **Subsystem modules are canonical.** `quadkit.di.*`, `quadkit.app.*`,
+  `quadkit.config.*`, `quadkit.domain.*`, … own their names; aliases and
+  framework-migrant spellings (e.g. `ModuleBase`, available only as
+  `quadkit.di.module.ModuleBase`) live here, never at the root. Prefer
+  subsystem imports in library code.
+
 ```python
 from quadkit import Application, Result, Ok, Err
 from quadkit.di.provider import Provider
@@ -199,11 +214,20 @@ report vulnerabilities privately per
 
 ## Stability
 
-Version `0.0.50` in the `0.x` series, versioned independently of the
+This source-tree version may not yet be published; verify availability on
+PyPI before using the example pins below.
+
+Version `0.0.60` in the `0.x` series, versioned independently of the
 other distributions; APIs may change between minor versions until
 1.0 — pin an exact version
-(`quadkit==0.0.50`) or a tight range (`>=0.0.50,<0.1.0`). Full policy:
+(`quadkit==0.0.60`) or a tight range (`>=0.0.60,<0.1.0`). Full policy:
 [stability and compatibility](https://oridecon.dev/quadkit/ecosystem/compatibility/).
+
+Deprecation posture while `0.x`: breaking changes land without a
+deprecation window — removals appear in the reviewed API-surface diff and
+the changelog instead. The root re-export is convenience, not a promise
+of permanence; prefer subsystem imports for names you expect to outlive
+refactors.
 
 ## Links
 

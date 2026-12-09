@@ -41,18 +41,21 @@ class HandlerRegistry(Registry[str, TaskHandler]):
         """Initialize handler registry."""
         super().__init__(name="task.handlers", allow_overwrite=True)
 
-    def register(  # type: ignore[override]
+    def register(
         self,
-        name: str,
-        handler: TaskHandler | None = None,
-    ) -> Callable[..., Any]:
+        key: str,
+        value: Any = None,
+        *,
+        allow_overwrite: bool | None = None,
+    ) -> Any:
         """Register a task handler.
 
         Can be used as a decorator or called directly.
 
         Args:
-            name: Task name.
-            handler: Handler function (if not using as decorator).
+            key: Task name.
+            value: Handler function (if not using as decorator).
+            allow_overwrite: Override existing registration when True.
 
         Returns:
             Handler function or decorator.
@@ -68,18 +71,20 @@ class HandlerRegistry(Registry[str, TaskHandler]):
             registry.register("task_name", my_handler)
             ```
         """
-        if handler is None:
+        if value is None:
             # Used as decorator
             def decorator(
                 func: TaskHandler,
             ) -> TaskHandler:
-                super(HandlerRegistry, self).register(name, func)
+                super(HandlerRegistry, self).register(
+                    key, func, allow_overwrite=allow_overwrite
+                )
                 return func
 
             return decorator
         # Direct registration
-        super().register(name, handler)
-        return handler
+        super().register(key, value, allow_overwrite=allow_overwrite)
+        return value
 
     def register_handler(self, task_name: str, handler: Any) -> None:
         """Register a handler for a task type (``TaskExecutorProtocol`` method).

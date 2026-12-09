@@ -14,6 +14,12 @@ import jwt
 from jwt.types import Options
 
 from quadkit.auth.authn._binding import TokenBindingConfig, verify_binding
+from quadkit.auth.exceptions import (
+    TokenAudienceError,
+    TokenBlacklistedError,
+    TokenExpiredError,
+    TokenInvalidError,
+)
 from quadkit.contracts.auth.exceptions import TokenError as ContractsTokenError
 
 if TYPE_CHECKING:
@@ -103,13 +109,6 @@ class _JWTVerificationMixin:
             OSError: On network-level failures (infrastructure).
             ConnectionError: On connection failures (infrastructure).
         """
-        from quadkit.auth.exceptions import TokenAudienceError, TokenInvalidError
-        from quadkit.auth.exceptions import (
-            TokenBlacklistedError as ContractsBlacklistedError,
-        )
-        from quadkit.auth.exceptions import (
-            TokenExpiredError as ContractsExpiredError,
-        )
         from quadkit.contracts.auth.token import VerifiedToken
         from quadkit.result import Err, Ok
 
@@ -125,7 +124,7 @@ class _JWTVerificationMixin:
 
             # Check if key exists
             if kid not in self.keys:
-                return Err(TokenInvalidError("Unknown signing key ID"))  # type: ignore[arg-type]
+                return Err(TokenInvalidError("Unknown signing key ID"))
 
             # Fast path: if we have already verified this exact token recently,
             # skip the kid-based lookup and go straight to the cached key_id.
@@ -179,14 +178,37 @@ class _JWTVerificationMixin:
                 self._verification_cache.popitem(last=False)  # evict LRU (oldest)
             self._verification_cache[token_hash] = effective_key_id
 
-            # Check token type — only enforce if the payload explicitly declares one.
-            # External JWTs (e.g. NextAuth HS256 tokens) omit the "type" claim; rejecting
-            # them here would silently break all external-JWT auth flows.
+            # Untyped external JWTs may be accepted as access tokens for
+            # compatibility, but must never be exchanged as refresh tokens.
             declared_type = payload.get("type")
-            if declared_type is not None and declared_type != token_type:
+            if (token_type == "refresh" and declared_type != "refresh") or (
+                declared_type is not None and declared_type != token_type
+            ):
                 return Err(
-                    TokenInvalidError(f"Invalid token type: expected {token_type}")  # type: ignore[arg-type]
+                    TokenInvalidError(f"Invalid token type: expected {token_type}")
                 )
+
+            # Rotation needs a stable subject and a bounded expiry to enforce
+            # one-time consumption. PyJWT otherwise permits these claims to be
+            # absent, and the legacy revoke path treats a missing expiry as
+            # already expired rather than storing a blacklist entry.
+            if token_type == "refresh":
+                import math
+
+                subject = payload.get("sub")
+                expiry = payload.get("exp")
+                if (
+                    not isinstance(subject, str)
+                    or not subject
+                    # isinstance narrows `expiry` for the isfinite call; the
+                    # explicit bool rejection preserves the old
+                    # `type(expiry) not in (int, float)` semantics for
+                    # JSON-decoded payloads (which carry no int subclasses).
+                    or not isinstance(expiry, (int, float))
+                    or isinstance(expiry, bool)
+                    or not math.isfinite(expiry)
+                ):
+                    return Err(TokenInvalidError("Invalid refresh claims"))
 
             # Validate audience explicitly if jwt.decode didn't handle it fully
             if effective_audience:
@@ -194,13 +216,13 @@ class _JWTVerificationMixin:
                 if isinstance(token_aud, list):
                     if effective_audience not in token_aud:
                         return Err(
-                            TokenAudienceError(  # type: ignore[arg-type]
+                            TokenAudienceError(
                                 f"Invalid audience: {effective_audience}"
                             )
                         )
                 elif token_aud != effective_audience:
                     return Err(
-                        TokenAudienceError(f"Invalid audience: {effective_audience}")  # type: ignore[arg-type]
+                        TokenAudienceError(f"Invalid audience: {effective_audience}")
                     )
 
             # Validate scope if required
@@ -208,17 +230,17 @@ class _JWTVerificationMixin:
                 token_scope = payload.get("scope", "")
                 if required_scope not in token_scope.split():
                     return Err(
-                        TokenInvalidError(f"Required scope missing: {required_scope}")  # type: ignore[arg-type]
+                        TokenInvalidError(f"Required scope missing: {required_scope}")
                     )
 
             # Verify client binding if configured
             if self._binding_config and binding_context is not None:
                 if not verify_binding(self._binding_config, payload, binding_context):
-                    return Err(TokenInvalidError("Token binding mismatch"))  # type: ignore[arg-type]
+                    return Err(TokenInvalidError("Token binding mismatch"))
 
             # Check if token is blacklisted — may raise RuntimeError (infra)
             if await self._is_token_blacklisted(token):
-                return Err(ContractsBlacklistedError("Token has been revoked"))  # type: ignore[arg-type]
+                return Err(TokenBlacklistedError("Token has been revoked"))
 
             from datetime import UTC
 
@@ -263,14 +285,16 @@ class _JWTVerificationMixin:
             )
 
         except jwt.ExpiredSignatureError:
-            return Err(ContractsExpiredError("Token has expired"))  # type: ignore[arg-type]
+            return Err(TokenExpiredError("Token has expired"))
         except jwt.InvalidAudienceError:
-            return Err(TokenAudienceError("Invalid audience"))  # type: ignore[arg-type]
+            return Err(TokenAudienceError("Invalid audience"))
         except (jwt.InvalidTokenError, ValueError) as e:
-            return Err(TokenInvalidError(f"Invalid token: {e}"))  # type: ignore[arg-type]
+            return Err(TokenInvalidError(f"Invalid token: {type(e).__name__}"))
         except (RuntimeError, OSError, ConnectionError):
             # Documented infrastructure propagation (cache down, network
             # errors) — raised so the event loop can propagate them.
             raise
         except Exception as e:  # noqa: BLE001 — any other failure (e.g. JWKS fetch) is a domain Err, never a raw raise
-            return Err(ContractsTokenError(f"Token verification failed: {e}"))
+            return Err(
+                TokenInvalidError(f"Token verification failed: {type(e).__name__}")
+            )

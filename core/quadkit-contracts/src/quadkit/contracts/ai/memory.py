@@ -298,11 +298,17 @@ class SemanticMemoryProtocol(Protocol):
     """
 
     async def store_fact(
-        self, subject: str, predicate: str, object_: str, confidence: float
+        self,
+        owner_id: str,
+        subject: str,
+        predicate: str,
+        object_: str,
+        confidence: float,
     ) -> None:
         """Store a fact as a subject-predicate-object triple.
 
         Args:
+            owner_id: Owner/tenant scope for isolation
             subject: The subject entity
             predicate: The relationship type
             object_: The object entity
@@ -310,10 +316,11 @@ class SemanticMemoryProtocol(Protocol):
         """
         ...
 
-    async def query_facts(self, subject: str) -> list[dict[str, Any]]:
-        """Query facts by subject.
+    async def query_facts(self, owner_id: str, subject: str) -> list[dict[str, Any]]:
+        """Query facts by subject within an owner scope.
 
         Args:
+            owner_id: Owner/tenant scope for isolation
             subject: The subject entity to query
 
         Returns:
@@ -321,10 +328,13 @@ class SemanticMemoryProtocol(Protocol):
         """
         ...
 
-    async def get_entity_facts(self, entity: str) -> list[dict[str, Any]]:
+    async def get_entity_facts(
+        self, owner_id: str, entity: str
+    ) -> list[dict[str, Any]]:
         """Get all facts mentioning an entity (subject or object).
 
         Args:
+            owner_id: Owner/tenant scope for isolation
             entity: The entity name
 
         Returns:
@@ -332,10 +342,11 @@ class SemanticMemoryProtocol(Protocol):
         """
         ...
 
-    async def update_fact(self, fact_id: str, confidence: float) -> None:
+    async def update_fact(self, owner_id: str, fact_id: str, confidence: float) -> None:
         """Update the confidence score of a fact.
 
         Args:
+            owner_id: Owner/tenant scope for isolation
             fact_id: ID of the fact to update
             confidence: New confidence score (0-1)
         """
@@ -387,7 +398,7 @@ class MemoryConsolidatorProtocol(Protocol):
         ...
 
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, runtime_checkable
 
 
 @runtime_checkable

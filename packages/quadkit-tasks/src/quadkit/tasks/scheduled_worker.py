@@ -28,13 +28,45 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import asyncio
+import inspect
+import math
 import random
+from typing import cast
 
 from quadkit.contracts.infra.tasks import OnErrorPolicy
 from quadkit.logging import get_logger, safe_error_type
 from quadkit.tasks.background_task_manager import BackgroundTaskManager
 
 logger = get_logger(__name__)
+_MAX_SECONDS = 365 * 24 * 60 * 60
+
+
+def _duration(value: object, name: str, *, positive: bool = False) -> float:
+    if type(value) not in (int, float):
+        raise ValueError(
+            f"{name} must be a finite {'positive' if positive else 'nonnegative'} duration no longer than one year"
+        )
+    number = cast("int | float", value)
+    try:
+        valid = (
+            math.isfinite(number)
+            and (number > 0 if positive else number >= 0)
+            and number <= _MAX_SECONDS
+        )
+    except OverflowError:
+        valid = False
+    if not valid:
+        raise ValueError(
+            f"{name} must be a finite {'positive' if positive else 'nonnegative'} duration no longer than one year"
+        )
+    return float(number)
+
+
+def _log(level: str, message: str, **fields: object) -> None:
+    try:
+        getattr(logger, level)(message, **fields)
+    except Exception:  # noqa: BLE001 — telemetry must not alter lifecycle
+        pass
 
 
 class ScheduledWorker(ABC):
@@ -109,50 +141,75 @@ class ScheduledWorker(ABC):
 
         self._stop_event: asyncio.Event = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._cancel_requested_task: asyncio.Task[None] | None = None
+        self._settings: tuple[float, float, float, OnErrorPolicy] | None = None
 
     # -- Public lifecycle ---------------------------------------------------
 
-    async def start(self) -> None:
-        """Start the worker loop as a tracked background task.
+    def _check_loop(self) -> asyncio.AbstractEventLoop:
+        loop = asyncio.get_running_loop()
+        if self._loop is not None and self._loop is not loop:
+            raise RuntimeError("scheduled worker is bound to a different event loop")
+        return loop
 
-        Safe to call only once.  Calling ``start()`` while already running
-        is a no-op (logs a warning).
-        """
+    async def start(self) -> None:
+        """Start or restart the worker, but not while a stop is in progress."""
+        loop = self._check_loop()
         if self._task is not None and not self._task.done():
-            logger.warning("scheduled_worker.already_running")
+            if self._stop_event.is_set():
+                raise RuntimeError("scheduled worker is stopping")
+            _log("warning", "scheduled_worker.already_running")
             return
 
+        interval = _duration(self.interval_seconds, "interval_seconds", positive=True)
+        initial = _duration(self.initial_delay_seconds, "initial_delay_seconds")
+        jitter = _duration(self.max_jitter_seconds, "max_jitter_seconds")
+        if not isinstance(self.on_error_policy, OnErrorPolicy):
+            raise TypeError("on_error_policy must be an OnErrorPolicy")
+        self._settings = (interval, initial, jitter, self.on_error_policy)
         self._stop_event.clear()
+        self._cancel_requested_task = None
         worker_name = f"scheduled_worker.{type(self).__name__}"
-        self._task = self._task_manager.track_named(worker_name, self._run_loop())
-        logger.info("worker_started")
+        coro = self._run_loop()
+        try:
+            task = self._task_manager.track_named(worker_name, coro)
+        except BaseException:  # noqa: BLE001 — closes a coroutine that was created but never awaited
+            if inspect.getcoroutinestate(coro) == inspect.CORO_CREATED:
+                coro.close()
+            raise
+        self._task = task
+        self._loop = loop
+        _log("info", "worker_started")
 
     async def stop(self, grace_seconds: float = 2.0) -> None:
-        """Signal the worker to stop and wait for it to finish.
+        """Signal stop, then cancel after the grace period and join the worker.
 
-        Graceful: the stop event is set so the sleeping phase wakes up early,
-        and the current cycle (if any) is allowed to finish.  If the task has
-        not completed within *grace_seconds*, it is forcibly cancelled.
-
-        Args:
-            grace_seconds: Seconds to wait for a clean stop before cancelling.
-                Default is 2 seconds.
+        Caller cancellation propagates without cancelling the worker again;
+        the stop signal remains set and a later stop can join it. Cancellation
+        of the worker is cooperative and its cleanup can delay this call.
         """
+        grace = _duration(grace_seconds, "grace_seconds")
+        self._check_loop()
+        task = self._task
+        if task is not None and task is asyncio.current_task():
+            raise RuntimeError("a scheduled worker cannot stop itself")
         self._stop_event.set()
-
-        if self._task is None or self._task.done():
+        if task is None or task.done():
             return
 
-        try:
-            await asyncio.wait_for(asyncio.shield(self._task), timeout=grace_seconds)
-        except (TimeoutError, asyncio.CancelledError):
-            self._task.cancel()
-            try:
-                await self._task
-            except (asyncio.CancelledError, Exception):  # noqa: S110 — intentional best-effort fallback
-                pass
-
-        logger.info("worker_stopped")
+        done, _ = await asyncio.wait({task}, timeout=grace)
+        if not done:
+            if self._cancel_requested_task is not task:
+                self._cancel_requested_task = task
+                if not task.cancelling():
+                    task.cancel()
+            await asyncio.wait({task})
+        # The task manager also observes failures, but consume them here for
+        # deterministic behavior even if the manager callback has not run yet.
+        if not task.cancelled():
+            task.exception()
+        _log("info", "worker_stopped")
 
     # -- Abstract interface -------------------------------------------------
 
@@ -167,8 +224,13 @@ class ScheduledWorker(ABC):
 
     async def _run_loop(self) -> None:
         """Main scheduling loop — runs until the stop event is set."""
-        if self.initial_delay_seconds > 0:
-            await self._interruptible_sleep(self.initial_delay_seconds)
+        # Do not run user code before start() stores its task handle, including
+        # under an eager task factory.
+        await asyncio.sleep(0)
+        assert self._settings is not None
+        interval, initial, jitter, policy = self._settings
+        if initial > 0:
+            await self._interruptible_sleep(initial)
             if self._stop_event.is_set():
                 return
 
@@ -181,22 +243,23 @@ class ScheduledWorker(ABC):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                logger.error(
+                _log(
+                    "error",
                     "worker_cycle_error",
                     error_type=safe_error_type(exc),
-                    policy=str(self.on_error_policy),
+                    policy=str(policy),
                 )
-                if self.on_error_policy is OnErrorPolicy.STOP:
+                if policy is OnErrorPolicy.STOP:
                     return
-                if self.on_error_policy is OnErrorPolicy.BACKOFF:
+                if policy is OnErrorPolicy.BACKOFF:
                     backoff_multiplier = min(backoff_multiplier * 2.0, 10.0)
 
             if self._stop_event.is_set():
                 break
 
-            sleep = self.interval_seconds * backoff_multiplier
-            if self.max_jitter_seconds > 0:
-                sleep += random.uniform(0, self.max_jitter_seconds)  # noqa: S311
+            sleep = interval * backoff_multiplier
+            if jitter > 0:
+                sleep += random.uniform(0, jitter)  # noqa: S311
             await self._interruptible_sleep(sleep)
 
     async def _interruptible_sleep(self, seconds: float) -> None:

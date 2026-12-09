@@ -173,7 +173,8 @@ class CacheAdminContributor(BaseAdminContributor):
             cache = await container.resolve(CacheBackendProtocol)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
-                "cache_contributor.cache_backend_unavailable", error=str(exc)
+                "cache_contributor.cache_backend_unavailable",
+                error_type=type(exc).__name__,
             )
             cache = None
 
@@ -265,10 +266,10 @@ class CacheAdminContributor(BaseAdminContributor):
         """
         # Registry dispatch
         if self._handlers is None:
-            return Err(WidgetNotFoundError(self.name, widget_name))  # type: ignore[arg-type]
+            return Err(WidgetNotFoundError(self.name, widget_name))
         handler = self._handlers.get(widget_name)
         if handler is None:
-            return Err(WidgetNotFoundError(self.name, widget_name))  # type: ignore[arg-type]
+            return Err(WidgetNotFoundError(self.name, widget_name))
 
         # Fetch data via handler
         data_result = await handler.get_data(params)

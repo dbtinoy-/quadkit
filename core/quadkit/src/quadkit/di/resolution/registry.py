@@ -9,7 +9,7 @@ all existing callers continue to work without modification.
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from quadkit.di.resolution.descriptor import ServiceDescriptor, ServiceScope
 from quadkit.di.resolution.store import ServiceStore
@@ -237,7 +237,9 @@ class ServiceRegistry:
         )
 
         try:
-            self._protocol_validator.validate_registration(service_type, implementation)  # type: ignore[arg-type]
+            self._protocol_validator.validate_registration(
+                cast("type", service_type), implementation
+            )
         except ProtocolValidationError as exc:
             raise RegistrationError(str(exc)) from exc
 

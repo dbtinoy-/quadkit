@@ -17,9 +17,10 @@ quadkit-storage provides a unified `BlobStore` interface over Amazon S3, Google 
 ```bash
 uv add quadkit-storage
 # Optional extras
-uv add "quadkit-storage[s3]"     # Amazon S3 (aiobotocore)
+uv add "quadkit-storage[aws]"    # Amazon S3 (aiobotocore)
 uv add "quadkit-storage[gcp]"    # Google Cloud Storage
 uv add "quadkit-storage[azure]"  # Azure Blob Storage
+uv add "quadkit-storage[codegen]" # CLI code-generation templates (jinja2)
 ```
 
 ## Quick Start
@@ -99,7 +100,31 @@ StorageModule.configure(config)
 | `drivers.azure.account_name` | — | `QK_STORAGE__DRIVERS__AZURE__ACCOUNT_NAME` | Azure storage account name |
 | `drivers.azure.container` | — | `QK_STORAGE__DRIVERS__AZURE__CONTAINER` | Azure blob container |
 | `drivers.local.root_dir` | — | `QK_STORAGE__DRIVERS__LOCAL__ROOT_DIR` | Root directory for local storage |
-| `service.max_file_size_mb` | `100` | `QK_STORAGE__SERVICE__MAX_FILE_SIZE_MB` | Maximum upload size in MB |
+| `service.max_file_size_mb` | `10` | `QK_STORAGE__SERVICE__MAX_FILE_SIZE_MB` | Maximum upload size in MB. Enforced on every upload. |
+| `service.allowed_mime_types` | `["image/jpeg", "image/png", "image/gif", "image/webp"]` | `QK_STORAGE__SERVICE__ALLOWED_MIME_TYPES` | Permitted upload MIME types. `[]` blocks all uploads; `["*/*"]` allows any. Enforced on every upload. |
+
+### Upload policy
+
+`service.max_file_size_mb` and `service.allowed_mime_types` are enforced by
+every driver the DI provider builds, before an upload is published:
+
+- an upload over the size limit raises `StorageError` and leaves no file
+  behind (the local driver rejects after streaming to a temp file but before
+  the atomic rename);
+- a MIME type outside the allowlist raises `StorageError`; `[]` blocks every
+  upload rather than meaning "no rules";
+- when byte-level detection is available (`python-magic` plus `libmagic`), a
+  payload whose bytes contradict its declared content type is refused, so a
+  file cannot be stored — and later served — under a type it does not have.
+
+Streams of unknown length (an async iterator with no `__len__`) skip the size
+check, because their length is not known until they are drained. Everything
+else is checked.
+
+A driver constructed directly (`LocalDriver(root_dir=...)` in a script or a
+test) applies no policy. That is deliberate: the alternative is silently
+imposing defaults the caller never chose. The DI provider always supplies the
+config, so deployed drivers are always enforced.
 
 ## Module Factory Methods
 

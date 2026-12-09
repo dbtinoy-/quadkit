@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadkit-cli"
-version = "0.0.50"
+version = "0.0.60"
 description = "Command-line interface for Quadkit Framework - Project scaffolding, code generation, and development tools"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -37,20 +37,19 @@ dependencies = [
     "click>=8.1.0,<9",
     "rich>=13.0.0,<14",
     "jinja2>=3.1.0,<4",
-    "quadkit>=0.0.50",
-    "quadkit-contracts>=0.0.50",
+    "quadkit>=0.0.60",
+    "quadkit-contracts>=0.0.60",
     "pyyaml>=6.0,<7",
     "httpx>=0.25.0,<1",
     "watchfiles>=0.21.0,<2",
-    "shellingham>=1.5.0,<2",
     "aiofiles>=23.0.0,<26",
-    "tomli>=2.0.0,<3",
+    "tomli-w>=1.0.0,<3",
 ]
 authors = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 maintainers = [
-    { name = "Quadkit Framework Team", email = "hello@oridecon.dev" },
+    {name = "Quadkit Framework Team", email = "team@oridecon.dev"},
 ]
 
 [project.license]
@@ -63,19 +62,26 @@ quadkit = "quadkit.cli.runtime.main:app"
 core = "quadkit.cli.contributors.core:CoreCliContributor"
 
 [project.optional-dependencies]
+shell = [
+    "ipython>=8.0.0,<10",
+]
+serializers = [
+    "cbor2>=5.0.0,<7",
+    "msgpack>=1.0.0,<2",
+]
 dev = [
     "black>=23.0.0,<27",
     "ruff>=0.1.0,<1",
     "mypy>=1.0.0,<3",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0,<10",
     "pytest-asyncio>=0.21.0,<2",
     "pytest-cov>=4.0.0,<8",
 ]
 all = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0,<10",
     "pytest-asyncio>=0.21.0,<2",
     "pytest-cov>=4.0.0,<8",
@@ -97,7 +103,7 @@ dev = [
     "tomli-w>=1.2.0",
 ]
 test = [
-    "quadkit-testing>=0.0.2",
+    "quadkit-testing>=0.0.60",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
@@ -112,9 +118,6 @@ target-version = "py311"
 extend-ignore = [
     "B025",  # except clause with duplicate exception — CLI catch patterns
     "PT028",  # pytest.deprecated_call — CLI test patterns
-    "S301",  # pickle: not used in admin; broad ignore to reduce noise
-    "S607",  # start process with partial executable path — subprocess patterns
-    "S701",  # jinja2 with autoescape disabled — template rendering
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -151,6 +154,14 @@ exclude = ["(?x)(^|/)templates/"]
 overrides = [
     { module = "tests.*", ignore_errors = true },
     { module = "docs.*", ignore_errors = true },
+    { module = "tomli", ignore_missing_imports = true },
+    { module = "tomli_w", ignore_missing_imports = true },
+    { module = "yaml", ignore_missing_imports = true },
+    { module = "click", ignore_missing_imports = true },
+    { module = "watchfiles", ignore_missing_imports = true },
+    { module = "httpx", ignore_missing_imports = true },
+    { module = "aiofiles", ignore_missing_imports = true },
+    { module = "aiofiles.*", ignore_missing_imports = true },
     { module = "msgpack", ignore_missing_imports = true },
 ]
 
@@ -166,6 +177,8 @@ markers = [
 addopts = ["--cov=quadkit.cli", "--cov-report=term", "--cov-fail-under=84"]
 
 [tool.hatch.build.targets.wheel]
+# Shared namespace files are owned by quadkit and quadkit-ai, respectively.
+exclude = ["/src/quadkit/py.typed"]
 packages = [
     "src/quadkit",
 ]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 
 from quadkit.auth.models.user import User, UserCredentials
 from quadkit.auth.storage._mongo_store import MongoDBUserStore
@@ -11,10 +11,18 @@ from quadkit.di.decorators import inject
 from quadkit.logging import get_logger
 from quadkit.serialization import dumps_str, loads
 
-if TYPE_CHECKING:
-    from quadkit.contracts import DatabaseProviderProtocol
-
 logger = get_logger(__name__)
+
+
+class RedisCapableProvider(Protocol):
+    """Structural provider surface needed by :class:`RedisUserStore`.
+
+    ``DatabaseProviderProtocol`` is SQL-oriented and declares no ``redis``
+    member; the store only needs the ``redis`` async-client attribute, so
+    it depends on this narrower structural contract instead.
+    """
+
+    redis: Any
 
 
 @inject
@@ -50,13 +58,17 @@ class RedisUserStore:
 
     def __init__(
         self,
-        db_provider: DatabaseProviderProtocol,
+        db_provider: RedisCapableProvider,
         prefix: str = "user:",
         ttl: int | None = None,
     ) -> None:
         self.db_provider = db_provider
         self.prefix = prefix
         self.ttl = ttl
+
+    @property
+    def _redis(self) -> Any:
+        return self.db_provider.redis
 
     async def _user_key(self, user_id: str) -> str:
         """Generate Redis key for user"""
@@ -155,9 +167,9 @@ class RedisUserStore:
             data["hashed_password"] = hashed_password
         data["previous_passwords"] = dumps_str([])
 
-        await self.db_provider.redis.hset(key, mapping=data)  # type: ignore[attr-defined]
+        await self._redis.hset(key, mapping=data)
         if self.ttl is not None:
-            await self.db_provider.redis.expire(key, self.ttl)  # type: ignore[attr-defined]
+            await self._redis.expire(key, self.ttl)
 
         logger.info("Cached user: %s", name)
         return user
@@ -165,7 +177,7 @@ class RedisUserStore:
     async def get_user_by_id(self, user_id: str) -> User | None:
         """Get user by ID"""
         key = await self._user_key(user_id)
-        data = await self.db_provider.redis.hgetall(key)  # type: ignore[attr-defined]
+        data = await self._redis.hgetall(key)
 
         if not data:
             return None
@@ -196,16 +208,16 @@ class RedisUserStore:
         key = await self._user_key(user.user_id)
         data = await self._data_from_user(user)
 
-        await self.db_provider.redis.hset(key, mapping=data)  # type: ignore[attr-defined]
+        await self._redis.hset(key, mapping=data)
         if self.ttl is not None:
-            await self.db_provider.redis.expire(key, self.ttl)  # type: ignore[attr-defined]
+            await self._redis.expire(key, self.ttl)
 
         logger.info("Updated cached user: %s", user.name)
 
     async def delete_user(self, user_id: str) -> None:
         """Delete a user"""
         key = await self._user_key(user_id)
-        await self.db_provider.redis.delete(key)  # type: ignore[attr-defined]
+        await self._redis.delete(key)
 
         logger.info("Deleted cached user: %s", user_id)
 
@@ -239,7 +251,7 @@ class RedisUserStore:
         Returns ``None`` if the user entry is not in the cache.
         """
         key = await self._user_key(user_id)
-        data = await self.db_provider.redis.hgetall(key)  # type: ignore[attr-defined]
+        data = await self._redis.hgetall(key)
         if not data:
             return None
         str_data = {
@@ -263,9 +275,9 @@ class RedisUserStore:
         if creds.hashed_password is not None:
             data["hashed_password"] = creds.hashed_password
 
-        await self.db_provider.redis.hset(key, mapping=data)  # type: ignore[attr-defined]
+        await self._redis.hset(key, mapping=data)
         if self.ttl is not None:
-            await self.db_provider.redis.expire(key, self.ttl)  # type: ignore[attr-defined]
+            await self._redis.expire(key, self.ttl)
 
         logger.info("Updated cached credentials for user: %s", creds.user_id)
 

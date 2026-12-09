@@ -8,6 +8,7 @@ import pytest
 
 from quadkit.contracts.workflow.content_checkpoint import (
     ContentCheckpointEntry,
+    ContentCheckpointKey,
     ContentCheckpointStoreProtocol,
 )
 from quadkit.workflow.saga.content_addressed import (
@@ -76,7 +77,7 @@ class TestContentAddressedSagaBlobOffload:
         call_args = blob_store.upload.await_args
         assert call_args is not None
         path = call_args.kwargs.get("path") or call_args.args[0]
-        assert "checkpoints/gen/" in path
+        assert path.startswith("checkpoints/v2/")
 
         # Checkpoint entry should reference the blob, not store output inline
         checkpoint_set_args = checkpoint_store.set.await_args
@@ -122,9 +123,11 @@ class TestContentAddressedSagaBlobOffload:
         stage = ContentAddressedStage("gen", handler, "v1")
         saga.add_stage(stage)
 
+        key = ContentCheckpointKey.compute("gen", None, {}, "v1", {})
+        blob_ref = saga._blob_path(key, b'{"embedding": [0.1, 0.2]}')
         cached = ContentCheckpointEntry(
             output=None,
-            output_blob_ref="checkpoints/gen/abc123",
+            output_blob_ref=blob_ref,
             completed_at=datetime(2026, 6, 3),
             stage_handler_version="v1",
             output_size_bytes=100,
@@ -133,7 +136,7 @@ class TestContentAddressedSagaBlobOffload:
 
         result = await saga.run_stage(stage, {})
 
-        blob_store.download.assert_awaited_once_with("checkpoints/gen/abc123")
+        blob_store.download.assert_awaited_once_with(blob_ref)
         handler.assert_not_awaited()
         assert result == {"embedding": [0.1, 0.2]}
 

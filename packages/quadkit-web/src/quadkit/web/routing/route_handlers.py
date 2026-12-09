@@ -250,7 +250,12 @@ class CoreRouteHandler:
             TypeError,
             UnresolvableDependencyError,
         ) as _exc:
-            logger.debug("quickstart_app_resolution_skipped", reason=str(_exc))
+            logger.debug(
+                "quickstart_app_resolution_skipped",
+                # raw-exception-log: DEBUG on the quickstart fast path; a DI
+                # resolution error whose message names the missing type.
+                reason=str(_exc),
+            )
 
         pending = getattr(qk_app, "_pending_routes", [])
         if not isinstance(pending, (list, tuple)):
@@ -329,7 +334,10 @@ class ControllerRouteHandler:
             RuntimeError,
             TypeError,
         ) as exc:
-            logger.debug("module_controller_discovery_skipped", reason=str(exc))
+            logger.debug(
+                "module_controller_discovery_skipped",
+                error_type=type(exc).__name__,
+            )
 
         for controller_cls in controllers_to_register:
             await manager.register_controller_routes(controller_cls, app.container)
@@ -371,7 +379,7 @@ class OpenAPIRouteHandler:
                 register_openapi_routes,
             )
 
-            register_openapi_routes(manager.provider)  # type: ignore[arg-type]
+            register_openapi_routes(manager.provider)
 
 
 class HealthRouteHandler:
@@ -380,7 +388,7 @@ class HealthRouteHandler:
     async def register(self, manager: WebRouterManager, app: Application) -> None:
         from quadkit.web.routing.health import register_health_route
 
-        register_health_route(manager.provider, app)  # type: ignore[arg-type]
+        register_health_route(manager.provider, app)
 
 
 class DebugRouteHandler:
@@ -392,7 +400,7 @@ class DebugRouteHandler:
                 register_debug_routes,
             )
 
-            register_debug_routes(manager.provider)  # type: ignore[arg-type]
+            register_debug_routes(manager.provider)
 
 
 class RouteHandlerRegistry:

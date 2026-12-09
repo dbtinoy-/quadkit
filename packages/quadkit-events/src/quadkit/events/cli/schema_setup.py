@@ -29,5 +29,5 @@ async def ensure_saga_records(db: DatabaseProviderProtocol) -> SchemaSetupOutcom
                 else SchemaSetupResult.CREATED
             )
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — any setup failure becomes a FAILED outcome the CLI reports
         return SchemaSetupOutcome(status=SchemaSetupResult.FAILED, message=str(exc))

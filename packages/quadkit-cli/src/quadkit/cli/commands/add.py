@@ -7,6 +7,7 @@ from pathlib import Path
 import typer
 import yaml
 
+from quadkit.cli.lib.redact import scrub_text
 from quadkit.cli.output import OutputManager
 from quadkit.cli.registry.provider import ProviderInstaller, ProviderRegistry
 
@@ -49,7 +50,7 @@ def main(
     config_path = Path("application.yaml")
     if config_path.exists():
         try:
-            with open(config_path) as f:
+            with open(config_path, encoding="utf-8") as f:
                 config_data = yaml.safe_load(f) or {}
 
             for key, value in info.config.items():
@@ -61,11 +62,11 @@ def main(
                         f"{key} section already exists in application.yaml, skipping.",
                     )
 
-            with open(config_path, "w") as f:
+            with open(config_path, "w", encoding="utf-8") as f:
                 yaml.dump(config_data, f, sort_keys=False)
 
         except Exception as e:  # noqa: BLE001 — any yaml failure is a CLI error, never a traceback
-            out.error(f"Failed to update application.yaml: {e}")
+            out.error(f"Failed to update application.yaml: {scrub_text(str(e))}")
     else:
         out.warning("application.yaml not found, skipping config update.")
 

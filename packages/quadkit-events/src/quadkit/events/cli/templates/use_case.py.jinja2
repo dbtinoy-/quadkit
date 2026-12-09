@@ -31,7 +31,7 @@ from __future__ import annotations
 
 {% if has_datetime_outputs or has_time_outputs %}import re as _output_re
 {% endif %}{% if has_datetime_outputs %}from datetime import UTC as _output_utc
-{% endif %}{% if json_checks or output_fields %}import json as _json
+{% endif %}{% if json_checks or output_fields or output_contract_enabled %}import json as _json
 {% endif %}{% if needs_math %}import math
 {% endif %}from dataclasses import dataclass, field
 {% if needs_sql_datetime %}from datetime import UTC as _sql_utc
@@ -130,7 +130,9 @@ def _is_sql_datetime(value: datetime) -> bool:
         return False
 {% endif %}
 {% if json_checks or has_json_outputs %}
-def _is_strict_json_object(value: Any, *, storage_text: bool = False) -> bool:
+def _is_strict_json_object(
+    value: Any, *, storage_text: bool = False, max_bytes: int | None = None
+) -> bool:
     """Check the full JSON tree without coercing Python-only values."""
     if type(value) is not dict:
         return False
@@ -142,8 +144,10 @@ def _is_strict_json_object(value: Any, *, storage_text: bool = False) -> bool:
             if storage_text and "\x00" in item:
                 return False
             try:
-                item.encode("utf-8")
+                encoded_size = len(item.encode("utf-8"))
             except UnicodeEncodeError:
+                return False
+            if max_bytes is not None and encoded_size > max_bytes:
                 return False
         elif type(item) is dict:
             if id(item) in seen:
@@ -163,7 +167,17 @@ def _is_strict_json_object(value: Any, *, storage_text: bool = False) -> bool:
     try:
         # Also rejects cycles, non-finite floats and values beyond the JSON
         # serializer's recursion or integer limits. Shared values are valid.
-        _json.dumps(value, allow_nan=False)
+        if max_bytes is None:
+            _json.dumps(value, allow_nan=False)
+        else:
+            size = 0
+            encoder = _json.JSONEncoder(
+                allow_nan=False, ensure_ascii=False, separators=(",", ":")
+            )
+            for chunk in encoder.iterencode(value):
+                size += len(chunk.encode("utf-8"))
+                if size > max_bytes:
+                    return False
     except (ValueError, TypeError, RecursionError, OverflowError, UnicodeError):
         return False
     return True
@@ -207,7 +221,7 @@ class {{ use_case_name }}Command(Command):
 {% endif %}
 
 
-{% if output_fields %}{% if has_uuid_outputs %}def _project_uuid(value: object) -> str:
+{% if output_fields or output_contract_enabled %}{% if has_uuid_outputs %}def _project_uuid(value: object) -> str:
     """Normalize typed UUIDs or canonical storage strings, never arbitrary coercion."""
     if type(value) is UUID:
         return str(value)
@@ -297,7 +311,7 @@ def _project_nullable_json(value: object, *, storage_text: bool = False) -> dict
     return None if value is None else _project_json(value, storage_text=storage_text)
 
 
-{% endif %}@dataclass(frozen=True, kw_only=True)
+{% endif %}{% if output_fields %}@dataclass(frozen=True, kw_only=True)
 class {{ use_case_name }}Output:
     """Explicit projection of inputs and the intended post-write aggregate.
 
@@ -320,12 +334,13 @@ class {{ use_case_name }}Output:
             object.__setattr__(self, {{ slot.name | tojson }}, _project_json(self.{{ slot.name }}))
 {% endif %}{% endfor %}
 
-{% endif %}@dataclass(frozen=True, kw_only=True)
+{% endif %}{% if output_contract_enabled %}{{ output_contract_source }}
+{% endif %}{% endif %}@dataclass(frozen=True, kw_only=True)
 class {{ use_case_name }}Result:
     """Outcome of a {{ use_case_name }} execution."""
 
     success: bool
-{% if output_fields %}    output: {{ use_case_name }}Output | None = None
+{% if output_fields or output_contract_enabled %}    output: {{ output_type }} | None = None
 {% endif %}    aggregate_id: UUID | None = None
     message: str = ""
     data: dict[str, Any] = field(default_factory=dict)
@@ -337,12 +352,10 @@ class {{ use_case_name }}Handler(
 ):
     """Handle :class:`{{ use_case_name }}Command`.
 
-    Handler sequence: load → guard → write → save → optional event-store
-    append → optional job runner. {% if inbox_notification %}The inbox intent is committed inside
+    Handler sequence: load → guard → write → save{% if stages %} → event-store append{% endif %}{% if enqueues %} → job enqueue{% endif %}. {% if inbox_notification %}The inbox intent is committed inside
     the repository transition transaction; actual delivery is a separate worker.
-    Other effects are refused for this opt-in.{% else %}Effects are not atomic with the repository
-    update.{% endif %} An injected event store may not provide an outbox, and a missing
-    optional runner skips its job; the application must establish delivery.
+    Other effects are refused for this opt-in.{% else %}Standalone effects are not atomic with the repository
+    update.{% endif %}{% if stages %} An injected event store may not provide an outbox.{% endif %}{% if has_required_enqueues %} Required enqueues fail closed when the runner is unavailable or the enqueue raises/rejects; ordinary errors return a partial-failure result after the aggregate write. Task cancellation propagates and may occur after the write.{% endif %}{% if has_optional_enqueues %} An absent optional runner skips its job.{% endif %}{% if stages or enqueues %} The application must establish its own delivery guarantees.{% endif %}
 {% if transition %}
     A transition requires the configured from-state and writes the to-state.
     A command arriving against an aggregate already in any other state fails
@@ -584,7 +597,8 @@ class {{ use_case_name }}Handler(
 {% endfor %}        aggregate.update(counter_values)
 {% endif %}{% if transition %}        aggregate[{{ transition.field | tojson }}] = {{ transition.to_literal }}
 {% endif %}{% for write in writes %}        aggregate[{{ write.field | tojson }}] = {{ write.expression }}
-{% endfor %}{% if output_fields %}        try:
+{% endfor %}{% if output_contract_enabled %}{{ output_contract_build_source }}
+{% elif output_fields %}        try:
             # Repository projections are untrusted until the DTO validates them.
             _output_values: dict[str, Any] = {
 {% for slot in output_fields %}                {{ slot.name | tojson }}: {{ slot.expression }},
@@ -683,6 +697,17 @@ class {{ use_case_name }}Handler(
                 message="{{ use_case_snake }}: aggregate written but job enqueue was rejected",
 {% if typed_outcomes %}                code="enqueue_failed",
 {% endif %}            )
+        except Exception:
+            # Infrastructure exceptions may be raised instead of returned as
+            # TaskQueueError. Keep the post-commit failure explicit without
+            # leaking backend details or masking it as an uncommitted conflict.
+            return {{ use_case_name }}Result(
+                success=False,
+                aggregate_id=aggregate_id,
+                message="{{ use_case_snake }}: aggregate written but job enqueue outcome is unknown",
+                data={"enqueue_status": "unknown"},
+{% if typed_outcomes %}                code="enqueue_failed",
+{% endif %}            )
 {% else %}        if self.{{ enqueue.runner_attr }} is not None:
             await self.{{ enqueue.runner_attr }}.run(
 {%- for slot in enqueue.payload %}
@@ -694,6 +719,6 @@ class {{ use_case_name }}Handler(
             aggregate_id=aggregate_id,
             message="{{ use_case_name }} executed",
             data={% if inbox_notification %}{"notification": "queued", "delivery_id": updated.unwrap()}{% else %}{}{% endif %},
-{% if output_fields %}            output=output,
+{% if output_fields or output_contract_enabled %}            output=output,
 {% endif %}
         )

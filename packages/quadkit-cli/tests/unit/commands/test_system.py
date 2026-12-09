@@ -103,3 +103,62 @@ class TestSystemCommand:
             mock_runtime_cls.from_entry_points.return_value = mock_runtime
             result = self.runner.invoke(system_app, ["health"])
             assert result.exit_code == 0
+
+
+class TestNoSecretLeakInErrors:
+    runner = CliRunner()
+
+    def test_doctor_check_failure_scrubs_secrets(self) -> None:
+        """A contributor check raising a DSN-bearing error must not leak it."""
+        from quadkit.cli.commands.system import app as system_app
+
+        class Boom:
+            name = "leaky-check"
+            check_path = "nonexistent_mod:fn"
+
+        with (
+            patch(
+                "quadkit.cli.commands.system.run_health_checks",
+                return_value={},
+            ),
+            patch(
+                "quadkit.cli.contributors.runtime.ContributorRuntime.from_entry_points"
+            ) as mock_ep,
+            patch(
+                "quadkit.cli.commands.system._resolve_callable",
+                side_effect=RuntimeError(
+                    "dial postgres://admin:s3cret-doctor@db:5432/app failed"
+                ),
+            ),
+        ):
+            mock_ep.return_value.doctor_checks = [Boom()]
+            result = self.runner.invoke(system_app, ["doctor"])
+
+        assert result.exit_code == 1  # the failing check fails the run
+        assert "s3cret-doctor" not in result.output
+        assert "<redacted>" in result.output
+
+    def test_providers_yaml_failure_scrubs_secrets(self) -> None:
+        """A yaml parse error carrying secrets must not leak them."""
+        import yaml
+
+        from quadkit.cli.commands.system import app as system_app
+
+        with (
+            patch(
+                "quadkit.cli.commands.system.Path.exists",
+                return_value=True,
+            ),
+            patch("builtins.open", create=True) as mock_open,
+            patch.object(
+                yaml,
+                "safe_load",
+                side_effect=yaml.YAMLError("bad line: token=s3cret-yaml"),
+            ),
+        ):
+            mock_open.return_value.__enter__.return_value = MagicMock()
+            result = self.runner.invoke(system_app, ["providers"])
+
+        assert result.exit_code == 0
+        assert "s3cret-yaml" not in result.output
+        assert "<redacted>" in result.output

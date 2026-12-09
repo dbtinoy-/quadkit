@@ -36,7 +36,7 @@ class SecurityConfig(BaseConfig):
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(
-        env_prefix=ENV_PREFIX,  # type: ignore[typeddict-unknown-key]
+        env_prefix=ENV_PREFIX,  # type: ignore[typeddict-unknown-key]  # extra key accepted by the runtime schema but absent from the TypedDict
         env_nested_delimiter=ENV_NESTED_DELIMITER,
         extra="ignore",
     )

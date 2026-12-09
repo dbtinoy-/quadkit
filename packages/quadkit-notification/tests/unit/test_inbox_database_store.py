@@ -406,3 +406,102 @@ def test_inbox_hydration_restores_canonical_utc(timestamp):
     message = DatabaseInboxStore._row_to_message(row)
     assert message.created_at == datetime(2026, 11, 3, 12, 0, 0, 123456, tzinfo=UTC)
     assert message.created_at.tzinfo is UTC
+
+
+class _TableAwareDb:
+    """A database that only answers a SELECT for tables that were created.
+
+    This is the property a MagicMock cannot express and the one the bug turned
+    on: whether the store's table exists *yet*. A mock answers every query, so
+    it reported healthy for a database that had no table at all.
+    """
+
+    def __init__(self) -> None:
+        self.tables: set[str] = set()
+        self.created: list[str] = []
+
+    async def execute_query(self, sql: str, params: list | None = None) -> QueryResult:
+        statement = " ".join(sql.split())
+        if statement.startswith("CREATE TABLE IF NOT EXISTS"):
+            name = statement.split("CREATE TABLE IF NOT EXISTS", 1)[1].split("(")[0].strip()
+            self.tables.add(name)
+            self.created.append(name)
+            return QueryResult(rows=[], row_count=0, execution_time=0.0, success=True)
+        if statement.startswith("CREATE INDEX"):
+            return QueryResult(rows=[], row_count=0, execution_time=0.0, success=True)
+        if statement.startswith("SELECT") and " FROM " in statement:
+            table = statement.split(" FROM ", 1)[1].split()[0].strip()
+            if table not in self.tables:
+                return QueryResult(
+                    rows=[], row_count=0, execution_time=0.0, success=False,
+                    error=f"no such table: {table}",
+                )
+            return QueryResult(rows=[], row_count=0, execution_time=0.0, success=True)
+        return QueryResult(rows=[], row_count=0, execution_time=0.0, success=True)
+
+
+@pytest.mark.asyncio
+async def test_prepare_creates_the_table_health_reads() -> None:
+    """A fresh store is ready before anything is written to it.
+
+    The store creates its table lazily on `save`, and the health probe only
+    reads. So a deployment that had not yet sent a notification reported
+    `/health/ready` as 503 naming `notification_inbox_messages` — a table that
+    the first message would have created. `prepare()` is called at boot now,
+    and this pins that health does not depend on someone having been notified.
+    """
+
+    db = _TableAwareDb()
+    store = DatabaseInboxStore(db=db)
+
+    before = await store.health_check()
+    assert before.status == HealthStatus.UNHEALTHY, "no table yet — honestly unhealthy"
+
+    await store.prepare()
+
+    after = await store.health_check()
+    assert after.status == HealthStatus.HEALTHY
+    assert "notification_inbox_messages" in db.tables
+
+
+@pytest.mark.asyncio
+async def test_prepare_is_idempotent_and_cheap() -> None:
+    """Boot hooks can run twice (a reload, a second provider); the SQL does not."""
+
+    db = _TableAwareDb()
+    store = DatabaseInboxStore(db=db)
+
+    await store.prepare()
+    first = len(db.created)
+    await store.prepare()
+
+    assert len(db.created) == first, "a second prepare must not re-issue the DDL"
+
+
+@pytest.mark.asyncio
+async def test_a_write_does_not_re_issue_the_ddl_after_prepare() -> None:
+    """The every-write CREATE TABLE batch is gone once the table is known."""
+
+    db = _TableAwareDb()
+    store = DatabaseInboxStore(db=db)
+    await store.prepare()
+    created_after_prepare = len(db.created)
+
+    db.execute_insert = AsyncMock(  # type: ignore[method-assign]
+        return_value=InsertResult(
+            inserted_id="1", affected_rows=1, execution_time=0.001, success=True
+        )
+    )
+    await store.save(
+        InboxMessage(
+            id="m1",
+            user_id="u1",
+            title="t",
+            body="b",
+            read=False,
+            created_at=datetime.now(UTC),
+            metadata={},
+        )
+    )
+
+    assert len(db.created) == created_after_prepare

@@ -106,6 +106,11 @@ class DatabaseRepositoryGenerator(GeneratorBase):
             has_foreign_keys=bool(foreign_keys),
             write_only_fields=write_only_fields,
             json_fields=json_fields,
+            temporal_fields=[
+                {"name": f.name, "type": python_type(f.type)}
+                for f in parsed_fields
+                if python_type(f.type) in {"date", "datetime", "time"}
+            ],
             entity_name=self._to_pascal_case(name),
             table_name=table_name,
             key_field=str(options.get("key_field") or "id"),

@@ -157,7 +157,7 @@ class CrudOperations(ABC):
                 sql,
                 values,
             )
-            inserted_id = await self._get_last_insert_id(ctx.conn, safe_table)  # type: ignore[arg-type]
+            inserted_id = await self._get_last_insert_id(ctx.conn, table)
 
         return InsertResult(
             inserted_id=inserted_id,

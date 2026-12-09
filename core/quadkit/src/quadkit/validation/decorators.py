@@ -10,7 +10,7 @@ import asyncio
 from collections.abc import Callable
 import functools
 import inspect
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 if TYPE_CHECKING:
     from quadkit.validation.engine.validator import ValidatorImpl
@@ -57,8 +57,8 @@ def validate_input(validator: ValidatorImpl[Any]) -> Callable[[F], F]:
             return func(*args, **kwargs)
 
         if asyncio.iscoroutinefunction(func):
-            return async_wrapper  # type: ignore[return-value]
-        return sync_wrapper  # type: ignore[return-value]
+            return cast("F", async_wrapper)
+        return cast("F", sync_wrapper)
 
     return decorator
 

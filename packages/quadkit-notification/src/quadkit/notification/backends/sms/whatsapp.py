@@ -18,6 +18,7 @@ from quadkit.contracts.core import HealthCheckResult, HealthStatus
 from quadkit.contracts.mailer import MessageDeliveryReceipt
 from quadkit.contracts.notification.types import SMSMessage
 from quadkit.logging import get_logger
+from quadkit.notification._redact import phone_hint
 from quadkit.notification.constants import DEFAULT_TWILIO_TIMEOUT, TWILIO_API_BASE
 from quadkit.notification.exceptions import TwilioNotificationError
 from quadkit.result import Err, Ok, Result
@@ -171,7 +172,13 @@ class WhatsAppBackend:
         self, message: SMSMessage
     ) -> Result[MessageDeliveryReceipt, NotificationError]:
         """Send via Twilio Messaging API."""
-        import aiohttp
+        try:
+            import aiohttp
+        except ImportError as exc:
+            raise ImportError(
+                "aiohttp is required for the Twilio WhatsApp provider. "
+                "Install with: pip install quadkit-notification[whatsapp]"
+            ) from exc
 
         url = f"{TWILIO_API_BASE}/Accounts/{self._account_sid}/Messages.json"
         headers = {
@@ -199,7 +206,7 @@ class WhatsAppBackend:
                     logger.warning(
                         "whatsapp.twilio_non_json_response",
                         status=resp.status,
-                        error=str(exc),
+                        error_type=type(exc).__name__,
                     )
                     return Err(
                         WhatsAppNotificationError(
@@ -215,7 +222,7 @@ class WhatsAppBackend:
                     )
                     logger.info(
                         "whatsapp.twilio_sent",
-                        to=message.to,
+                        to=[phone_hint(number) for number in message.to],
                         sid=body.get("sid"),
                     )
                     return Ok(receipt)
@@ -234,9 +241,11 @@ class WhatsAppBackend:
 
     async def _health_twilio(self, timeout: float) -> HealthCheckResult:
         """Health check via Twilio Account API."""
-        import aiohttp
-
+        # Inside the try: a missing optional transport must report
+        # UNHEALTHY, never raise out of a health check.
         try:
+            import aiohttp
+
             url = f"{TWILIO_API_BASE}/Accounts/{self._account_sid}.json"
             async with aiohttp.ClientSession() as session:
                 async with session.get(
@@ -298,7 +307,7 @@ class WhatsAppBackend:
                 logger.warning(
                     "whatsapp.meta_non_json_response",
                     status=resp.status_code,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
                 return Err(
                     WhatsAppMetaNotificationError(
@@ -316,7 +325,7 @@ class WhatsAppBackend:
                 )
                 logger.info(
                     "whatsapp.meta_sent",
-                    to=message.to,
+                    to=[phone_hint(number) for number in message.to],
                     wa_id=wa_id,
                 )
                 return Ok(receipt)

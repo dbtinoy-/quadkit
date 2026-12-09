@@ -7,8 +7,8 @@ response wrappers. Core dependencies are the pytest toolchain
 and `quadkit-contracts`.
 
 - **Install**: `pip install quadkit-testing` · Python `>= 3.11`
-- **Version** (versioned independently): `0.0.50`
-  → [stability policy](./stability.md)
+- **Version** (source manifest; versioned independently): `0.0.60`
+  → [stability policy](./stability.md); verify the version is published on PyPI before pinning it.
 - **Issues**: <https://github.com/dbtinoy-/quadkit/issues>
 
 ## Extras

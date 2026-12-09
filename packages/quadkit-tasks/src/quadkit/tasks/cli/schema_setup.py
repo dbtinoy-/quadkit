@@ -31,7 +31,7 @@ async def ensure_scheduled_jobs(db: DatabaseProviderProtocol) -> SchemaSetupOutc
                 else SchemaSetupResult.CREATED
             )
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — any setup failure becomes a FAILED outcome the CLI reports
         return SchemaSetupOutcome(
             status=SchemaSetupResult.FAILED,
             message=f"Schema setup failed ({safe_error_type(exc)})",
@@ -59,7 +59,7 @@ async def ensure_workflow_states(db: DatabaseProviderProtocol) -> SchemaSetupOut
                 else SchemaSetupResult.CREATED
             )
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — any setup failure becomes a FAILED outcome the CLI reports
         return SchemaSetupOutcome(
             status=SchemaSetupResult.FAILED,
             message=f"Schema setup failed ({safe_error_type(exc)})",

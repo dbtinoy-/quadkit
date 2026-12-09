@@ -97,8 +97,11 @@ async def test_run_all_exception(mocker):
     assert results["crash"].message == "ValueError: connection check failed"
     assert "crash" not in results["crash"].message
     warning_spy.warning.assert_called_once()
-    assert warning_spy.warning.call_args.kwargs["error"] == "crash"
-    assert warning_spy.warning.call_args.kwargs["component"] == "crash"
+    assert warning_spy.warning.call_args.kwargs == {
+        "component": "crash",
+        "error_type": "ValueError",
+    }
+    assert "error" not in warning_spy.warning.call_args.kwargs
 
 def test_aggregate_status():
     """Test status aggregation."""

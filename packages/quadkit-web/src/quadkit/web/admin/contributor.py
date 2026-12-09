@@ -162,7 +162,9 @@ class WebAdminContributor(BaseAdminContributor):
                 "request_rate": await container.resolve(RequestRateWidgetHandler),
             }
         except Exception as exc:  # noqa: BLE001
-            logger.warning("web_contributor.handlers_unavailable", error=str(exc))
+            logger.warning(
+                "web_contributor.handlers_unavailable", error_type=type(exc).__name__
+            )
 
     def get_routes(self) -> Sequence[AdminRouteSpec]:
         return [

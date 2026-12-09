@@ -34,7 +34,7 @@ class SqlMigrationsPage:
 
         try:
             migrations = await self._migration_manager.get_applied_migrations()
-        except Exception:
+        except Exception:  # noqa: BLE001 — an unreadable migration table renders an error page, not a 500
             return PageContent(
                 title="Migrations",
                 body=EmptyContent(

@@ -117,7 +117,9 @@ class DistributedLockProtocol:
             return False
 
         except Exception as e:  # noqa: BLE001 — any lock operation failure degrades gracefully, never a raw exception
-            logger.error("lock_acquire_failed", key=self.key, error=str(e))
+            logger.error(
+                "lock_acquire_failed", key=self.key, error_type=type(e).__name__
+            )
             return False
 
     async def release(self) -> bool:
@@ -163,7 +165,9 @@ class DistributedLockProtocol:
             return False
 
         except Exception as e:  # noqa: BLE001 — any lock operation failure degrades gracefully, never a raw exception
-            logger.error("lock_release_failed", key=self.key, error=str(e))
+            logger.error(
+                "lock_release_failed", key=self.key, error_type=type(e).__name__
+            )
             return False
 
     def _on_renewal_done(self, task: asyncio.Task[None]) -> None:
@@ -183,7 +187,7 @@ class DistributedLockProtocol:
             logger.error(
                 "lock_renewal_task_failed",
                 key=self.key,
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
 
     async def _renew_lock(self) -> None:
@@ -216,7 +220,9 @@ class DistributedLockProtocol:
             raise
 
         except Exception as e:  # noqa: BLE001 — any lock operation failure degrades gracefully, never a raw exception
-            logger.error("lock_renewal_failed", key=self.key, error=str(e))
+            logger.error(
+                "lock_renewal_failed", key=self.key, error_type=type(e).__name__
+            )
 
     @contextlib.asynccontextmanager
     async def lock(self) -> AsyncIterator[DistributedLockProtocol]:

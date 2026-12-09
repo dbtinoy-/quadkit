@@ -6,7 +6,7 @@ LLM client layer for the Quadkit Framework — OpenAI, Anthropic, Ollama, Cohere
 
 ## Overview
 
-LLM client layer for the Quadkit Framework. Provides typed, async-first clients for 15 providers, multi-provider routing, thinking/reasoning control, structured extraction, streaming, embeddings, and model management — all wired through the DI container via `LLMModule`. `configure()` with no arguments uses the defaults but boots the client eagerly, so the provider's API key (e.g. `OPENAI_API_KEY`) must be available; `stub()` is the test-safe path.
+LLM client layer for the Quadkit Framework. Provides typed, async-first clients for 15 providers, multi-provider routing, thinking/reasoning control, structured extraction, streaming, embeddings, and model management — all wired through the DI container via `LLMModule`. `configure()` with no arguments uses defaults and initializes the default client during application boot. Booting never requires an API key — it is only needed when the first request is made; `stub()` is the test-safe path.
 
 
 > Full documentation: [docs.quadkit.dev](https://docs.quadkit.dev)
@@ -17,6 +17,16 @@ uv add quadkit-ai-llm
 # Optional extras
 uv add "quadkit-ai-llm[openai,anthropic,ollama]"
 ```
+
+| Extra | Contents |
+| --- | --- |
+| `[openai]` / `[anthropic]` / `[ollama]` / `[groq]` / `[mistral]` / `[cohere]` / `[huggingface]` | provider SDKs |
+| `[cache]` | `redis` — response caching |
+| `[prompts]` | `jinja2` — prompt templates |
+| `[structured]` | `instructor` — structured outputs |
+| `[admin]` | `the optional provider` — LLM admin panels |
+| `[all]` | every provider extra above |
+| `[dev]` / `[test]` | tooling bundles |
 
 ## Quick Start
 
@@ -46,7 +56,7 @@ async with Application.boot(modules=[AppModule]) as app:
 
 ## Configuration
 
-> **Zero-config usage:** `LLMModule.configure()` with no arguments uses default settings (provider `openai`, model `gpt-4-turbo`), but the client is created eagerly at boot — set the provider's API key via config or the provider SDK env var first. For tests, use `LLMModule.stub()`.
+> **Zero-config usage:** `LLMModule.configure()` with no arguments uses default settings (provider `openai`, model `gpt-4-turbo`). Booting never requires an API key — the key (via config or the provider SDK env var) is only needed when the first request is made, and a missing SDK skips client registration with a warning instead of failing boot. For tests, use `LLMModule.stub()`.
 
 ### Option 1 — YAML file
 
@@ -104,6 +114,25 @@ LLMModule.configure(config)
 | `LLMModule.configure(routing=LLMConfig())` | Multi-provider routing cascade |
 | `LLMModule.stub()` | No-op client for tests |
 
+## Canonical surface
+
+122 root names in six groups — everything else is reachable from the owning
+submodule. Depend on the group that matches your job:
+
+| Group | Representative names |
+| --- | --- |
+| Clients | `OpenAIClient`, `AnthropicClient`, `OllamaClient`, `GroqClient`, `MistralClient`, `CohereClient`, `OpenRouterClient`, `SecureLLMClient`, `ProviderRegistry` (`AbstractLLMClient` and the rest live in `clients/`) |
+| Token counting | `create_token_counter`, `TiktokenCounter`, `CharEstimateCounter`, `TokenCount`, `TokenUsage` |
+| Structured output | `complete_with_json`, `complete_with_schema`, `PydanticOutputParser`, `JSONExtractor`, `InstructorExtractor` |
+| Pricing / routing | `PricingCostEstimator`, `CostEstimate`, `ModelSelector`, `create_cost_optimized_selector`, `enforce_pin_policy` |
+| Prompt security | `SecurePromptTemplate`, `create_assistant_template`, `create_data_extraction_template` |
+| Observability | `LLMRequestSentHook`, `LLMResponseReceivedHook`, `MetricsCollector`, `LLMCache` / `RedisLLMCache` |
+
+Errors (`LLMError` and siblings) and config (`LLMConfig`, `ClientConfig`,
+provider configs) round out the root. Observe completions through the hooks
+and metrics — no `EventBus` domain events ship (the never-published
+`LLMCompletionEvent` was removed in Wave 4).
+
 ## Key Features
 
 - **15 providers**: OpenAI, Anthropic, Google Gemini, Azure OpenAI, AWS Bedrock, Google Vertex AI, Ollama, Groq, Mistral, Cohere, DeepSeek, Fireworks, Together, Cloudflare Workers, OpenRouter
@@ -121,6 +150,17 @@ async with Application.boot(modules=[LLMModule.stub()]) as app:
     # your test code
     ...
 ```
+
+## Security
+
+- **Secret handling:** supply provider API keys via secret/config injection; never hardcode credentials.
+- **Error redaction:** provider-controlled exception messages/details/chains are sanitized by `sanitize_llm_error` before crossing package boundaries. Regression: `tests/unit/test_exception_redaction.py`.
+- **Audit/logging:** `LLMAuditBridge` emits metadata only (provider/model/tokens/request/prompt hash) - no raw prompts/completions/credentials.
+- **Prompt/response sensitivity:** treat prompts, completions, logs, traces, and error payloads as sensitive data.
+
+Use least-privilege provider keys and review log sink access, redaction and
+retention. Provider/model selection and fallback behavior require deployment
+validation; do not assume arbitrary downstream logs are sanitized.
 
 ## Key Source Files
 

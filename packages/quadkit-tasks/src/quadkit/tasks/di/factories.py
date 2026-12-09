@@ -6,7 +6,7 @@ Import through ``quadkit.tasks.di`` — the public API is re-exported there.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from quadkit.tasks.di.provider import TaskProvider
@@ -42,12 +42,14 @@ def create_provider_from_config(config: Any) -> TaskProvider:
 def create_memory_task_provider(
     worker_count: int = 1,
     enable_scheduler: bool = True,
+    max_payload_bytes: int | None = None,
 ) -> TaskProvider:
     """Create a TaskProvider backed by an in-memory queue.
 
     Args:
         worker_count: Number of worker coroutines to run concurrently.
         enable_scheduler: Whether to enable the cron job scheduler.
+        max_payload_bytes: Payload bound override; ``None`` keeps the default.
 
     Returns:
         TaskProvider with MemoryTaskQueue.
@@ -55,7 +57,10 @@ def create_memory_task_provider(
     from quadkit.tasks.backends import MemoryTaskQueue
     from quadkit.tasks.di.provider import TaskProvider
 
-    queue = MemoryTaskQueue()
+    kwargs: dict[str, Any] = (
+        {} if max_payload_bytes is None else {"max_payload_bytes": max_payload_bytes}
+    )
+    queue = MemoryTaskQueue(**kwargs)
     return TaskProvider(queue, worker_count, enable_scheduler)
 
 
@@ -64,6 +69,7 @@ def create_redis_task_provider(
     queue_name: str = "tasks",
     worker_count: int = 1,
     enable_scheduler: bool = True,
+    max_payload_bytes: int | None = None,
 ) -> TaskProvider:
     """Create a TaskProvider backed by a Redis queue.
 
@@ -72,6 +78,7 @@ def create_redis_task_provider(
         queue_name: Name of the Redis list used as the task queue.
         worker_count: Number of worker coroutines to run concurrently.
         enable_scheduler: Whether to enable the cron job scheduler.
+        max_payload_bytes: Payload bound override; ``None`` keeps the default.
 
     Returns:
         TaskProvider with RedisTaskQueue.
@@ -79,7 +86,10 @@ def create_redis_task_provider(
     from quadkit.tasks.backends import RedisTaskQueue
     from quadkit.tasks.di.provider import TaskProvider
 
-    queue = RedisTaskQueue(redis_url, queue_name)  # type: ignore[abstract]
+    kwargs: dict[str, Any] = (
+        {} if max_payload_bytes is None else {"max_payload_bytes": max_payload_bytes}
+    )
+    queue = cast("Any", RedisTaskQueue)(redis_url, queue_name, **kwargs)
     return TaskProvider(queue, worker_count, enable_scheduler)
 
 
@@ -88,6 +98,7 @@ def create_rabbitmq_task_provider(
     queue_name: str = "tasks",
     worker_count: int = 1,
     enable_scheduler: bool = True,
+    max_payload_bytes: int | None = None,
 ) -> TaskProvider:
     """Create a TaskProvider backed by a RabbitMQ queue.
 
@@ -96,6 +107,7 @@ def create_rabbitmq_task_provider(
         queue_name: Name of the AMQP queue.
         worker_count: Number of worker coroutines to run concurrently.
         enable_scheduler: Whether to enable the cron job scheduler.
+        max_payload_bytes: Payload bound override; ``None`` keeps the default.
 
     Returns:
         TaskProvider with RabbitMQTaskQueue.
@@ -103,7 +115,10 @@ def create_rabbitmq_task_provider(
     from quadkit.tasks.backends import RabbitMQTaskQueue
     from quadkit.tasks.di.provider import TaskProvider
 
-    queue = RabbitMQTaskQueue(amqp_url, queue_name)  # type: ignore[abstract]
+    kwargs: dict[str, Any] = (
+        {} if max_payload_bytes is None else {"max_payload_bytes": max_payload_bytes}
+    )
+    queue = cast("Any", RabbitMQTaskQueue)(amqp_url, queue_name, **kwargs)
     return TaskProvider(queue, worker_count, enable_scheduler)
 
 

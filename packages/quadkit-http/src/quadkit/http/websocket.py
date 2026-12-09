@@ -54,7 +54,7 @@ class WebSocketClient:
                 heartbeat=self.heartbeat,
                 autoping=True,
             )
-        except BaseException:
+        except BaseException:  # noqa: BLE001 — closes the socket session before propagating
             await self._session.close()
             self._session = None
             raise

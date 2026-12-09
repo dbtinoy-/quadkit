@@ -108,7 +108,7 @@ class GeminiClient(AbstractLLMClient):
         if key is None:
             msg = "GeminiClient requires api_key in ClientConfig"
             raise LLMAuthenticationError(msg)
-        return key.get_secret_value()
+        return str(key.get_secret_value())
 
     @property
     def _base_url(self) -> str:
@@ -130,7 +130,7 @@ class GeminiClient(AbstractLLMClient):
     # LLMClientProtocol protocol implementation
     # ──────────────────────────────────────────────────────────────────
 
-    async def _do_complete(  # type: ignore[override]
+    async def _do_complete(  # type: ignore[override]  # base signature variance
         self,
         messages: list[dict[str, Any]],
         *,
@@ -253,7 +253,7 @@ class GeminiClient(AbstractLLMClient):
 
         return Ok(_to_async())
 
-    async def _do_chat(  # type: ignore[override]
+    async def _do_chat(  # type: ignore[override]  # base signature variance
         self,
         messages: list[dict[str, Any]],
         tools: list[Any] | None = None,
@@ -358,8 +358,6 @@ class GeminiClient(AbstractLLMClient):
                 detail = payload.get("message")
         if not isinstance(detail, str):
             detail = response.text
-        if not isinstance(detail, str):
-            return False
         lowered = detail.casefold()
         return "not found" in lowered or "does not exist" in lowered
 

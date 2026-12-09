@@ -6,6 +6,7 @@ This module is an internal implementation detail; import
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 import jwt
@@ -70,7 +71,7 @@ class _JWTRefreshMixin(_JWTRevocationMixin):
         try:
             return Ok(await self.refresh_access_token(refresh_token))
         except BlacklistedTokenError as e:
-            return Err(TokenBlacklistedError(str(e)))  # type: ignore[arg-type]
+            return Err(TokenBlacklistedError(str(e)))
         except AuthTokenError as e:
             return Err(ContractsTokenError(str(e)))
 
@@ -81,9 +82,9 @@ class _JWTRefreshMixin(_JWTRevocationMixin):
 
         Implements one-time-use refresh token rotation (RTR).  The incoming
         refresh token is verified, immediately blacklisted, and a fresh token
-        pair is issued.  If the token is already blacklisted (reuse-attack
-        vector), all sessions for the affected user are revoked and the call
-        returns ``Err``.
+        pair is issued. A token already blacklisted at verification triggers
+        a best-effort account-wide revocation; an atomic-claim race loser is
+        denied without that additional revocation.
 
         Args:
             refresh_token: The current refresh token JWT string to exchange.
@@ -115,11 +116,16 @@ class _JWTRefreshMixin(_JWTRevocationMixin):
                 )
             )
         except BlacklistedTokenError as e:
-            return Err(TokenBlacklistedError(str(e)))  # type: ignore[arg-type]
+            return Err(TokenBlacklistedError(str(e)))
         except AuthTokenError as e:
             return Err(ContractsTokenError(str(e)))
 
-    async def refresh_access_token(self, refresh_token: str) -> AuthToken:
+    async def refresh_access_token(
+        self,
+        refresh_token: str,
+        *,
+        resolve_user: Callable[[str], Awaitable[User | None]] | None = None,
+    ) -> AuthToken:
         """Create new access token from refresh token with rotation.
 
         The used refresh token is consumed before a replacement is issued.
@@ -127,11 +133,17 @@ class _JWTRefreshMixin(_JWTRevocationMixin):
         AtomicTokenClaimProtocol. Legacy backends still use verify then revoke;
         they do not gain distributed atomicity from this method.
 
-        If a blacklisted refresh token is presented, it indicates a potential
-        reuse attack. In this case, all tokens for the user are invalidated
-        using the existing account-wide sentinel policy. Revocation failures
-        never turn the denied refresh into success, and the error does not claim
-        that every session was successfully revoked. This is not family-scoped
+        When a trusted ``resolve_user`` is supplied, the verified subject is
+        resolved after the refresh token is consumed; missing, inactive, or
+        mismatched identities are refused and new claims come from the current
+        user, not stale token claims. This check is not atomic with the identity
+        store. Without a resolver this low-level API is stateless and cannot
+        enforce account lifecycle; use AuthenticationService for managed users.
+
+        If verification finds a blacklisted refresh token, account-wide
+        revocation is attempted on a best-effort basis. An atomic-claim race
+        loser is denied but does not attempt account-wide revocation. Revocation
+        failures never turn denial into success. This is not family-scoped
         refresh lineage or a browser-session recovery protocol.
 
         Raises:
@@ -149,9 +161,10 @@ class _JWTRefreshMixin(_JWTRevocationMixin):
         if result.is_err():
             error = result.unwrap_err()
             if isinstance(error, TokenBlacklistedError):
-                # TOKEN REUSE DETECTED!
-                # If we try to use a blacklisted refresh token, someone might have stolen it.
-                # Invalidate EVERYTHING for this user.
+                # verify_token reached the blacklist only after validating the
+                # signature, type, expiry and audience of this exact token.
+                # A blacklisted token may also reflect an account-wide sentinel,
+                # not necessarily reuse; revocation is best-effort in either case.
                 try:
                     unverified_payload = jwt.decode(
                         refresh_token, options={"verify_signature": False}
@@ -166,12 +179,8 @@ class _JWTRefreshMixin(_JWTRevocationMixin):
                         if revoked.is_err():
                             raise RuntimeError("User token revocation failed")
                 except Exception:  # noqa: BLE001 — revocation is best-effort; the BlacklistedTokenError below must still be raised
-                    self.logger.exception(
+                    self.logger.error(
                         "Failed to revoke user tokens after reuse detection",
-                    )
-                except (jwt.DecodeError, jwt.InvalidTokenError, ValueError, KeyError):
-                    self.logger.exception(
-                        "Unexpected error during session revocation",
                     )
                 raise BlacklistedTokenError(
                     "Refresh token reuse detected; refresh denied.",
@@ -194,14 +203,39 @@ class _JWTRefreshMixin(_JWTRevocationMixin):
             if revoked.is_err():
                 raise AuthTokenError("Refresh token revocation failed")
 
-        # Create new token pair from token claims
-        user = User(
-            user_id=verified.user_id,
-            name=verified.name,
-            email=verified.email,
-            roles=verified.roles,
-            permissions=verified.permissions,
-        )
+        if resolve_user is not None:
+            # Consumed first: an inactive/deleted identity cannot later reuse the
+            # same refresh token merely because the account is reactivated.
+            # Store errors propagate; no credentials are minted on lookup failure.
+            if not verified.user_id:
+                raise AuthTokenError("Refresh identity unavailable or inactive")
+            user = await resolve_user(verified.user_id)
+            # None always failed the identity match below (verified.user_id
+            # is non-empty here); the explicit check just names it and
+            # narrows the type for create_token_pair.
+            if user is None:
+                raise AuthTokenError("Refresh identity unavailable or inactive")
+            if (
+                getattr(user, "user_id", None) != verified.user_id
+                or getattr(user, "is_active", None) is not True
+            ):
+                raise AuthTokenError("Refresh identity unavailable or inactive")
+        else:
+            # Legacy low-level stateless path. It has no live identity check.
+            user = User(
+                user_id=verified.user_id,
+                name=verified.name,
+                email=verified.email,
+                roles=verified.roles,
+                permissions=verified.permissions,
+            )
+
+        # The token can expire while a blacklist write or identity lookup is in
+        # progress. Do not issue a replacement after its verified expiry.
+        from quadkit.primitives import clock as ambient_clock
+
+        if ambient_clock.now() >= verified.expires_at:
+            raise AuthTokenError("Refresh token expired during exchange")
 
         from quadkit.auth.hooks import AuthTokenRefreshedHook
 

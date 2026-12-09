@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from quadkit.contracts.data.identifiers import Column, Table
@@ -15,6 +15,7 @@ from quadkit.sql.exceptions import (
     DatabaseTimeoutError,
     QueryError,
     RepositoryError,
+    TenantScopingError,
 )
 
 logger = get_logger(__name__)
@@ -45,7 +46,20 @@ def _lock_clause(provider: Any, lock: bool) -> str:
     return " FOR UPDATE" if provider_dialect(provider) in _LOCKING_DIALECTS else ""
 
 
-class _ReadMixin:
+if TYPE_CHECKING:
+
+    class _ReadMixinBase:
+        _apply_filters_to_query: Any
+        _key_col: Any
+        _rls_apply: Any
+        _row_to_entity: Any
+        _table: Any
+        provider: Any
+else:
+    _ReadMixinBase = object
+
+
+class _ReadMixin(_ReadMixinBase):
     """Provides ``find_by_id``, ``find_many``, ``find_one``, ``count``, ``exists``."""
 
     _table: Table
@@ -68,18 +82,22 @@ class _ReadMixin:
             The entity or ``None``.
 
         Raises:
+            TenantScopingError: When a required tenant is not active.
+            NoSecurityPolicyError: When a required RLS scope is not active.
             RepositoryError: On database failure.
         """
         try:
             fields = ", ".join(str(Column(c)) for c in columns) if columns else "*"
             query = f"SELECT {fields} FROM {self._table} WHERE {self._key_col} = ?"  # noqa: S608 -- self._table/_key_col are validated Table()/Column() identifiers
-            if self.soft_delete_enabled and not include_deleted:  # type: ignore[attr-defined]
-                query += " AND deleted_at IS NULL"
-
             param_key = str(key) if isinstance(key, UUID) else key
-            rls_params: list[Any] = [param_key]
-            query, rls_params = self._rls_apply(query, rls_params, "SELECT")  # type: ignore[attr-defined]
-            result = await self.provider.execute_query(query, rls_params)  # type: ignore[attr-defined]
+            params: list[Any] = [param_key]
+            query = await self._apply_filters_to_query(
+                query, params, {}, include_deleted
+            )
+            query, params = self._rls_apply(query, params, "SELECT")
+            result = await self.provider.execute_query(query, params)
+        except TenantScopingError:
+            raise
         except RepositoryError:
             raise
         except (
@@ -94,8 +112,10 @@ class _ReadMixin:
             )
             raise RepositoryError("Failed to find entity") from err
         else:
-            if result.success and result.rows:
-                return self._row_to_entity(result.rows[0])  # type: ignore[attr-defined]
+            if not result.success:
+                raise RepositoryError("Failed to find entity")
+            if result.rows:
+                return self._row_to_entity(result.rows[0])
             return None
 
     async def find_many(
@@ -134,12 +154,12 @@ class _ReadMixin:
             RepositoryError: On invalid sort field or database failure.
         """
         fields = ", ".join(str(Column(c)) for c in columns) if columns else "*"
-        base_query = f"SELECT {fields} FROM {self._table}"  # noqa: S608 -- self._table is a validated Table(); fields are Column()-validated  # type: ignore[attr-defined]
+        base_query = f"SELECT {fields} FROM {self._table}"  # noqa: S608 -- self._table is a validated Table(); fields are Column()-validated
         params: list[Any] = []
 
         initial_filters = dict(filters)
 
-        query = await self._apply_filters_to_query(  # type: ignore[attr-defined]
+        query = await self._apply_filters_to_query(
             base_query,
             params,
             filters,
@@ -150,7 +170,7 @@ class _ReadMixin:
         if not initial_filters and " WHERE " not in query.upper():
             query += " WHERE 1=1"
 
-        query, params = self._rls_apply(query, params, "SELECT")  # type: ignore[attr-defined]
+        query, params = self._rls_apply(query, params, "SELECT")
 
         if sort_by:
             order_by = self._order_by_clause(sort_by, sort_order, allowed_sort_fields)
@@ -165,15 +185,15 @@ class _ReadMixin:
             query += " OFFSET ?"
             params.append(offset)
 
-        query += _lock_clause(self.provider, lock)  # type: ignore[attr-defined]
+        query += _lock_clause(self.provider, lock)
 
         try:
             logger.debug(
                 "Executing find_many on %s: %s",
-                getattr(self.provider, "name", "unknown"),  # type: ignore[attr-defined]
+                getattr(self.provider, "name", "unknown"),
                 len(params),
             )
-            result = await self.provider.execute_query(  # type: ignore[attr-defined]
+            result = await self.provider.execute_query(
                 query,
                 params if params else None,
             )
@@ -189,9 +209,9 @@ class _ReadMixin:
             )
             raise RepositoryError("Failed to find entities with criteria") from err
         else:
-            if result.success:
-                return [self._row_to_entity(row) for row in result.rows]  # type: ignore[attr-defined]
-            return []
+            if not result.success:
+                raise RepositoryError("Failed to find entities with criteria")
+            return [self._row_to_entity(row) for row in result.rows]
 
     @staticmethod
     def _order_by_clause(
@@ -282,21 +302,21 @@ class _ReadMixin:
         """
         try:
             fields = ", ".join(str(Column(c)) for c in columns) if columns else "*"
-            base_query = f"SELECT {fields} FROM {self._table}"  # noqa: S608 -- self._table is a validated Table(); fields are Column()-validated  # type: ignore[attr-defined]
+            base_query = f"SELECT {fields} FROM {self._table}"  # noqa: S608 -- self._table is a validated Table(); fields are Column()-validated
             params: list[Any] = []
 
-            query = await self._apply_filters_to_query(  # type: ignore[attr-defined]
+            query = await self._apply_filters_to_query(
                 base_query,
                 params,
                 filters,
                 include_deleted,
                 filter_expressions,
             )
-            query, params = self._rls_apply(query, params, "SELECT")  # type: ignore[attr-defined]
+            query, params = self._rls_apply(query, params, "SELECT")
             query += " LIMIT 1"
-            query += _lock_clause(self.provider, lock)  # type: ignore[attr-defined]
+            query += _lock_clause(self.provider, lock)
 
-            result = await self.provider.execute_query(  # type: ignore[attr-defined]
+            result = await self.provider.execute_query(
                 query,
                 params if params else None,
             )
@@ -312,8 +332,10 @@ class _ReadMixin:
             )
             raise RepositoryError("Failed to find entity") from err
         else:
-            if result.success and result.rows:
-                return self._row_to_entity(result.rows[0])  # type: ignore[attr-defined]
+            if not result.success:
+                raise RepositoryError("Failed to find entity")
+            if result.rows:
+                return self._row_to_entity(result.rows[0])
             return None
 
     async def count(
@@ -332,19 +354,19 @@ class _ReadMixin:
             RepositoryError: On database failure.
         """
         try:
-            base_query = f"SELECT COUNT(*) as count FROM {self._table}"  # noqa: S608 -- self._table is a validated Table() identifier  # type: ignore[attr-defined]
+            base_query = f"SELECT COUNT(*) as count FROM {self._table}"  # noqa: S608 -- self._table is a validated Table() identifier
             params: list[Any] = []
 
-            query = await self._apply_filters_to_query(  # type: ignore[attr-defined]
+            query = await self._apply_filters_to_query(
                 base_query,
                 params,
                 filters,
                 include_deleted,
                 filter_expressions,
             )
-            query, params = self._rls_apply(query, params, "SELECT")  # type: ignore[attr-defined]
+            query, params = self._rls_apply(query, params, "SELECT")
 
-            result = await self.provider.execute_query(query, params)  # type: ignore[attr-defined]
+            result = await self.provider.execute_query(query, params)
         except (
             DatabaseError,
             QueryError,
@@ -357,7 +379,9 @@ class _ReadMixin:
             )
             raise RepositoryError("Failed to count entities with criteria") from err
         else:
-            if result.success and result.rows:
+            if not result.success:
+                raise RepositoryError("Failed to count entities with criteria")
+            if result.rows:
                 return int(result.rows[0]["count"])
             return 0
 
@@ -382,19 +406,19 @@ class _ReadMixin:
             RepositoryError: On database failure.
         """
         try:
-            base_query = f"SELECT COUNT(*) as count FROM {self._table}"  # noqa: S608 -- self._table is a validated Table() identifier  # type: ignore[attr-defined]
+            base_query = f"SELECT COUNT(*) as count FROM {self._table}"  # noqa: S608 -- self._table is a validated Table() identifier
             params: list[Any] = []
 
-            query = await self._apply_filters_to_query(  # type: ignore[attr-defined]
+            query = await self._apply_filters_to_query(
                 base_query,
                 params,
                 filters,
                 include_deleted,
                 filter_expressions,
             )
-            query, params = self._rls_apply(query, params, "SELECT")  # type: ignore[attr-defined]
+            query, params = self._rls_apply(query, params, "SELECT")
 
-            result = await self.provider.execute_query(  # type: ignore[attr-defined]
+            result = await self.provider.execute_query(
                 query,
                 params if params else None,
             )

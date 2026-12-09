@@ -9,6 +9,7 @@ import pytest
 
 from quadkit.contracts.data.sql.database import (
     DatabaseProviderProtocol,
+    DeleteResult,
     QueryResult,
 )
 from quadkit.contracts.workflow.content_checkpoint import (
@@ -39,23 +40,25 @@ def _query_result(rows: list[dict[str, object]]) -> QueryResult:
     )
 
 
-@pytest.fixture()
+@pytest.fixture
 def provider() -> MagicMock:
     p = MagicMock(spec=DatabaseProviderProtocol)
     p.transaction = MagicMock(return_value=_NoopTransaction())
     p.execute = AsyncMock(return_value=_query_result([]))
     p.execute_query = AsyncMock(return_value=_query_result([]))
     p.execute_insert = AsyncMock()
-    p.execute_delete = AsyncMock()
+    p.execute_delete = AsyncMock(
+        return_value=DeleteResult(affected_rows=1, execution_time=0.0, success=True)
+    )
     return p
 
 
-@pytest.fixture()
+@pytest.fixture
 def store(provider: MagicMock) -> DatabaseContentCheckpointStore:
     return DatabaseContentCheckpointStore(provider)
 
 
-@pytest.fixture()
+@pytest.fixture
 def sample_key() -> ContentCheckpointKey:
     return ContentCheckpointKey(
         stage_id="test",
@@ -65,7 +68,7 @@ def sample_key() -> ContentCheckpointKey:
     )
 
 
-@pytest.fixture()
+@pytest.fixture
 def sample_entry() -> ContentCheckpointEntry:
     return ContentCheckpointEntry(
         output={"result": "ok"},
@@ -236,8 +239,16 @@ class TestDatabaseContentCheckpointStore:
         provider.execute_query = AsyncMock(
             return_value=_query_result(
                 [
-                    {"key_str": "stage-a|t1|aa|bb"},
-                    {"key_str": "stage-a|t1|cc|dd"},
+                    {
+                        "key_str": ContentCheckpointKey(
+                            "stage-a", "t1", b"a" * 32, b"b" * 32
+                        ).as_str()
+                    },
+                    {
+                        "key_str": ContentCheckpointKey(
+                            "stage-a", "t1", b"c" * 32, b"d" * 32
+                        ).as_str()
+                    },
                 ]
             )
         )
@@ -254,7 +265,15 @@ class TestDatabaseContentCheckpointStore:
         provider: MagicMock,
     ):
         provider.execute_query = AsyncMock(
-            return_value=_query_result([{"key_str": "stage-a|t1|aa|bb"}])
+            return_value=_query_result(
+                [
+                    {
+                        "key_str": ContentCheckpointKey(
+                            "stage-a", "t1", b"a" * 32, b"b" * 32
+                        ).as_str()
+                    }
+                ]
+            )
         )
 
         await store.list_by_stage("stage-a", tenant_id="t1", limit=5)
@@ -262,10 +281,10 @@ class TestDatabaseContentCheckpointStore:
         sql = provider.execute_query.await_args.args[0]
         params = provider.execute_query.await_args.args[1]
         assert sql == (
-            "SELECT key_str FROM workflow_content_checkpoints "
-            "WHERE key_str LIKE ? AND key_str LIKE ? LIMIT ?"
+            "SELECT key_str FROM workflow_content_checkpoints_v2 "
+            "WHERE key_str LIKE ? LIMIT ?"
         )
-        assert params == ["stage-a|%", "stage-a|t1|%", 5]
+        assert params == [ContentCheckpointKey.listing_prefix("stage-a", "t1") + "%", 5]
 
     @pytest.mark.asyncio
     async def test_list_by_stage_without_tenant_binds_single_pattern(
@@ -280,10 +299,10 @@ class TestDatabaseContentCheckpointStore:
         sql = provider.execute_query.await_args.args[0]
         params = provider.execute_query.await_args.args[1]
         assert sql == (
-            "SELECT key_str FROM workflow_content_checkpoints "
+            "SELECT key_str FROM workflow_content_checkpoints_v2 "
             "WHERE key_str LIKE ? LIMIT ?"
         )
-        assert params == ["stage-a|%", 3]
+        assert params == [ContentCheckpointKey.listing_prefix("stage-a") + "%", 3]
 
     @pytest.mark.asyncio
     async def test_list_by_stage_rejects_sql_injection(
@@ -299,10 +318,13 @@ class TestDatabaseContentCheckpointStore:
         assert result == []
         sql = provider.execute_query.await_args.args[0]
         params = provider.execute_query.await_args.args[1]
-        assert sql.count("?") == 3
+        assert sql.count("?") == 2
         assert "'" not in sql
         assert "DROP TABLE" not in sql
-        assert params == [f"{payload}|%", f"{payload}|{payload}|%", 10]
+        assert params == [
+            ContentCheckpointKey.listing_prefix(payload, payload) + "%",
+            10,
+        ]
 
     @pytest.mark.asyncio
     async def test_invalid_table_name_is_rejected(self):
@@ -350,11 +372,15 @@ class TestDialectTranslation:
         p.transaction = MagicMock(return_value=_NoopTransaction())
         p.execute = AsyncMock(return_value=_query_result([]))
         p.execute_query = AsyncMock(return_value=_query_result([]))
-        p.execute_delete = AsyncMock()
+        p.execute_delete = AsyncMock(
+            return_value=DeleteResult(affected_rows=1, execution_time=0.0, success=True)
+        )
         return p
 
     @pytest.mark.asyncio
-    async def test_postgres_get_uses_positional_placeholders(self, sample_key: ContentCheckpointKey) -> None:
+    async def test_postgres_get_uses_positional_placeholders(
+        self, sample_key: ContentCheckpointKey
+    ) -> None:
         p = self._provider_with_name("postgres")
         store = DatabaseContentCheckpointStore(p)
         await store.get(sample_key)
@@ -380,7 +406,9 @@ class TestDialectTranslation:
         assert "?" not in sql
 
     @pytest.mark.asyncio
-    async def test_postgres_evict_translates_where(self, sample_key: ContentCheckpointKey) -> None:
+    async def test_postgres_evict_translates_where(
+        self, sample_key: ContentCheckpointKey
+    ) -> None:
         p = self._provider_with_name("postgres")
         store = DatabaseContentCheckpointStore(p)
         await store.evict(sample_key)

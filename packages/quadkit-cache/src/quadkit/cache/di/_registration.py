@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 # Import from root config.py - Single source of truth
 from quadkit.cache.backends.registry import BackendRegistry
@@ -121,7 +121,7 @@ class _CacheRegistrationMixin:
 
         container.singleton(
             CacheWarmer,
-            lambda: CacheWarmer(cache=self.get_default_service()._backend),  # type: ignore[arg-type]
+            lambda: CacheWarmer(cache=cast("Any", self.get_default_service()._backend)),
         )
 
         # Register semantic cache if faiss is available
@@ -180,7 +180,7 @@ class _CacheRegistrationMixin:
                 logger.warning(
                     "cache_ep_load_failed",
                     entry_point=ep.name,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
                 continue
             if not (isinstance(candidate, type) and issubclass(candidate, _Provider)):
@@ -202,7 +202,7 @@ class _CacheRegistrationMixin:
                     "cache_ep_register_failed",
                     entry_point=ep.name,
                     provider=candidate.__name__,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
 
     def _register_semantic_cache(self, container: ContainerRegistrarProtocol) -> None:
@@ -234,7 +234,7 @@ class _CacheRegistrationMixin:
         except ImportError as exc:
             logger.warning(
                 "semantic_cache_registration_failed_import",
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
             return
 
@@ -262,7 +262,7 @@ class _CacheRegistrationMixin:
         except ImportError as exc:
             logger.warning(
                 "semantic_cache_registration_failed_import",
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
 
     @staticmethod

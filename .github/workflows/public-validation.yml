@@ -13,9 +13,28 @@ jobs:
   validate:
     name: Public packages (${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: quadkit
+          POSTGRES_PASSWORD: quadkit
+          POSTGRES_DB: quadkit_test
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U quadkit -d quadkit_test"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s --health-timeout 5s --health-retries 10
     strategy:
       fail-fast: false
-      # The eighteen packages classify 3.11-3.13 on PyPI — this matrix is
+      # The twenty-five packages classify 3.11-3.13 on PyPI — this matrix is
       # what proves that claim.
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
@@ -33,6 +52,9 @@ jobs:
 
       - name: Check published dependency surface
         run: python scripts/check_public_dependencies.py
+
+      - name: Check local inline Markdown links
+        run: python scripts/check_public_links.py .
 
       - name: Build public wheels
         run: |
@@ -56,9 +78,17 @@ jobs:
             packages/quadkit-ai-agents \
             packages/quadkit-ai-mcp \
             packages/quadkit-workflow \
-            packages/quadkit-notification; do
+            packages/quadkit-notification \
+            packages/quadkit-ai \
+            packages/quadkit-ai-guard \
+            packages/quadkit-ai-governance \
+            packages/quadkit-ai-memory \
+            packages/quadkit-ai-rag \
+            packages/quadkit-ai-evaluation \
+            packages/quadkit-vector; do
             python -m build "$package" --wheel --outdir dist
           done
+          python scripts/check_wheel_ownership.py dist
 
       - name: Install wheels into an isolated environment
         run: |
@@ -67,7 +97,7 @@ jobs:
           /tmp/quadkit-public-venv/bin/python -m pip install --upgrade pip
           /tmp/quadkit-public-venv/bin/python -m pip install \
             dist/*.whl pytest pytest-asyncio pytest-mock cryptography pyotp \
-            python-multipart ruff
+            python-multipart ruff asyncpg email-validator tiktoken redis
 
       - name: Import installed public packages
         run: |
@@ -87,7 +117,10 @@ jobs:
           import quadkit.tasks
           import quadkit.http
           import quadkit.monitor
-          print("installed public imports: ok")
+          import quadkit.workflow
+          import quadkit.ai.guard
+          from quadkit.ai import AIModule
+          print("installed public imports: ok", AIModule)
           PY
 
       - name: Smoke-test the installed console script
@@ -97,12 +130,60 @@ jobs:
           /tmp/quadkit-public-venv/bin/quadkit version > /dev/null
           /tmp/quadkit-public-venv/bin/quadkit gen list > /dev/null
 
-      - name: Run public tests without workspace source paths
+      - name: Measure performance budgets (signal only)
         run: |
+          set -euo pipefail
+          PATH="/tmp/quadkit-public-venv/bin:$PATH" \
+            /tmp/quadkit-public-venv/bin/python benchmarks/measure.py \
+            --require-installed --require-cli \
+            --json /tmp/budgets.json \
+            --baseline benchmarks/baselines.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Required recovery service tests against installed wheels
+        env:
+          QUADKIT_PUBLIC_WHEEL_ONLY: "1"
+          QUADKIT_TEST_POSTGRES_URL: postgresql://quadkit:quadkit@localhost:15432/quadkit_test
+          TEST_POSTGRES_DSN: postgresql://quadkit:quadkit@localhost:15432/quadkit_test
+          QUADKIT_TEST_PGVECTOR_URL: postgresql://quadkit:quadkit@localhost:15432/quadkit_test
+          QUADKIT_TEST_REDIS_URL: redis://localhost:16379/0
+        run: >-
+          /tmp/quadkit-public-venv/bin/python scripts/run_required_service_tests.py
+          --require packages/quadkit-events/tests/integration/test_postgres_transactional_consumer.py
+          --require packages/quadkit-events/tests/unit/test_postgres_event_store.py
+          --require packages/quadkit-tasks/tests/unit/test_postgres_task_queue.py
+          --require packages/quadkit-tasks/tests/integration/test_postgres_lease_queue.py
+          --require packages/quadkit-tasks/tests/integration/test_postgres_lease_worker.py
+          --require packages/quadkit-tasks/tests/integration/test_redis_lease_queue.py
+          --require packages/quadkit-tasks/tests/integration/test_redis_lease_worker.py
+          --require packages/quadkit-workflow/tests/integration/test_single_use_pause_sql.py
+          --require packages/quadkit-ai-governance/tests/integration/test_redis_reservations.py
+          --require packages/quadkit-ai-memory/tests/integration/test_redis_cache_memory_boundaries.py
+          --require packages/quadkit-vector/tests/integration/test_pgvector_live_boundaries.py
+          --require packages/quadkit-ai-memory/tests/integration/test_pgvector_memory_scope.py
+          -- -q --override-ini=pythonpath= --override-ini=addopts= --import-mode=importlib
+          packages/quadkit-events/tests/integration/test_postgres_transactional_consumer.py
+          packages/quadkit-events/tests/unit/test_postgres_event_store.py
+          packages/quadkit-tasks/tests/unit/test_postgres_task_queue.py
+          packages/quadkit-tasks/tests/integration/test_postgres_lease_queue.py
+          packages/quadkit-tasks/tests/integration/test_postgres_lease_worker.py
+          packages/quadkit-tasks/tests/integration/test_redis_lease_queue.py
+          packages/quadkit-tasks/tests/integration/test_redis_lease_worker.py
+          packages/quadkit-workflow/tests/integration/test_single_use_pause_sql.py
+          packages/quadkit-ai-governance/tests/integration/test_redis_reservations.py
+          packages/quadkit-ai-memory/tests/integration/test_redis_cache_memory_boundaries.py
+          packages/quadkit-vector/tests/integration/test_pgvector_live_boundaries.py
+          packages/quadkit-ai-memory/tests/integration/test_pgvector_memory_scope.py
+
+      - name: Run public tests without workspace source paths
+        env:
+          QUADKIT_PUBLIC_WHEEL_ONLY: "1"
+        run: |
+          # importlib avoids collisions between un-packaged test basenames.
           /tmp/quadkit-public-venv/bin/python -m pytest \
             --override-ini=pythonpath= \
             --override-ini=addopts= \
-            --import-mode=prepend \
+            --import-mode=importlib \
             core/quadkit-contracts/tests \
             core/quadkit/tests \
             packages/quadkit-testing/tests \
@@ -120,4 +201,11 @@ jobs:
             packages/quadkit-ai-agents/tests \
             packages/quadkit-ai-mcp/tests \
             packages/quadkit-workflow/tests \
-            packages/quadkit-notification/tests
+            packages/quadkit-notification/tests \
+            packages/quadkit-ai/tests \
+            packages/quadkit-ai-guard/tests \
+            packages/quadkit-ai-governance/tests \
+            packages/quadkit-ai-memory/tests \
+            packages/quadkit-ai-rag/tests \
+            packages/quadkit-ai-evaluation/tests \
+            packages/quadkit-vector/tests

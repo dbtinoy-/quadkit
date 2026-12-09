@@ -89,7 +89,7 @@ class DispatcherImpl:
         """Run an async function on the event loop."""
         coro = func(*args, **kwargs)
         if timeout is not None:
-            return await asyncio.wait_for(coro, timeout=timeout)  # type: ignore[arg-type]
+            return await asyncio.wait_for(cast("Awaitable[T]", coro), timeout=timeout)
         return await cast("Awaitable[T]", coro)
 
     async def _run_sync(

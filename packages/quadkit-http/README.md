@@ -21,6 +21,8 @@ through `the optional provider`, not built in by default.
 
 ```bash
 uv add quadkit-http
+# Optional extras
+uv add "quadkit-http[codegen]"   # CLI code-generation templates (jinja2)
 ```
 
 ## Quick Start
@@ -123,6 +125,28 @@ HTTPModule.configure(
 - **Streaming** — `StreamContext` for large file downloads
 - **Interceptor chains** — composable auth, logging, metrics hooks
 - **Type-safe contexts** — `RequestContext` and `ResponseContext` typed models
+
+## What is built in, and what is injected
+
+This package owns the transport. Everything about *how often* or *whether* a
+request should be attempted at all is a separate concern, and it arrives through
+the DI container rather than being hard-coded here.
+
+| Capability | Where it lives | Notes |
+|---|---|---|
+| Connection pooling, keepalive, DNS cache | **built in** (aiohttp) | per-host limits via `PoolConfig` |
+| Request timeout | **built in**, single budget | `ClientTimeout(total=...)` from `PoolConfig.timeout` (default 30 s). There are **no** separate connect/read/write phases — a slow upload and a slow response share one deadline. The WebSocket client is the exception: it pins `sock_connect` and no total. |
+| Redirect following | **built in** | transport redirects are **disabled**; each `Location` hop is re-validated by the SSRF gate before it is followed, capped by `max_redirects` |
+| URL safety (SSRF, credentials, internal names) | **built in**, on by default | `enforce_url_safety=True` (default): every target is validated before connecting — private, loopback, link-local and reserved addresses are refused (full policy: `docs/SECURITY.md` in the monorepo) |
+| DNS pinning (rebinding defence) | **built in** | validated addresses are pinned per host for the request |
+| Cookies, streaming, interceptors | **built in** | opt-in via config / `StreamContext` |
+| Retry | **injected** | resolves `RetryPolicyProtocol` from the container; no retry policy is installed by default |
+| Circuit breaking | **injected** | resolves a circuit breaker from the container; inactive when absent |
+| Resilience pipeline (bulkhead, rate limit, fallback) | **injected** | `the optional provider` supplies `ResilienceProtocol` |
+
+Concretely: with a bare `HTTPModule.stub()` you get one attempt, no circuit
+breaker, and full URL safety. Retry and circuit behaviour only appear when you
+bind the protocols, which is why the package never claims them as built-in.
 
 ## Testing
 

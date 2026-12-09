@@ -213,7 +213,9 @@ class WebTestClient:
             try:
                 # Need to check container availability
                 if hasattr(app, "container"):
-                    web_provider = app.container.resolve_sync(WebProviderProtocol)  # type: ignore[type-abstract]
+                    web_provider = app.container.resolve_sync(
+                        cast("Any", WebProviderProtocol)
+                    )
                     if hasattr(web_provider, "starlette") and web_provider.starlette:
                         return web_provider.starlette
             except Exception:  # noqa: BLE001 — fall through to the ASI-app fallback on any resolution error

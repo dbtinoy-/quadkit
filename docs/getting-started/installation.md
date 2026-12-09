@@ -25,9 +25,9 @@ plus `quadkit-web` with the [Granian](https://github.com/emmett-framework/grania
 server backend. That single dependency line is all the
 [first app](./first-app.md) needs.
 
-## The 18 public-use packages
+## The 25 public-use packages
 
-The public-use set contains these 18 independently versioned distributions.
+The public-use set contains these 25 independently versioned distributions.
 This is not an assertion that every candidate is published. Check index
 availability and dependency floors before installation; see
 [stability and compatibility](../reference/stability.md).
@@ -52,6 +52,13 @@ availability and dependency floors before installation; see
 | `quadkit-ai-mcp` | `pip install quadkit-ai-mcp` | MCP integration |
 | `quadkit-workflow` | `pip install quadkit-workflow` | Workflow runtime (installation does not enable features) |
 | `quadkit-notification` | `pip install quadkit-notification` | Notification runtime |
+| `quadkit-ai` | `pip install quadkit-ai` | AI coordinator: wires the AI subsystems into the container |
+| `quadkit-ai-guard` | `pip install quadkit-ai-guard` | Input/output safety gates |
+| `quadkit-ai-governance` | `pip install quadkit-ai-governance` | Policy, audit, and budgets |
+| `quadkit-ai-memory` | `pip install quadkit-ai-memory` | Working, episodic, and semantic memory stores |
+| `quadkit-ai-rag` | `pip install quadkit-ai-rag` | Chunkers, embedders, and retrieval pipelines |
+| `quadkit-ai-evaluation` | `pip install quadkit-ai-evaluation` | Eval suites and quality gates |
+| `quadkit-vector` | `pip install quadkit-vector` | Vector store integrations |
 
 Internal dependencies point inward only: `quadkit`,
 `quadkit-web`, `quadkit-testing`, and `quadkit-cli` all resolve

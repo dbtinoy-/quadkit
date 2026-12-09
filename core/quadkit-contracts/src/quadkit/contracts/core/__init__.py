@@ -37,7 +37,12 @@ from quadkit.contracts.core.health import (
     HealthStatus,
 )
 from quadkit.contracts.core.hooks import HookPriority, HookRegistryProtocol
-from quadkit.contracts.core.idempotency import IdempotencyStoreProtocol
+from quadkit.contracts.core.idempotency import (
+    IdempotencyRecordStoreProtocol,
+    IdempotencyRequestContext,
+    IdempotencyStoreProtocol,
+    OwnedIdempotencyStoreProtocol,
+)
 from quadkit.contracts.core.identity import IdGeneratorProtocol, IdStrategy
 from quadkit.contracts.core.invocation import (
     InvocationContextProtocol,
@@ -141,6 +146,8 @@ __all__ = [
     "HookRegistryProtocol",
     "IdGeneratorProtocol",
     "IdStrategy",
+    "IdempotencyRecordStoreProtocol",
+    "IdempotencyRequestContext",
     "IdempotencyStoreProtocol",
     "InvocationContextProtocol",
     "InvocationHandlerProtocol",
@@ -163,6 +170,7 @@ __all__ = [
     "OnConfigReloadProtocol",
     "OnModuleInitProtocol",
     "OrphanedRegistration",
+    "OwnedIdempotencyStoreProtocol",
     "ParallelProtocol",
     "ProviderPriority",
     "ProviderProtocol",

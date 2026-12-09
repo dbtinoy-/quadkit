@@ -89,7 +89,9 @@ async def test_find_by_spec_rejects_payload_sort(
 ) -> None:
     """find_by_spec() raises for a payload sort_by."""
     with pytest.raises(InvalidIdentifierError):
-        await repository.find_by_spec(RawSpecification("1 = 1"), sort_by=PAYLOAD)
+        await repository.find_by_spec(
+            RawSpecification("1 = 1", trusted=True), sort_by=PAYLOAD
+        )
 
 
 @pytest.mark.asyncio

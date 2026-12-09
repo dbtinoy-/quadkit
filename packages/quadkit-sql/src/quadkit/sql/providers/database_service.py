@@ -54,7 +54,7 @@ ProviderFactory = Any
 def _load_sqlite(url: str, **kwargs: Any) -> DatabaseProviderProtocol:
     from quadkit.sql.providers.sqlite_provider import SQLiteProvider
 
-    return SQLiteProvider(url, **kwargs)  # type: ignore[abstract]
+    return SQLiteProvider(url, **kwargs)
 
 
 def _load_postgres(url: str, **kwargs: Any) -> DatabaseProviderProtocol:
@@ -62,13 +62,13 @@ def _load_postgres(url: str, **kwargs: Any) -> DatabaseProviderProtocol:
         PostgresProvider,
     )
 
-    return PostgresProvider(url, **kwargs)  # type: ignore[abstract]
+    return PostgresProvider(url, **kwargs)
 
 
 def _load_mysql(url: str, **kwargs: Any) -> DatabaseProviderProtocol:
     from quadkit.sql.providers.mysql_provider import MySQLProvider
 
-    return MySQLProvider(url, **kwargs)  # type: ignore[abstract]
+    return MySQLProvider(url, **kwargs)
 
 
 class DatabaseService(_ConnectionMixin, _QueryMixin, _HealthMixin):
@@ -202,10 +202,12 @@ class DatabaseService(_ConnectionMixin, _QueryMixin, _HealthMixin):
         if self.db_provider and hasattr(self.db_provider, "database_type"):
             return cast("str", self.db_provider.database_type)
 
-        # Fallback to config inference if provider not yet started
-        return self._infer_provider_type(
-            str(self.config.url if hasattr(self.config, "url") else self.config)
-        )
+        # Fallback to config inference if the driver is not yet started.
+        # Read through ``self.url`` (which unwraps ``config.backend.url``):
+        # ``DatabaseConfig`` has no top-level ``url`` attribute, so the old
+        # ``str(self.config)`` fallback produced a config repr with no scheme
+        # and ``infer_provider_type_from_url`` raised on the empty scheme.
+        return self._infer_provider_type(self.url)
 
     def _infer_provider_type(self, url: str) -> str:
         """Infer the database provider type from the connection URL.
@@ -298,6 +300,6 @@ class DatabaseService(_ConnectionMixin, _QueryMixin, _HealthMixin):
             pool: ConnectionPoolProtocol = await self.db_provider.get_primary_pool()
             return pool
         if self.connection_pool is not None:
-            return self.connection_pool
+            return cast("ConnectionPoolProtocol", self.connection_pool)
         msg = "No database provider or connection pool available"
         raise RuntimeError(msg)

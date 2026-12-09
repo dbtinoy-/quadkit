@@ -109,14 +109,17 @@ class AuthModule(Module):
 
     @classmethod
     def stub(cls, config: Any = None) -> DynamicModule:
-        """Return an in-memory AuthModule suitable for unit and integration testing.
+        """Return an in-memory AuthModule for tests only.
 
-        Uses ephemeral in-memory storage with a fixed test secret key.
-        No external token services, databases, or OAuth providers are
-        configured.
+        WARNING: This helper uses ephemeral in-memory stores and fixed test
+        secrets. It is intentionally unsuitable for production/staging. The
+        generated config is marked ``test_stub=True`` and rejected by config
+        validation in production/staging environments.
 
         Args:
-            config: Optional test configuration override.
+            config: Optional test configuration override. If provided, it must
+                be an ``AuthConfig``-compatible object; ``test_stub`` is forced
+                on.
 
         Returns:
             A DynamicModule backed by in-memory auth storage.
@@ -124,16 +127,28 @@ class AuthModule(Module):
         from quadkit.auth.config import AuthConfig, JWTConfig
         from quadkit.auth.di.bundle_provider import AuthBundleProvider
 
+        if config is None:
+            config = AuthConfig(
+                test_stub=True,
+                secret_key="test-secret-key-for-testing-only",  # noqa: S106  # in-memory test bootstrap
+                token=JWTConfig(
+                    secret_key="test-secret-key-for-testing-only",  # noqa: S106  # in-memory test bootstrap
+                ),
+            )
+        else:
+            # Force the test-stub marker on caller-supplied configs.
+            try:
+                config.test_stub = True
+            except Exception as exc:  # noqa: BLE001 — re-raised as a TypeError naming the misconfiguration
+                raise TypeError(
+                    "AuthModule.stub() config must allow setting test_stub=True"
+                ) from exc
+
         return DynamicModule(
             module=cls,
             providers=[
                 AuthBundleProvider(
-                    config=AuthConfig(
-                        secret_key="test-secret-key-for-testing-only",  # noqa: S106  # in-memory test bootstrap
-                        token=JWTConfig(
-                            secret_key="test-secret-key-for-testing-only",  # noqa: S106  # in-memory test bootstrap
-                        ),
-                    ),
+                    config=config,
                     initial_roles=None,
                 )
             ],

@@ -543,13 +543,11 @@ class ProviderDescriptor:
             raise ValueError("api_versions must be distinct non-empty version strings")
         if not isinstance(self.capabilities, frozenset):
             # A mutable set here would be shared state across every reader.
-            object.__setattr__(self, "capabilities", frozenset(self.capabilities))
+            object.__setattr__(self, "capabilities", frozenset(self.capabilities))  # type: ignore[unreachable]  # callers can pass set() at runtime despite the frozenset annotation; pinned by test_a_mutable_capability_set_is_frozen_on_construction
         if not self.capabilities:
             raise ValueError("a provider with no capability cannot be routed to")
-        if (
-            ProviderCapability.STREAM in self.capabilities
-            and ProviderCapability.CHAT not in (self.capabilities)
-        ):
+        _caps = self.capabilities
+        if ProviderCapability.STREAM in _caps and ProviderCapability.CHAT not in _caps:
             raise ValueError(
                 "STREAM without CHAT describes a vendor nothing can ask to stream"
             )

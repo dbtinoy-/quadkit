@@ -75,9 +75,7 @@ class TestResolveOutputDir:
 
     def test_module_local_components_with_a_module(self) -> None:
         assert (
-            resolve_output_dir(
-                "src/controllers", app_package="my_app", module="auth"
-            )
+            resolve_output_dir("src/controllers", app_package="my_app", module="auth")
             == "src/my_app/modules/auth/controllers"
         )
         assert (
@@ -124,12 +122,14 @@ class TestValidateDefinition:
         assert validate_definition("graphql", "src/schema") is None
         assert validate_definition("dataloader", "src/schema/dataloaders") is None
         assert (
-            validate_definition("vector_collection", "src/vector/collections")
-            is None
+            validate_definition("vector_collection", "src/vector/collections") is None
         )
         assert validate_definition("migration", "migrations/versions") is None
         assert validate_definition("seeder", "seeds") is None
         assert validate_definition("test", "tests/unit") is None
+        # A4 emission: the builder's `prompt` / `eval` verbs.
+        assert validate_definition("prompt", "src/prompts") is None
+        assert validate_definition("eval", "tests/evals") is None
         assert validate_definition("mcp-server", "src") is None
         assert validate_definition("resource", "src") is None
 
@@ -148,9 +148,7 @@ class TestReadProjectLayout:
         assert layout.app_package == "app"
         assert layout.declared is False
 
-    def test_reads_the_app_package_from_the_module_target(
-        self, tmp_path: Path
-    ) -> None:
+    def test_reads_the_app_package_from_the_module_target(self, tmp_path: Path) -> None:
         (tmp_path / "pyproject.toml").write_text(
             '[tool.quadkit]\nmodule = "my_app.app:app"\n'
         )

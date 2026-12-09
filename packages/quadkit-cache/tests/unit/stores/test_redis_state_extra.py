@@ -80,8 +80,9 @@ class TestGetSetDelete:
 
     @pytest.mark.asyncio
     async def test_set_domain_model_dumps_dict(self, client: _FakeClient) -> None:
-        from quadkit.domain import DomainModel
         from dataclasses import dataclass
+
+        from quadkit.domain import DomainModel
 
         @dataclass
         class Thing(DomainModel):
@@ -90,7 +91,8 @@ class TestGetSetDelete:
         store = RedisStateStore(client=client)
         await store.set("k", Thing())
         value = client.set_calls[0][1]
-        assert '"name"' in value.decode() and '"t"' in value.decode()
+        assert '"name"' in value.decode()
+        assert '"t"' in value.decode()
 
     @pytest.mark.asyncio
     async def test_delete_returns_true(self, client: _FakeClient) -> None:
@@ -115,7 +117,10 @@ class TestJsonEncoder:
         assert driver._json_encoder(value) == "2026-01-01T00:00:00+00:00"
 
     def test_uuid_str(self) -> None:
-        assert RedisDriver()._json_encoder(UUID(int=1)) == "00000000-0000-0000-0000-000000000001"
+        assert (
+            RedisDriver()._json_encoder(UUID(int=1))
+            == "00000000-0000-0000-0000-000000000001"
+        )
 
     def test_object_dict(self) -> None:
         class Obj:
@@ -144,7 +149,7 @@ class TestHealth:
         store = RedisStateStore(url="redis://x", client=client)
         result = await store.health_check()
         assert result.status is HealthStatus.UNHEALTHY
-        assert "down" in result.error
+        assert result.error == "ConnectionError"
 
 
 @pytest.mark.asyncio
@@ -197,3 +202,32 @@ class TestRedisStateStoreClose:
         await store.close()
         assert client.close_calls == 1
         assert store._client is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("driver_result", "expected"), [(0, False), (1, True)])
+async def test_delete_reports_actual_redis_count(
+    driver_result: int, expected: bool
+) -> None:
+    """Deleting a missing key returns False, without conflating it with success."""
+    from unittest.mock import AsyncMock, Mock
+
+    client = Mock()
+    client.delete = AsyncMock(return_value=driver_result)
+    store = RedisStateStore(prefix="state:", client=client)
+    assert await store.delete("id") is expected
+    client.delete.assert_awaited_once_with("state:id")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("driver_result", [None, True, -1, 2, "1"])
+async def test_delete_rejects_invalid_driver_result(driver_result: Any) -> None:
+    """Malformed replies cannot be converted to a successful deletion."""
+    from unittest.mock import AsyncMock, Mock
+
+    client = Mock()
+    client.delete = AsyncMock(return_value=driver_result)
+    with pytest.raises(
+        RuntimeError, match="Invalid Redis conditional operation outcome"
+    ):
+        await RedisStateStore(client=client).delete("id")

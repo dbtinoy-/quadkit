@@ -72,21 +72,21 @@ class AccountVerificationService:
         user = await self._store.get_user_by_id(user_id)
 
         if not user:
-            logger.debug("Verification requested for non-existent user: %s", user_id)
+            logger.debug("verification_requested_unknown_user")
             return Err(UserNotFoundError(user_id))
 
         if getattr(user, "is_verified", False):
-            logger.debug("User already verified: %s", user_id)
+            logger.debug("verification_requested_already_verified")
             return Err(AlreadyVerifiedError(user_id))
 
         token, expiry = self.generate_verification_token()
 
-        user.verification_token = token  # type: ignore[attr-defined]
-        user.verification_expires_at = expiry  # type: ignore[attr-defined]
+        user.verification_token = token
+        user.verification_expires_at = expiry
 
         await self._store.update_user(user)
 
-        logger.info("Verification token generated for user: %s", user_id)
+        logger.info("verification_token_generated")
         return Ok((token, expiry))
 
     async def verify(self, token: str) -> Result[None, ContractsVerificationError]:
@@ -104,7 +104,7 @@ class AccountVerificationService:
         user = await self._find_user_by_token(token)
 
         if not user:
-            logger.warning("Invalid verification token used")
+            logger.warning("verification_token_invalid")
             return Err(VErr("Invalid or expired verification token"))
 
         user.is_verified = True
@@ -113,7 +113,7 @@ class AccountVerificationService:
 
         await self._store.update_user(user)
 
-        logger.info("Account verified for user: %s", user.user_id)
+        logger.info("account_verified")
         return Ok(None)
 
     async def _find_user_by_token(self, token: str) -> Any | None:

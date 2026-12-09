@@ -25,7 +25,7 @@ class JobTemplateProtocol:
         priority: Execution priority
         max_retries: Maximum retry attempts
         timeout: Execution timeout
-        depends_on: JobProtocol dependencies template
+        depends_on: Dependency metadata; built-in workers do not enforce ordering.
     """
 
     name: str

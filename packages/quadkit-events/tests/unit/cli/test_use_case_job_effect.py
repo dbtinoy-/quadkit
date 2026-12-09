@@ -4,12 +4,13 @@ A ``required`` enqueue must not silently skip when its runner is unbound, a
 queue rejection after the aggregate write must surface as a truthful partial
 failure, and a payload key outside the declared ``params`` must be refused
 before any output is written. These are the source-level guarantees behind
-``supports_use_case_job_effect_v1``.
+``supports_use_case_job_effect_v2`` (with v1 retained for compatibility).
 """
 
 from __future__ import annotations
 
 import ast
+import asyncio
 import importlib.util
 from pathlib import Path
 import sys
@@ -44,6 +45,9 @@ def _required_spec(**overrides: object) -> dict[str, object]:
 
 
 def test_required_enqueue_fails_closed_and_translates_rejection(tmp_path: Path) -> None:
+    assert UseCaseGenerator.supports_use_case_job_effect_v1 is True
+    assert UseCaseGenerator.supports_use_case_job_effect_v2 is True
+    assert "A required enqueue fails closed" in (UseCaseGenerator.__doc__ or "")
     UseCaseGenerator(tmp_path).generate(
         "publish_post", fields_str="title:str,status:str", spec=_required_spec()
     )
@@ -59,6 +63,8 @@ def test_required_enqueue_fails_closed_and_translates_rejection(tmp_path: Path) 
     assert (
         "from quadkit.contracts.infra.tasks.exceptions import TaskQueueError" in source
     )
+    assert "Required enqueues fail closed" in source
+    assert "An absent optional runner skips its job" not in source
 
 
 def test_required_enqueue_without_runner_class_is_refused(tmp_path: Path) -> None:
@@ -115,6 +121,8 @@ def test_optional_enqueue_keeps_the_skip_contract(tmp_path: Path) -> None:
     source = (tmp_path / "publish_post_use_case.py").read_text()
     ast.parse(source)
     assert "is not None:" in source
+    assert "An absent optional runner skips its job" in source
+    assert "Required enqueues fail closed" not in source
     assert "TaskQueueError" not in source
 
 
@@ -193,3 +201,44 @@ async def test_queue_rejection_after_write_is_partial_failure(
     )
     assert not result.success
     assert result.code == "enqueue_failed"
+
+
+@pytest.mark.asyncio
+async def test_unexpected_enqueue_exception_after_write_is_partial_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _generate_and_load(tmp_path, monkeypatch)
+
+    class Crashing:
+        async def run(self, **kwargs: object) -> str:
+            raise RuntimeError("private broker credentials")
+
+    repo = _Repo()
+    result = await module.PublishPostHandler(repo, Crashing()).handle(
+        module.PublishPostCommand(title="Hello").for_aggregate(uuid4())
+    )
+    assert repo.updates == [(str(result.aggregate_id), {"title": "Hello"})]
+    assert not result.success
+    assert result.code == "enqueue_failed"
+    assert "aggregate written" in result.message
+    assert "private broker credentials" not in result.message
+    assert result.data["enqueue_status"] == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_enqueue_propagates_after_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _generate_and_load(tmp_path, monkeypatch)
+
+    class Cancelling:
+        async def run(self, **kwargs: object) -> str:
+            raise asyncio.CancelledError
+
+    repo = _Repo()
+    with pytest.raises(asyncio.CancelledError):
+        await module.PublishPostHandler(repo, Cancelling()).handle(
+            module.PublishPostCommand(title="Hello").for_aggregate(uuid4())
+        )
+    assert len(repo.updates) == 1
+    assert repo.updates[0][1] == {"title": "Hello"}

@@ -102,7 +102,11 @@ def _event_to_dict(event: Any) -> dict[str, Any]:
                 else val
             )
         except Exception as e:  # noqa: BLE001 — best-effort serialisation; val type is unknown
-            logger.debug("event_field_serialisation_failed", field=key, error=str(e))
+            logger.debug(
+                "event_field_serialisation_failed",
+                field=key,
+                error_type=type(e).__name__,
+            )
             payload[key] = repr(val)
 
     return {
@@ -132,7 +136,10 @@ class EventWebSocketEndpoint:
     Example:
         ```python
         dispatcher = StreamDispatcher()
-        ws_app = EventWebSocketEndpoint(dispatcher)
+        ws_app = EventWebSocketEndpoint(
+            dispatcher,
+            authorize=lambda scope: scope["headers"] and is_trusted(scope),
+        )
         await ws_app(scope, receive, send)
         ```
     """
@@ -144,6 +151,7 @@ class EventWebSocketEndpoint:
         authorize: (
             Callable[[_Scope], bool] | Callable[[_Scope], Awaitable[bool]] | None
         ) = None,
+        allow_unauthenticated: bool = False,
     ) -> None:
         """Initialise the WebSocket endpoint.
 
@@ -155,12 +163,33 @@ class EventWebSocketEndpoint:
                 truthy value to accept the connection or a falsy value to
                 reject it with close code 4401 before the handshake is
                 accepted. May be synchronous or asynchronous. When ``None``
-                (default), every connection is accepted — see the module
-                docstring warning.
+                (default), connections are **rejected**: an endpoint that
+                streams every dispatched event is only safe once someone has
+                said who may listen.
+            allow_unauthenticated: Opt into the old open behaviour, for
+                local development and tests. Required for the endpoint to
+                accept connections when ``authorize`` is ``None``; mirrors
+                ``MCPServer(allow_unauthenticated=...)``.
+
+        Raises:
+            ValueError: If neither ``authorize`` nor
+                ``allow_unauthenticated=True`` is supplied. This used to be the
+                default, so ``EventWebSocketEndpoint(dispatcher)`` -- the exact
+                form in the docstring above -- served a live, unauthenticated
+                feed of every event in the system to any reachable client.
         """
+        if authorize is None and not allow_unauthenticated:
+            raise ValueError(
+                "EventWebSocketEndpoint streams every dispatched event, so it "
+                "refuses to start without an authorization decision. Pass "
+                "authorize=<callable> to check each connection, or "
+                "allow_unauthenticated=True if this endpoint is unreachable "
+                "from untrusted networks (local development, tests)."
+            )
         self._dispatcher = dispatcher
         self._ping_interval = ping_interval
         self._authorize = authorize
+        self._allow_unauthenticated = allow_unauthenticated
 
     async def __call__(
         self,
@@ -207,7 +236,17 @@ class EventWebSocketEndpoint:
         if connect_msg.get("type") != "websocket.connect":
             return
 
-        if self._authorize is not None:
+        if self._authorize is None:
+            # Only reachable via the explicit allow_unauthenticated opt-in (the
+            # constructor refuses otherwise). Logged at warning on every
+            # connection so an insecure deployment is loud in the logs rather
+            # than quietly correct-looking.
+            logger.warning(
+                "ws_stream_unauthenticated",
+                client=scope.get("client"),
+                detail="endpoint built with allow_unauthenticated=True",
+            )
+        else:
             decision = self._authorize(scope)
             if inspect.isawaitable(decision):
                 decision = await decision
@@ -255,7 +294,9 @@ class EventWebSocketEndpoint:
                                 {"type": "websocket.send", "text": '{"action":"ping"}'}
                             )
                         except Exception as e:  # noqa: BLE001
-                            logger.warning("ws_keepalive_send_failed", error=str(e))
+                            logger.warning(
+                                "ws_keepalive_send_failed", error_type=type(e).__name__
+                            )
                             break
                 except asyncio.CancelledError:
                     break
@@ -269,13 +310,13 @@ class EventWebSocketEndpoint:
                 logger.warning(
                     "ws_unsubscribe_failed",
                     subscription_id=subscription_id,
-                    error=str(e),
+                    error_type=type(e).__name__,
                 )
             logger.info("ws_client_disconnected", client=scope.get("client"))
             try:
                 await send({"type": "websocket.close", "code": 1000})
             except Exception as e:  # noqa: BLE001
-                logger.debug("ws_close_send_failed", error=str(e))
+                logger.debug("ws_close_send_failed", error_type=type(e).__name__)
 
     async def _receive_loop(
         self,

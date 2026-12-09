@@ -9,6 +9,8 @@ assigns: the per-request accessor and the logging filter.
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from starlette.requests import Request
 
 from quadkit.logging import get_logger
@@ -52,7 +54,7 @@ class RequestIDLogFilter:
     def filter(self, record: object) -> bool:
         """Add request ID to log record."""
         request_id = self._ctx.get(REQUEST_ID) if self._ctx is not None else None
-        record.request_id = request_id or "no_request"  # type: ignore[attr-defined]
+        cast("Any", record).request_id = request_id or "no_request"
         return True
 
 

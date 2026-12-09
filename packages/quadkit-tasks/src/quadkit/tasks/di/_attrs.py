@@ -18,7 +18,6 @@ from quadkit.tasks.scheduling.scheduler import TaskScheduler
 
 if TYPE_CHECKING:
     from quadkit.contracts.core.identity import IdGeneratorProtocol
-    from quadkit.tasks.models.job import JobProtocol
 
 
 class _TaskAttrsMixin:
@@ -47,7 +46,3 @@ class _TaskAttrsMixin:
     scheduler_task: asyncio.Task[Any] | None
     worker_count: int
     worker_pool: WorkerPool | None
-
-    if TYPE_CHECKING:
-
-        async def _enqueue_job(self, job: JobProtocol) -> None: ...

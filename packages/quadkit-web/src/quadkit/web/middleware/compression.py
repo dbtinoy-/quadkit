@@ -3,179 +3,178 @@
 from __future__ import annotations
 
 import gzip
-from typing import Any
+import re
 
-from starlette.types import ASGIApp, Receive, Scope, Send
-
-from quadkit.logging import get_logger
-
-logger = get_logger(__name__)
-
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 #: Content types that must never be buffered: the whole point of these
 #: responses is that the client receives each piece as it is produced.
 STREAMING_CONTENT_TYPES = ("text/event-stream", "multipart/x-mixed-replace")
 
 
-class CompressionMiddleware:
-    """Response compression middleware
+_QVALUE = re.compile(r"(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)\Z")
 
-    Responses are compressed whole, which means the body is buffered until the
-    last chunk arrives. Streaming responses (SSE, multipart) must bypass that
-    buffering — otherwise the client waits for the end of the stream before it
-    sees the first byte, which defeats streaming entirely.
-    """
+
+def _accepts_gzip(headers: list[tuple[bytes, bytes]]) -> bool:
+    """Parse coding tokens conservatively; an explicit gzip overrides wildcard."""
+    codings: dict[str, list[float]] = {}
+    for name, value in headers:
+        if name.lower() != b"accept-encoding":
+            continue
+        for part in value.decode("latin-1").split(","):
+            fields = [field.strip() for field in part.split(";")]
+            token = fields[0].lower()
+            if token not in ("gzip", "*"):
+                continue
+            quality = 1.0
+            if len(fields) > 1:
+                if len(fields) != 2:
+                    quality = 0.0
+                else:
+                    key, sep, raw = fields[1].partition("=")
+                    raw = raw.strip()
+                    if (
+                        not sep
+                        or key.strip().lower() != "q"
+                        or not _QVALUE.fullmatch(raw)
+                    ):
+                        quality = 0.0
+                    else:
+                        quality = float(raw)
+            codings.setdefault(token, []).append(quality)
+    values = codings.get("gzip", codings.get("*", []))
+    # Conflicting duplicate directives are rejected rather than selecting one.
+    return bool(values) and min(values) > 0
+
+
+def _vary_accept_encoding(
+    headers: list[tuple[bytes, bytes]],
+) -> list[tuple[bytes, bytes]]:
+    values = [value for name, value in headers if name.lower() == b"vary"]
+    tokens = {part.strip().lower() for value in values for part in value.split(b",")}
+    if b"*" in tokens or b"accept-encoding" in tokens:
+        return headers
+    return [*headers, (b"vary", b"Accept-Encoding")]
+
+
+class CompressionMiddleware:
+    """Compress eligible single-chunk responses without buffering streams."""
 
     def __init__(
         self,
         app: ASGIApp,
         minimum_size: int = 1024,
-        compress_types: list[str] | None = None,
-    ):
+        compress_types: tuple[str, ...] | None = None,
+    ) -> None:
         self.app = app
         self.minimum_size = minimum_size
-        self.compress_types = compress_types or [
-            "text/*",
+        self.compress_types = compress_types or (
+            "text/",
             "application/json",
             "application/javascript",
-        ]
+            "application/xml",
+            "application/xhtml+xml",
+            "image/svg+xml",
+        )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Process request and compress response if appropriate."""
-
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        accepts = _accepts_gzip(scope.get("headers", []))
+        start: Message | None = None
+        eligible = False
+        started = False
 
-        # Check if client supports compression
-        headers = dict(scope.get("headers", []))
-        accept_encoding_bytes = headers.get(b"accept-encoding")
-        accept_encoding = (
-            accept_encoding_bytes.decode("latin-1") if accept_encoding_bytes else ""
-        )
-        client_supports_gzip = "gzip" in accept_encoding
-
-        if not client_supports_gzip:
-            await self.app(scope, receive, send)
-            return
-
-        # Track response for compression
-        response_started = False
-        response_status = 200
-        response_headers = []
-        response_body = b""
-        content_type = ""
-        streaming = False
-
-        async def send_compressed(message: Any) -> None:
-            nonlocal \
-                response_started, \
-                response_status, \
-                response_headers, \
-                response_body, \
-                content_type, \
-                streaming
-
+        async def send_wrapper(message: Message) -> None:
+            nonlocal start, eligible, started
             if message["type"] == "http.response.start":
-                response_started = True
-                response_status = message.get("status", 200)
-                response_headers = list(message.get("headers", []))
-
-                # Get content type
-                for key, value in response_headers:
-                    if key == b"content-type":
-                        content_type = value.decode("latin-1")
-                        break
-
-                # Streamed responses (SSE) skip compression entirely: gzip
-                # would have to buffer the whole stream to produce a frame.
-                if any(pattern in content_type for pattern in STREAMING_CONTENT_TYPES):
-                    streaming = True
-                    await send(message)
-
-            elif message["type"] == "http.response.body":
-                if streaming:
-                    # Forward every piece as it is produced.
-                    await send(message)
-                    return
-
-                if not response_started:
-                    logger.warning(
-                        "compression_body_before_start",
-                        detail="http.response.body received before http.response.start — forwarding uncompressed",
+                headers = list(message.get("headers", []))
+                lowered = [(key.lower(), value) for key, value in headers]
+                content_type = next(
+                    (
+                        v.decode("latin-1").lower()
+                        for k, v in lowered
+                        if k == b"content-type"
+                    ),
+                    "",
+                )
+                cache_controls = b",".join(
+                    v.lower() for k, v in lowered if k == b"cache-control"
+                )
+                no_transform = any(
+                    part.strip().split(b"=", 1)[0] == b"no-transform"
+                    for part in cache_controls.split(b",")
+                )
+                status = message["status"]
+                eligible = (
+                    200 <= status < 300
+                    and status not in (204, 205, 206)
+                    and not any(
+                        k
+                        in (
+                            b"content-encoding",
+                            b"content-range",
+                            b"content-md5",
+                            b"digest",
+                            b"content-digest",
+                            b"repr-digest",
+                            b"trailer",
+                        )
+                        for k, _ in lowered
                     )
-                    await send(message)
-                    return
-
-                response_body += message.get("body", b"")
-
-                # If this is the final message (no more body expected)
-                if not message.get("more_body", False):
-                    await self._compress_and_send(
-                        send,
-                        response_status,
-                        response_headers,
-                        response_body,
-                        content_type,
+                    and not no_transform
+                    and not message.get("trailers", False)
+                    and any(
+                        content_type.startswith(t.lower()) for t in self.compress_types
                     )
-                # Don't send yet if more body is coming
-            else:
-                await send(message)
+                    and not content_type.startswith(
+                        (
+                            *STREAMING_CONTENT_TYPES,
+                            "application/x-ndjson",
+                            "application/stream+json",
+                        )
+                    )
+                )
+                if eligible:
+                    headers = _vary_accept_encoding(headers)
+                start = {**message, "headers": headers}
+                if not eligible or not accepts or scope.get("method") == "HEAD":
+                    await send(start)
+                    started = True
+                return
+            if (
+                message["type"] == "http.response.body"
+                and start is not None
+                and not started
+            ):
+                body = message.get("body", b"")
+                if (
+                    not message.get("more_body", False)
+                    and len(body) >= self.minimum_size
+                ):
+                    compressed = gzip.compress(body)
+                    headers = [
+                        (k, v)
+                        for k, v in start["headers"]
+                        if k.lower() not in (b"content-length", b"etag")
+                    ]
+                    headers.extend(
+                        [
+                            (b"content-encoding", b"gzip"),
+                            (b"content-length", str(len(compressed)).encode()),
+                        ]
+                    )
+                    await send({**start, "headers": headers})
+                    await send({**message, "body": compressed})
+                else:
+                    await send(start)
+                    await send(message)
+                started = True
+                return
+            if start is not None and not started:
+                await send(start)
+                started = True
+            await send(message)
 
-        await self.app(scope, receive, send_compressed)
-
-    async def _compress_and_send(
-        self,
-        send: Send,
-        status: int,
-        headers: list,
-        body: bytes,
-        content_type: str,
-    ) -> None:
-        """Compress response body and send."""
-
-        # Check content type
-        should_compress = any(
-            pattern in content_type or pattern.replace("*", "") in content_type
-            for pattern in self.compress_types
-        )
-
-        if not should_compress or len(body) < self.minimum_size:
-            # Send uncompressed
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": status,
-                    "headers": headers,
-                },
-            )
-            await send(
-                {
-                    "type": "http.response.body",
-                    "body": body,
-                },
-            )
-            return
-
-        # Compress body
-        compressed = gzip.compress(body)
-
-        # Update headers
-        headers = list(filter(lambda kv: kv[0] != b"content-length", headers))
-        headers.append((b"content-encoding", b"gzip"))
-        headers.append((b"content-length", str(len(compressed)).encode()))
-
-        # Send compressed response
-        await send(
-            {
-                "type": "http.response.start",
-                "status": status,
-                "headers": headers,
-            },
-        )
-        await send(
-            {
-                "type": "http.response.body",
-                "body": compressed,
-            },
-        )
+        await self.app(scope, receive, send_wrapper)

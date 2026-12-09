@@ -7,7 +7,6 @@ for reliable event publishing using the Outbox pattern.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -18,13 +17,16 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
+from quadkit.concurrency.task_utils import create_tracked_task
 from quadkit.contracts.data.identifiers import Table
 from quadkit.contracts.data.sql.committed_reads import (
     CommittedReadGuardProtocol,
     CommittedReadState,
 )
+from quadkit.contracts.data.sql.database import QueryResult, UpdateResult
 from quadkit.contracts.domain import DomainEvent
 from quadkit.events.exceptions import EventStoreError
+from quadkit.events.stores._write_ack import require_single_insert
 from quadkit.events.stores.base import AbstractEventStore
 from quadkit.identity import ambient as ambient_identity
 from quadkit.logging import get_logger
@@ -97,29 +99,33 @@ class OutboxEventStore(AbstractEventStore):
     ) -> int:
         """Append events to the store and the outbox in a single transaction.
 
-        For SQL-backed stores (Postgres, SQLite) both the event rows and the
-        outbox rows are inserted inside the **same** ``provider.transaction()``
-        block, giving true ACID atomicity.  The inner store's ``_write_events``
-        helper is called directly so no nested transaction is opened.
+        For SQL-backed stores (Postgres, SQLite) event and outbox inserts use
+        the same ``provider.transaction()`` block and require exactly-one-row
+        acknowledgements. Atomicity depends on the provider actually joining
+        all statements to that transaction and rolling back on errors. Commit
+        errors or cancellation may still have an unknown outcome. The inner
+        store's ``_write_events`` helper opens no additional transaction.
 
         For other store types a warning is emitted and only the inner store is
         written; no outbox row is staged. Do not rely on that fallback for
         event delivery.
         """
         from quadkit.events.stores.postgres.event_store import PostgresEventStore
+        from quadkit.events.stores.postgres.published_store import (
+            PostgresPublishedEventStore,
+        )
         from quadkit.events.stores.sqlite.event_store import SqliteEventStore
 
+        if isinstance(self.inner, PostgresPublishedEventStore):
+            raise EventStoreError(
+                "Outbox must wrap the source PostgreSQL store, not the publication adapter"
+            )
         if isinstance(self.inner, (PostgresEventStore, SqliteEventStore)):
             async with self.inner.provider.transaction():
                 if isinstance(self.inner, PostgresEventStore) and events:
                     # Match the inner store's stream serialization before checking
                     # the version; _write_events intentionally does not lock.
-                    lock = await self.inner.provider.execute(
-                        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
-                        [stream_id],
-                    )
-                    if not lock.success:
-                        raise EventStoreError("Could not lock event stream")
+                    await self.inner._lock_stream(stream_id)
                 version = await self.inner._write_events(
                     stream_id, events, expected_version
                 )
@@ -206,8 +212,7 @@ class OutboxEventStore(AbstractEventStore):
                     ts_str,
                 ],
             )
-            if not result.success:
-                raise EventStoreError("Could not write outbox event")
+            require_single_insert(result, "Could not write outbox event")
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.inner, name)
@@ -256,6 +261,10 @@ class AcknowledgedEventSink(Protocol):
     async def deliver(self, event: DomainEvent) -> object: ...
 
 
+class OutboxLifecycleError(EventStoreError):
+    """The poller is stopping or attempted to stop itself."""
+
+
 class OutboxPublisher:
     """Relay committed SQLite outbox entries to an acknowledged durable sink.
 
@@ -300,10 +309,16 @@ class OutboxPublisher:
         self.poll_interval = poll_interval
         self.acknowledged_sink = acknowledged_sink
         self._running = False
-        self._task: asyncio.Task | None = None
+        self._stopping = False
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
-        if self._running:
+        """Start one poller on this event loop; reject a restart during cleanup."""
+        task = self._task
+        if task is not None and not task.done():
+            if self._stopping:
+                raise OutboxLifecycleError("Outbox poller is still stopping")
             return
         if type(self).publish_pending is OutboxPublisher.publish_pending:
             store = self._check_backend()
@@ -311,16 +326,38 @@ class OutboxPublisher:
 
             if isinstance(store, SqliteEventStore):
                 self._ensure_outside_transaction(store.provider)
+        self._task = None
         self._running = True
-        self._task = asyncio.create_task(self._run())
+        self._stopping = False
+        coro = self._run()
+        try:
+            self._task = create_tracked_task(coro, self._tasks, name="events_outbox")
+        except BaseException:  # noqa: BLE001 — stops the loop and closes an unstarted coroutine before propagating
+            self._running = False
+            coro.close()
+            raise
         logger.info("Outbox publisher started")
 
     async def stop(self) -> None:
-        self._running = False
-        if self._task:
-            self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._task
+        """Cancel once and await cleanup; cancellation of a waiter propagates."""
+        task = self._task
+        if task is None or task.done():
+            self._running = False
+            self._stopping = False
+            self._task = None
+            return
+        if task is asyncio.current_task():
+            raise OutboxLifecycleError("Outbox poller cannot stop itself")
+        if not self._stopping:
+            self._stopping = True
+            self._running = False
+            task.cancel()
+        try:
+            await asyncio.shield(asyncio.gather(task, return_exceptions=True))
+        finally:
+            if task.done() and self._task is task:
+                self._task = None
+                self._stopping = False
         logger.info("Outbox publisher stopped")
 
     async def _run(self) -> None:
@@ -329,12 +366,15 @@ class OutboxPublisher:
             try:
                 processed = await self.publish_pending()
                 backoff = self.poll_interval
-                if processed == 0:
+                if processed == 0 and self._running:
                     await asyncio.sleep(backoff)
             except Exception as e:  # noqa: BLE001 — poll loop logs and backs off
-                logger.exception("Error in outbox publisher loop", error=str(e))
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, self.poll_interval * 32)
+                logger.error(
+                    "Error in outbox publisher loop", error_type=type(e).__name__
+                )
+                if self._running:
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, self.poll_interval * 32)
 
     def _check_backend(self) -> AbstractEventStore:
         store = self.event_store
@@ -432,11 +472,31 @@ class OutboxPublisher:
             "ORDER BY timestamp ASC, event_id ASC LIMIT ?",  # noqa: S608 — validated Table identifier
             [self.batch_size],
         )
-        if not result.success:
+        if not isinstance(result, QueryResult) or result.success is not True:
             raise EventStoreError("Could not read pending outbox events")
+        rows = result.rows
+        if (
+            not isinstance(rows, list)
+            or len(rows) > self.batch_size
+            or type(result.row_count) is not int
+            or result.row_count != len(rows)
+        ):
+            raise EventStoreError("Malformed pending outbox batch")
+        seen: set[str] = set()
+        for row in rows:
+            if (
+                not isinstance(row, dict)
+                or not {"event_id", "event_type", "event_data", "metadata", "timestamp"}
+                <= row.keys()
+                or not isinstance(row["event_id"], str)
+                or not row["event_id"]
+                or row["event_id"] in seen
+            ):
+                raise EventStoreError("Malformed pending outbox batch")
+            seen.add(row["event_id"])
 
         published = 0
-        for row in result.rows:
+        for row in rows:
             try:
                 event = self._deserialize_sqlite(store, row)
                 assert self.acknowledged_sink is not None
@@ -444,8 +504,10 @@ class OutboxPublisher:
                 if acknowledgement is not None:
                     raise EventStoreError("Sink must acknowledge with None or raise")
             except Exception as e:  # noqa: BLE001 — leave failed entries pending and continue
-                logger.exception(
-                    "Failed to deliver outbox event %s", row["event_id"], error=str(e)
+                logger.error(
+                    "Failed to deliver outbox event %s",
+                    row["event_id"],
+                    error_type=type(e).__name__,
                 )
                 continue
 
@@ -458,10 +520,13 @@ class OutboxPublisher:
                 '"event_id" = ? AND "status" = ?',
                 [row["event_id"], "pending"],
             )
-            if not update.success:
+            if not isinstance(update, UpdateResult) or update.success is not True:
                 raise EventStoreError("Could not acknowledge outbox event")
+            if type(update.affected_rows) is not int or update.affected_rows not in (
+                0,
+                1,
+            ):
+                raise EventStoreError("Unexpected outbox acknowledgement count")
             if update.affected_rows == 1:
                 published += 1
-            elif update.affected_rows != 0:
-                raise EventStoreError("Unexpected outbox acknowledgement count")
         return published

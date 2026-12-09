@@ -42,7 +42,7 @@ def test_validate_public_url_accepts_global_ip_and_public_dns() -> None:
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
     ]
     with patch(
-        "quadkit.http.validation.url.socket.getaddrinfo", return_value=fake_addrinfo
+        "quadkit.contracts.security.url_safety.socket.getaddrinfo", return_value=fake_addrinfo
     ):
         validate_public_url("https://feeds.example.org/pets.xml", resolve_dns=True)
 
@@ -54,7 +54,7 @@ def test_validate_public_url_blocks_dns_rebinding_to_private_ip() -> None:
     ]
     with (
         patch(
-            "quadkit.http.validation.url.socket.getaddrinfo",
+            "quadkit.contracts.security.url_safety.socket.getaddrinfo",
             return_value=rebinding_addrinfo,
         ),
         pytest.raises(HTTPClientError),

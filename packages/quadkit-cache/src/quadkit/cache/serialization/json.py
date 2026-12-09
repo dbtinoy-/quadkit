@@ -9,7 +9,7 @@ UUID, and custom objects.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from quadkit.cache.exceptions import CacheSerializationError
 from quadkit.serialization import dumps, loads
@@ -42,7 +42,7 @@ class JSONSerializer:
         import asyncio
 
         try:
-            return await asyncio.to_thread(dumps, value)  # type: ignore[arg-type]
+            return cast("str", await asyncio.to_thread(dumps, value))
         except (TypeError, ValueError) as e:
             raise CacheSerializationError(f"Failed to serialize value: {e}") from e
 

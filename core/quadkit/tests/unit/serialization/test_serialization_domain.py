@@ -223,3 +223,68 @@ class TestGetModelExtra:
         result = get_model_extra(model)
         # Without __dataclass_fields__, returns None
         assert result is None
+
+class _Meters(float):
+    """A unit-carrying float, the ordinary reason to subclass float."""
+
+    __slots__ = ()
+
+    def __lt__(self, other: object) -> bool:
+        """Refuse ordering, so a caller comparing it directly fails loudly."""
+        raise AssertionError("custom comparison invoked")
+
+
+class _Count(int):
+    """An integer subclass, for the same reason."""
+
+    __slots__ = ()
+
+    def __neg__(self) -> int:
+        """Refuse negation, so a caller negating it directly fails loudly."""
+        raise AssertionError("custom negation invoked")
+
+
+class _Label(str):
+    """A string subclass."""
+
+    __slots__ = ()
+
+
+class TestNumericSubclassesSerializeAsTheirValue:
+    """Regression: ``dumps`` recursed to death on every float subclass.
+
+    ``json_serialize`` used ``isinstance(obj, float)`` as its "already a JSON
+    primitive" fast path and returned the subclass unchanged. orjson accepts
+    only exact ``float``, rejects a subclass, and calls the ``default`` hook --
+    which returned the same object again. orjson then raised ``TypeError:
+    default serializer exceeds recursion limit``. Any value modeled as a
+    ``float`` subclass (units, currency, a pydantic constrained type) was
+    unserializable, and the failure named recursion rather than the value.
+    """
+
+    @pytest.mark.parametrize(
+        "value",
+        [_Meters(1.5), _Count(7), _Label("hi")],
+        ids=["float-subclass", "int-subclass", "str-subclass"],
+    )
+    def test_dumps_encodes_the_primitive_value(self, value: object) -> None:
+        """A subclass encodes as the primitive it is."""
+        from quadkit.serialization import dumps, loads
+
+        encoded = dumps({"v": value})
+        assert loads(encoded) == {"v": value}
+
+    @pytest.mark.parametrize(
+        "value",
+        [_Meters(1.5), _Count(7), _Label("hi")],
+        ids=["float-subclass", "int-subclass", "str-subclass"],
+    )
+    def test_json_serialize_returns_an_exact_primitive(self, value: object) -> None:
+        """The fast path must not hand a subclass back to a strict encoder."""
+        result = json_serialize(value)
+        assert type(result) is type(value).__mro__[1]
+
+    def test_exact_primitives_still_pass_through(self) -> None:
+        """The fix must not change behaviour for ordinary values."""
+        for value in (None, True, 1, 1.5, "x"):
+            assert json_serialize(value) is value
